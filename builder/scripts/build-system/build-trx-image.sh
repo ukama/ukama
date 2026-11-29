@@ -6,6 +6,7 @@
 set -euo pipefail
 umask 022
 export TZ=UTC
+export LC_ALL=C
 
 host_env=${XDG_CACHE_HOME:-$HOME/.cache}/ukama/trx-host
 export PATH="$host_env/bin:$PATH:/usr/sbin:/sbin"
@@ -17,7 +18,8 @@ source "$scripts/validate-trx-image.sh"
 usage() {
     echo "Usage: $0 --sdk DIR --stack DIR --out DIR [--mode FDD|TDD --band 3|40|41] [--dl-earfcn N] [--profile FILE]"
     echo "       $0 --setup-host    # Ubuntu 22.04 build host"
-    echo "Builds in the supplied SDK and stack working directories."
+    echo "Builds temporary copies of the supplied SDK and LTE stack."
+    echo "TRX_BUILD_ROOT selects the build workspace parent (optional)."
     echo "Default: FDD/B3, 20 MHz, using the channel in the stack's 64UE profile."
     echo "TDD uses the stack's 20 MHz INTRA profile. Supply --dl-earfcn when changing its band."
     echo "--profile FILE.profile reads mode, band, dl_earfcn, bandwidth_mhz and ue_target."
@@ -151,18 +153,76 @@ setup_host() {
     "$host_env/bin/pip" install 'jefferson==0.4.8'
 }
 
+# A configured rootfs package keeps the absolute prefix of its first build.
+# Copy its inputs (including storage/ and .config) and let the SDK configure
+# every package in the new tree. The same rules cover an SDK under distro/.
+copy_build_tree() {
+    local source=$1
+    local dest=$2
+    local rootfs=linux/embedded_rootfs
+
+    mkdir -p -- "$dest"
+    tar -C "$source" \
+        --exclude="$rootfs/build" \
+        --exclude="$rootfs/build-le" \
+        --exclude="$rootfs/.root_complete" \
+        --exclude="$rootfs/rootfs.cpio" \
+        --exclude="$rootfs/rootfs.cpio.gz" \
+        -cf - . |
+        tar -C "$dest" --no-same-owner -xpf -
+}
+
+stage_build_sources() {
+    local sources=$temp/sources
+    local parent staged_sdk staged_stack link target
+
+    echo "Preparing private SDK and LTE stack build trees"
+    # Mirror the layout below the common parent. The user's home directory
+    # need not be part of paths embedded in the resulting binaries.
+    parent=$(dirname -- "$sdk")
+    while [[ $parent != / && $stack != "$parent/"* ]]; do
+        parent=$(dirname -- "$parent")
+    done
+    parent=${parent%/}
+    staged_sdk=$sources${sdk#"$parent"}
+    staged_stack=$sources${stack#"$parent"}
+    if [[ $sdk == "$stack" || $sdk == "$stack/"* ]]; then
+        copy_build_tree "$stack" "$staged_stack"
+    elif [[ $stack == "$sdk/"* ]]; then
+        copy_build_tree "$sdk" "$staged_sdk"
+    else
+        copy_build_tree "$sdk" "$staged_sdk"
+        copy_build_tree "$stack" "$staged_stack"
+    fi
+
+    # An absolute SDK link (e.g. distro) must also use the private copy.
+    find "$sources" -type l -lname '/*' -print0 > "$temp/absolute-links"
+    while IFS= read -r -d '' link; do
+        target=$(readlink -- "$link")
+        case "$target" in
+            "$sdk"|"$sdk/"*|"$stack"|"$stack/"*)
+                ln -sfnT -- "$sources${target#"$parent"}" "$link"
+                ;;
+        esac
+    done < "$temp/absolute-links"
+
+    sdk=$staged_sdk
+    stack=$staged_stack
+}
+
 # Older SDKs have a stray ']' in the compiler check. Correct the recipe for
 # this invocation while leaving the caller's Makefile and local edits intact.
 sdk_make() {
     local tree=$1
     local target=$2
     local makefile=$tree/Makefile
+    shift 2
 
     if grep -Fq 'gcc -v ]' "$makefile"; then
         sed 's/gcc -v ]/gcc -v/' "$makefile" > "$temp/sdk.mk"
         makefile=$temp/sdk.mk
     fi
-    make -C "$tree" -f "$makefile" SHELL=/bin/bash J=1 "$target"
+    make -C "$tree" -f "$makefile" SHELL=/bin/bash J=1 "$target" "$@"
 }
 
 advertises_trx() {
@@ -325,7 +385,8 @@ build_sdk() (
     done
 
     sdk_make "$sdk" kernel-deb
-    sdk_make "$sdk" rootfs
+    # The SDK appends -rootfs to TMP_NAME for the package install prefix.
+    sdk_make "$sdk" rootfs "TMP_NAME=$temp/sdk-stage"
 
     # Normalize CPIO metadata while preserving device nodes, owners, modes and links.
     mkdir "$temp/rootfs"
@@ -486,7 +547,7 @@ if [[ -n $requested_dl && ! $requested_dl =~ ^[1-9][0-9]{0,4}$ ]]; then
     die "--dl-earfcn must be a positive decimal LTE channel number (up to five digits)"
 fi
 
-# 1. Build in the supplied working trees. Serialize writes to each tree.
+# 1. Keep compatibility with builders that still write to the source trees.
 exec 7< "$sdk/Makefile"
 if ! flock -n -x 7; then
     die "Another build is using $sdk"
@@ -500,11 +561,34 @@ fi
 printf 'SDK:   %s\n' "$sdk"
 printf 'Stack: %s\n' "$stack"
 
-# Stage packaging inputs separately so cleanup only removes files we created.
-work_root=${XDG_CACHE_HOME:-$HOME/.cache}/ukama/trx-build
+# Keep compiler and package paths stable between builds in this workspace.
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+work_root=${TRX_BUILD_ROOT:-$cache/ukama/trx-build}
+work_root=$(realpath -m -- "$work_root")
+temp=$work_root/image-work
+for tree in "$sdk" "$stack" "$out"; do
+    if [[ $tree == "$temp" || $tree == "$temp/"* ]]; then
+        die "Inputs and release output must be outside $temp"
+    fi
+done
+for tree in "$sdk" "$stack"; do
+    if [[ $work_root == "$tree" || $work_root == "$tree/"* ]]; then
+        die "Choose a TRX_BUILD_ROOT outside the source trees"
+    fi
+done
 mkdir -p -- "$work_root"
-work_root=$(realpath -- "$work_root")
-temp=$(mktemp -d -- "$work_root/work.XXXXXXXX")
+exec 6>> "$work_root/build.lock"
+if ! flock -n -x 6; then
+    die "Another TRX build is using $work_root"
+fi
+if [[ -e $temp || -L $temp ]]; then
+    if [[ -L $temp || ! -O $temp || ! -f $temp/.trx-image-work ]]; then
+        die "Unrecognized path $temp. Choose another TRX_BUILD_ROOT."
+    fi
+    cleanup
+fi
+mkdir -m 0700 -- "$temp"
+touch "$temp/.trx-image-work"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -513,10 +597,7 @@ inputs=$temp/inputs
 app=$temp/app
 mkdir "$inputs" "$app"
 
-# 2. Establish that a TRX loader can be built before spending time on Linux or LTE.
-if ! board=$(find_trx_board); then
-    die "Cannot find octeon_trx U-Boot source in either repository. TRX requires board 59."
-fi
+# 2. Check prerequisites before copying sources or compiling.
 for tool in git make sudo mkfs.jffs2 jffs2dump jefferson faketime fakeroot cpio crc32 mkenvimage; do
     need "$tool"
 done
@@ -569,7 +650,11 @@ stack_mode=$mode
 ue_target=64
 BUILD_INFO
 
-# 5. Compile TRX U-Boot and determine the environment format from that same target.
+# 5. Select and compile the TRX loader inside the staged trees.
+stage_build_sources
+if ! board=$(find_trx_board); then
+    die "Cannot find octeon_trx U-Boot source. TRX requires board 59."
+fi
 build_bootloader
 
 # 6. Build the SDK host utilities, kernel, root filesystem and firmware archive.
