@@ -925,6 +925,44 @@ int bff_clear_sim_packages(bff_client_t *c,
     return ULAB_OK;
 }
 
+/* The backend refuses to remove an in-use package, so only queued ones go. */
+int bff_clear_queued_sim_packages(bff_client_t *c,
+                                  const ue_t *ue,
+                                  ulab_error_t *err) {
+    bff_sim_package_t packages[ULAB_MAX_BFF_SIM_PACKAGES];
+    size_t count;
+    size_t i;
+    char now_iso[32];
+    time_t now;
+    struct tm now_tm;
+
+    if (ue == NULL || ue->bff_id[0] == '\0') {
+        return ULAB_OK;
+    }
+
+    count = 0;
+    if (bff_get_sim_packages(c, ue, packages, ULAB_MAX_BFF_SIM_PACKAGES,
+                             &count, err)) {
+        return ULAB_ERR;
+    }
+
+    now = time(NULL);
+    gmtime_r(&now, &now_tm);
+    strftime(now_iso, sizeof(now_iso), "%Y-%m-%dT%H:%M:%SZ", &now_tm);
+
+    for (i = 0; i < count; i++) {
+        if (packages[i].active ||
+            strcmp(packages[i].start_date, now_iso) <= 0) {
+            continue;
+        }
+        if (sim_remove_package_from_sim(c, ue, packages[i].id, 0, err)) {
+            return ULAB_ERR;
+        }
+    }
+
+    return ULAB_OK;
+}
+
 int bff_add_package_to_sim(bff_client_t *c,
                            ue_t *ue,
                            const package_t *pkg,

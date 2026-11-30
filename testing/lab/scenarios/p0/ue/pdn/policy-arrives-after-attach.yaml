@@ -1,6 +1,6 @@
 version: 1
 name: p0-policy-arrives-after-attach
-description: Attach without entitlement; a later purchase enables the PDN.
+description: Attach after the only plan has expired; a later purchase enables the PDN.
 seed: 4850
 suite: p0
 priority: p0
@@ -23,7 +23,7 @@ packages:
   - ref: base
     name: PDN Base
     data_mb: 100
-    duration_days: 1
+    duration_minutes: 2
     amount: 1.00
     assign_percent: 100
   - ref: next
@@ -48,17 +48,25 @@ runtime:
   wait: [nodes_ready]
 
 phases:
-  - name: remove_entitlement_before_attach
+  - name: expire_entitlement_before_attach
     events:
       - type: toggle_service
         sites: all
         state: on
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 2
     checks:
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        timeout_seconds: 120
+        immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         immediate: true
 

@@ -196,6 +196,29 @@ static int event_remove_package_from_sim(event_ctx_t *ctx,
     return ULAB_OK;
 }
 
+static int event_remove_queued_packages_from_sim(event_ctx_t *ctx,
+                                                 const event_spec_t *event,
+                                                 ulab_error_t *err) {
+    selector_result_t sel;
+    size_t i;
+
+    if (selector_resolve_ues(ctx->world, &event->ues, &sel, err)) {
+        return ULAB_ERR;
+    }
+
+    for (i = 0; i < sel.count; i++) {
+        ue_t *ue = &ctx->world->ues[sel.idx[i]];
+
+        if (bff_clear_queued_sim_packages(ctx->bff, ue, err)) {
+            selector_result_free(&sel);
+            return ULAB_ERR;
+        }
+    }
+
+    selector_result_free(&sel);
+    return ULAB_OK;
+}
+
 static int event_set_sim_status(event_ctx_t *ctx,
                                 const event_spec_t *event,
                                 ulab_error_t *err) {
@@ -405,6 +428,9 @@ int event_bff(event_ctx_t *ctx, const event_spec_t *event,
 
     case EVT_REMOVE_PACKAGE_FROM_SIM:
         return event_remove_package_from_sim(ctx, event, err);
+
+    case EVT_REMOVE_QUEUED_PACKAGES_FROM_SIM:
+        return event_remove_queued_packages_from_sim(ctx, event, err);
 
     case EVT_SET_SIM_STATUS:
         return event_set_sim_status(ctx, event, err);

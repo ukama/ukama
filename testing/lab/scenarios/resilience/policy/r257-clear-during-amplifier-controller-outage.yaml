@@ -1,6 +1,6 @@
 version: 1
 name: r257-clear-during-amplifier-controller-outage
-description: clear during amplifier and controller disconnection; recovered nodes must use the backend subscription state with correct cash history and traffic enforcement.
+description: Remove a queued plan during amplifier-controller disconnection; after recovery the active plan must still work and the removed plan must not activate when it runs out.
 seed: 6357
 suite: resilience
 priority: p1
@@ -21,7 +21,7 @@ setup:
 packages:
   - ref: base
     name: Resilience Base
-    data_mb: 100
+    data_mb: 2
     duration_days: 1
     amount: 1.0
     currency: USD
@@ -35,10 +35,49 @@ packages:
     currency: USD
     country: USA
     assign_percent: 0
+  - ref: spare
+    name: Resilience Spare
+    data_mb: 20
+    duration_days: 1
+    amount: 3.0
+    currency: USD
+    country: USA
+    assign_percent: 0
 runtime:
   start: [nodes]
   wait: [nodes_ready]
 phases:
+  - name: queue_credit
+    events:
+      - type: add_package_to_sim
+        ues: all
+        package: spare
+    checks:
+      - type: package_state
+        ues: all
+        package: base
+        expected: active
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: queued
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: all
+        expected_count: 2
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: payment_count
+        ues: all
+        package: spare
+        expected_count: 0
+        immediate: true
   - name: working
     events:
       - type: toggle_service
@@ -98,12 +137,12 @@ phases:
         immediate: true
   - name: change_while_partitioned
     events:
-      - type: remove_package_from_sim
+      - type: remove_queued_packages_from_sim
         ues: all
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -111,6 +150,20 @@ phases:
         ues: all
         package: base
         expected_count: 1
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: active
+        timeout_seconds: 120
+        poll_seconds: 2
         immediate: true
   - name: reconnect
     events:
@@ -149,7 +202,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -157,6 +210,50 @@ phases:
         ues: all
         package: base
         expected_count: 1
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+  - name: exhaust_active_credit
+    events:
+      - type: start_ues
+        ues: all
+      - type: wait_ues_attached
+        ues: all
+        seconds: 180
+      - type: wait_ue_sessions
+        ues: all
+        seconds: 90
+      - type: traffic
+        ues: all
+        amount_mb: 1
+      - type: finalize_ue_sessions
+        ues: all
+        seconds: 60
+    checks:
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: all
+        expected_count: 1
+        timeout_seconds: 120
+        poll_seconds: 2
         immediate: true
   - name: stale_credit_not_accepted
     events:
@@ -172,7 +269,7 @@ phases:
         timeout_seconds: 60
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -180,6 +277,13 @@ phases:
         ues: all
         package: base
         expected_count: 1
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
+        timeout_seconds: 120
+        poll_seconds: 2
         immediate: true
   - name: explicit_recovery
     events:
@@ -215,7 +319,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true

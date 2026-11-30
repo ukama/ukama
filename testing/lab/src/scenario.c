@@ -142,6 +142,8 @@ const char *scenario_event_name(event_type_t type) {
     case EVT_WAIT_PACKAGE_BOUNDARY: return "wait_package_boundary";
     case EVT_SET_PACKAGE_ACTIVE: return "set_package_active";
     case EVT_REMOVE_PACKAGE_FROM_SIM: return "remove_package_from_sim";
+    case EVT_REMOVE_QUEUED_PACKAGES_FROM_SIM:
+        return "remove_queued_packages_from_sim";
     case EVT_SET_SIM_STATUS: return "toggle_sim_status";
     case EVT_WAIT_SIM_STATUS: return "wait_sim_status";
     case EVT_TOGGLE_SERVICE: return "toggle_service";
@@ -322,6 +324,8 @@ int scenario_event_from_name(const char *name, event_type_t *out) {
         *out = EVT_SET_PACKAGE_ACTIVE;
     } else if (ulab_streq(name, "remove_package_from_sim")) {
         *out = EVT_REMOVE_PACKAGE_FROM_SIM;
+    } else if (ulab_streq(name, "remove_queued_packages_from_sim")) {
+        *out = EVT_REMOVE_QUEUED_PACKAGES_FROM_SIM;
     } else if (ulab_streq(name, "set_sim_status") ||
                ulab_streq(name, "toggle_sim_status")) {
         *out = EVT_SET_SIM_STATUS;

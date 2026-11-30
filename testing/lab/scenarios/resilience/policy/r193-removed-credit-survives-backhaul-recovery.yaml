@@ -1,6 +1,6 @@
 version: 1
 name: r193-removed-credit-survives-backhaul-recovery
-description: Removed credit must stay unusable after backhaul recovery; only a new settled purchase restores subscriber traffic.
+description: A queued plan removed before the active plan runs out must stay unusable after backhaul recovery; only a new settled purchase restores subscriber traffic.
 seed: 6293
 suite: resilience
 priority: p1
@@ -21,7 +21,7 @@ setup:
 packages:
   - ref: base
     name: Resilience Base
-    data_mb: 100
+    data_mb: 2
     duration_minutes: 60
     amount: 1.0
     currency: USD
@@ -35,10 +35,74 @@ packages:
     currency: USD
     country: USA
     assign_percent: 0
+  - ref: spare
+    name: Resilience Spare
+    data_mb: 20
+    duration_minutes: 60
+    amount: 3.0
+    currency: USD
+    country: USA
+    assign_percent: 0
 runtime:
   start: [nodes]
   wait: [nodes_ready]
 phases:
+  - name: queue_credit
+    events:
+      - type: add_package_to_sim
+        ues: all
+        package: spare
+    checks:
+      - type: package_state
+        ues: all
+        package: base
+        expected: active
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: queued
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: all
+        expected_count: 2
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: payment_count
+        ues: all
+        package: spare
+        expected_count: 0
+        immediate: true
+  - name: remove_queued_credit
+    events:
+      - type: remove_queued_packages_from_sim
+        ues: all
+    checks:
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: active
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: all
+        expected_count: 1
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
   - name: working_control
     events:
       - type: toggle_service
@@ -54,26 +118,30 @@ phases:
         seconds: 90
       - type: traffic
         ues: all
-        amount_mb: 1
+        amount_mb: 2
       - type: finalize_ue_sessions
         ues: all
         seconds: 60
     checks: []
   - name: terminal_credit
-    events:
-      - type: remove_package_from_sim
-        ues: all
     checks:
       - type: package_state
         ues: all
         package: base
-        expected: absent
+        expected: inactive
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -107,13 +175,13 @@ phases:
       - type: package_state
         ues: all
         package: base
-        expected: absent
+        expected: inactive
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -132,7 +200,7 @@ phases:
       - type: package_state
         ues: all
         package: base
-        expected: absent
+        expected: inactive
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -140,6 +208,13 @@ phases:
         ues: all
         package: base
         expected_count: 1
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
+        expected: absent
+        timeout_seconds: 120
+        poll_seconds: 2
         immediate: true
   - name: paid_recovery
     events:
@@ -156,7 +231,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -189,6 +264,13 @@ phases:
       - type: package_state
         ues: all
         package: base
+        expected: inactive
+        timeout_seconds: 120
+        poll_seconds: 2
+        immediate: true
+      - type: package_state
+        ues: all
+        package: spare
         expected: absent
         timeout_seconds: 120
         poll_seconds: 2
