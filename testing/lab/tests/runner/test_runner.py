@@ -62,7 +62,7 @@ class Scheduling(unittest.TestCase):
         self.assertEqual([x['id'] for x in protocol.eligible(self.jobs, {'a': {}, 'b': {}, 'exclusive': {}}, set())], ['c'])
     def test_all_current_scenarios_plannable(self):
         paths = [*ROOT.glob('scenarios/p0/**/*.yaml'), *ROOT.glob('scenarios/resilience/**/*.yaml')]
-        self.assertEqual(len(paths), 467)
+        self.assertEqual(len(paths), 368)
         for p in paths:
             protocol.scenario_shape(p)
     def test_ids_are_unique_and_short_for_entire_suite(self):

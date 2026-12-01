@@ -1,0 +1,82 @@
+version: 1
+name: r336-switch-port-unknown-port-does-not-hold-lock
+description: A request for a port the switch does not have must not leave the site locked; a valid port change must be accepted afterwards.
+seed: 6436
+suite: resilience
+priority: p1
+tags: [virtual, site, nodes, negative, switch, contract, lock]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  ues_per_site: 0
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: unknown_port
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        port: 99
+        state: 'off'
+        expect:
+          result: any
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 600
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+  - name: valid_port_after
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        port: 3
+        state: 'off'
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+  - name: restore_port
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        port: 3
+        state: 'on'
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        restart_available: true
+        rf_available: true
+        service_available: true
+        immediate: true
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true

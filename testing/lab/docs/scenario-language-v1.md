@@ -513,7 +513,10 @@ scenarios: the mutation may return the original allocation or reject the
 duplicate, while the following GraphQL checks remain authoritative.
 `update_package` changes only the package name through `updatePackage`; `name`
 is the exact replacement name. `purchase_packages_parallel`
-submits the two cash sales concurrently. `create_invalid_package` supports
+submits the two cash sales concurrently. `other_package` may name the same
+package as `package`: `update_package` then saves the plan under its current
+name, as the console edit dialog allows, and `purchase_packages_parallel` sells
+one plan twice at the same moment. `create_invalid_package` supports
 the `allowance`, `duration`, `price`, and `currency` variants, which submit a
 negative allowance, zero duration, negative price, and empty currency.
 `wait_package_boundary` obtains the entitlement end date through

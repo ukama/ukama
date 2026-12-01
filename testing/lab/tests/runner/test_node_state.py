@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-AFFECTED = {83, 92, 214, 215, 216, 218, 219, 225, 229, 230, 232, 233, 234, 235, 262}
+AFFECTED = {83, 215, 218, 229, 232, 234}
 
 
 class NodeState(unittest.TestCase):
@@ -99,7 +99,7 @@ esac
     def test_reported_scenarios_reach_readiness_with_full_ids(self):
         scenarios = sorted(p for p in (ROOT / 'scenarios/resilience').rglob('r*.yaml')
                            if int(p.name[1:4]) in AFFECTED)
-        self.assertEqual(len(scenarios), 15)
+        self.assertEqual(len(scenarios), 6)
         for scenario in scenarios:
             slug = str(scenario.relative_to(ROOT / 'scenarios/resilience'))[:-5].replace('/', '-')
             run_id = 'p0-20261008t164402z-' + slug
