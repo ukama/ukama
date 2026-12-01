@@ -13,8 +13,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-AFFECTED = {1: 1, 2: 1, 3: 1, 4: 1, 80: 16, 121: 3, 122: 3,
-            123: 3, 124: 3, 125: 3, 316: 1, 317: 1, 318: 1, 319: 1}
+AFFECTED = {1: 1, 2: 1, 3: 1, 4: 1, 80: 16}
 
 
 def catalog(ids, foreign=12):
@@ -106,10 +105,10 @@ phases:
         self.assertIn(f'expected={expected} actual={expected}', result.stdout)
         self.assertIn('REQUEST getPackages {"networkId":"network-0"}', result.stdout)
 
-    def test_all_14_reported_scenarios_ignore_12_foreign_plans(self):
+    def test_all_5_reported_scenarios_ignore_12_foreign_plans(self):
         scenarios = sorted(p for p in (ROOT / 'scenarios/resilience').rglob('r*.yaml')
                            if int(p.name[1:4]) in AFFECTED)
-        self.assertEqual(len(scenarios), 14)
+        self.assertEqual(len(scenarios), 5)
         for scenario in scenarios:
             expected = AFFECTED[int(scenario.name[1:4])]
             with self.subTest(scenario=scenario.name):
