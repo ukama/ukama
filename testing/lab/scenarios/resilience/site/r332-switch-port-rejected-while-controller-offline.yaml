@@ -1,0 +1,140 @@
+version: 1
+name: r332-switch-port-rejected-while-controller-offline
+description: With the controller disconnected, reject a switch port change without taking a lock; after reconnect the same change must be accepted.
+seed: 6432
+suite: resilience
+priority: p1
+tags: [virtual, site, nodes, negative, switch, availability]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  ues_per_site: 0
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: controller_offline
+    events:
+      - type: disconnect_nodes
+        nodes: controller-site-001-001
+      - type: wait_node_connectivity
+        nodes: controller-site-001-001
+        connectivity: Offline
+        seconds: 180
+    checks:
+      - type: site_node_counts_equals
+        sites: site-001
+        total: 3
+        online: 2
+        offline: 1
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 180
+        poll_seconds: 2
+        restart_available: false
+        rf_available: false
+        service_available: false
+        restart_reason: present
+        rf_reason: present
+        service_reason: present
+        immediate: true
+  - name: reject_port_change
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        port: 3
+        state: 'off'
+        expect:
+          result: failure
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 30
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: tower-site-001-001
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: amplifier-site-001-001
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+  - name: recover
+    events:
+      - type: reconnect_nodes
+        nodes: controller-site-001-001
+      - type: wait_node_connectivity
+        nodes: controller-site-001-001
+        connectivity: Online
+        seconds: 300
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        restart_available: true
+        rf_available: true
+        service_available: true
+        immediate: true
+  - name: port_change_after_recovery
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        port: 3
+        state: 'off'
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+  - name: restore_port
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        port: 3
+        state: 'on'
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true

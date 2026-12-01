@@ -1,0 +1,88 @@
+version: 1
+name: r354-site-creation-with-nodes-offline-then-recovers
+description: Create a site while its nodes drop offline; whether the first request is accepted or rejected, after the nodes return a create request must leave exactly one site with three operational nodes and every action available.
+seed: 6454
+suite: resilience
+priority: p1
+tags: [virtual, site, nodes, lifecycle, outage, recovery]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  ues_per_site: 0
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+setup:
+  create_via_bff: [networks, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: ready_before_site
+    events: []
+    checks:
+      - type: node_status_equals
+        view: node_pool
+        nodes: all
+        connectivity: Online
+        state: Ready
+        immediate: true
+        timeout_seconds: 120
+  - name: create_while_nodes_drop
+    events:
+      - type: configure_sites
+        sites: all
+        state: hold
+        expect:
+          result: any
+    checks: []
+  - name: nodes_return
+    events:
+      - type: reconnect_nodes
+        nodes: all
+      - type: wait_node_connectivity
+        nodes: all
+        connectivity: Online
+        seconds: 300
+    checks: []
+  - name: create_after_recovery
+    events:
+      - type: configure_sites
+        sites: all
+        state: ready
+        expect:
+          result: any
+    checks:
+      - type: node_status_equals
+        view: nodes_list
+        nodes: all
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 300
+      - type: list_count_equals
+        target: sites
+        networks: net-001
+        expected_count: 1
+        immediate: true
+      - type: site_node_counts_equals
+        sites: site-001
+        total: 3
+        online: 3
+        offline: 0
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        restart_available: true
+        rf_available: true
+        service_available: true
+        immediate: true

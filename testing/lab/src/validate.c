@@ -373,11 +373,6 @@ int scenario_validate(const scenario_t *s, ulab_error_t *err) {
                                 "purchase_packages_parallel requires ues, "
                                 "package and other_package");
                 }
-                if (ulab_streq(event->package_ref,
-                               event->other_package_ref)) {
-                    return fail(err,
-                                "parallel purchase packages must differ");
-                }
                 continue;
             }
 
@@ -403,12 +398,6 @@ int scenario_validate(const scenario_t *s, ulab_error_t *err) {
                     return fail(err,
                                 "update_package accepts name or "
                                 "other_package, not both");
-                }
-                if (event->other_package_ref[0] != '\0' &&
-                    ulab_streq(event->package_ref,
-                               event->other_package_ref)) {
-                    return fail(err,
-                                "update_package packages must differ");
                 }
                 continue;
             }

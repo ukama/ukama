@@ -1,0 +1,115 @@
+version: 1
+name: r348-held-site-restart-blocks-node-restart
+description: A held site restart must reject a node restart on the controller and on the tower; the controller stays online and unlocked, and the site unlocks after recovery.
+seed: 6448
+suite: resilience
+priority: p1
+tags: [virtual, restart, nodes, negative, native-fault, lock]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  ues_per_site: 0
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: hold_site
+    events:
+      - type: failure_control
+        target: site_restart
+        state: 'on'
+      - type: start_node_connectivity_monitor
+        type_selector: controller
+        connectivity: Online
+      - type: restart_site
+        sites: all
+      - type: wait_node_connectivity
+        type_selector: tower
+        connectivity: Offline
+        seconds: 180
+      - type: wait_node_connectivity
+        type_selector: amplifier
+        connectivity: Offline
+        seconds: 180
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: true
+        timeout_seconds: 60
+        poll_seconds: 2
+        immediate: true
+      - type: site_node_counts_equals
+        sites: site-001
+        total: 3
+        online: 1
+        offline: 2
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+  - name: reject_node_restarts
+    events:
+      - type: restart_nodes
+        nodes: controller-site-001-001
+        expect:
+          result: failure
+      - type: restart_nodes
+        nodes: tower-site-001-001
+        expect:
+          result: failure
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: true
+        timeout_seconds: 30
+        poll_seconds: 2
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        timeout_seconds: 10
+        poll_seconds: 2
+        immediate: true
+  - name: release_hold
+    events:
+      - type: failure_control
+        target: site_restart
+        state: 'off'
+      - type: wait_node_connectivity
+        nodes: all
+        connectivity: Online
+        seconds: 300
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: site_node_counts_equals
+        sites: site-001
+        total: 3
+        online: 3
+        offline: 0
+        timeout_seconds: 180
+        poll_seconds: 2
+        immediate: true
+  - name: verify_controller_remained_online
+    events:
+      - type: stop_node_connectivity_monitor
+    checks: []
