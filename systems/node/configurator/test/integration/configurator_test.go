@@ -16,15 +16,16 @@ import (
 	"testing"
 	"time"
 
-	confr "github.com/num30/config"
-	"github.com/ukama/ukama/systems/common/config"
-	"github.com/ukama/ukama/systems/common/ukama"
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/ukama/ukama/systems/common/config"
+	"github.com/ukama/ukama/systems/common/ukama"
+
+	confr "github.com/num30/config"
 	log "github.com/sirupsen/logrus"
-	"github.com/stretchr/testify/assert"
 	pb "github.com/ukama/ukama/systems/node/configurator/pb/gen"
-	"google.golang.org/grpc"
 )
 
 type TestConfig struct {
@@ -79,7 +80,8 @@ func CreateConfiguratorClient() (*grpc.ClientConn, pb.ConfiguratorServiceClient,
 	log.Infoln("Connecting to Configurator ", tConfig.ServiceHost)
 	context, cancel := context.WithTimeout(context.Background(), time.Second*30)
 	defer cancel()
-	conn, err := grpc.DialContext(context, tConfig.ServiceHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.DialContext(context, tConfig.ServiceHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
+	"github.com/ukama/ukama/systems/common/rest/client"
 	"github.com/ukama/ukama/systems/common/sql"
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/node/configurator/cmd/version"
@@ -30,7 +31,6 @@ import (
 	ugrpc "github.com/ukama/ukama/systems/common/grpc"
 	mb "github.com/ukama/ukama/systems/common/msgBusServiceClient"
 	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
-	"github.com/ukama/ukama/systems/common/rest/client"
 	ic "github.com/ukama/ukama/systems/common/rest/client/initclient"
 	copr "github.com/ukama/ukama/systems/common/rest/client/operation"
 	creg "github.com/ukama/ukama/systems/common/rest/client/registry"
@@ -87,9 +87,12 @@ func runGrpcServer(gormdb sql.Db) {
 		instanceId = inst.String()
 	}
 
-	//TODO: We should do initclient resolution on demand, in order to avoid systems url changes side effects
-	regUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient, client.WithDebug(serviceConfig.DebugMode)),
-		ic.CreateHostString(serviceConfig.OrgName, registrySystemName), &serviceConfig.OrgName)
+	// TODO: We should do initclient resolution on demand, in order to avoid systems url
+	// changes side effects
+	regUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient,
+		client.WithDebug(serviceConfig.DebugMode)),
+		ic.CreateHostString(serviceConfig.OrgName, registrySystemName),
+		&serviceConfig.OrgName)
 	if err != nil {
 		log.Errorf("Failed to resolve registry address: %v", err)
 	}
@@ -107,26 +110,30 @@ func runGrpcServer(gormdb sql.Db) {
 	cnode := creg.NewNodeClient(regUrl.String())
 
 	mbClient := mb.NewMsgBusClient(serviceConfig.MsgClient.Timeout, serviceConfig.OrgName,
-		pkg.SystemName, pkg.ServiceName, instanceId, serviceConfig.Queue.Uri, serviceConfig.Service.Uri,
-		serviceConfig.MsgClient.Host, serviceConfig.MsgClient.Exchange, serviceConfig.MsgClient.ListenQueue,
-		serviceConfig.MsgClient.PublishQueue, serviceConfig.MsgClient.RetryCount, serviceConfig.MsgClient.ListenerRoutes)
+		pkg.SystemName, pkg.ServiceName, instanceId, serviceConfig.Queue.Uri,
+		serviceConfig.Service.Uri, serviceConfig.MsgClient.Host,
+		serviceConfig.MsgClient.Exchange, serviceConfig.MsgClient.ListenQueue,
+		serviceConfig.MsgClient.PublishQueue, serviceConfig.MsgClient.RetryCount,
+		serviceConfig.MsgClient.ListenerRoutes)
 
-	s, err := providers.NewStoreClient(serviceConfig.StoreUrl, serviceConfig.StoreUser, serviceConfig.AccessToken, serviceConfig.Timeout)
-	if err != nil {
-		log.Fatalf("Failed to create a config store client. Error %s", err.Error())
-	}
-	configStore := configstore.NewConfigStore(mbClient, cnet, csite, cnode, db.NewConfigRepo(gormdb),
-		db.NewCommitRepo(gormdb), serviceConfig.OrgName, s, serviceConfig.Timeout)
+	s := providers.NewGitSource(serviceConfig.StoreUrl, serviceConfig.StoreUser,
+		serviceConfig.AccessToken)
+	configStore := configstore.NewConfigStore(mbClient, cnet, csite, cnode,
+		db.NewConfigurationRepo(gormdb), db.NewCommitRepo(gormdb), serviceConfig.OrgName,
+		s, serviceConfig.Timeout)
 
 	opMgr := copr.NewManagerClient(operationUrl.String(),
 		client.WithTimeout(serviceConfig.Operation.Timeout))
 
-	configuratorServer := server.NewConfiguratorServer(mbClient, db.NewConfigRepo(gormdb), db.NewCommitRepo(gormdb), configStore,
+	configuratorServer := server.NewConfiguratorServer(mbClient,
+		db.NewConfigurationRepo(gormdb), db.NewCommitRepo(gormdb), configStore,
 		serviceConfig.OrgName, pkg.IsDebugMode, opMgr, serviceConfig.Operation.LeaseSecs)
 
-	configuratorEventServer := server.NewConfiguratorEventServer(serviceConfig.OrgName, configuratorServer)
+	configuratorEventServer := server.NewConfiguratorEventServer(serviceConfig.OrgName,
+		configuratorServer)
 
-	log.Debugf("MessageBus Client config: %+v Client: %+v", serviceConfig.MsgClient, mbClient)
+	log.Debugf("MessageBus Client config: %+v Client: %+v", serviceConfig.MsgClient,
+		mbClient)
 
 	grpcServer := ugrpc.NewGrpcServer(*serviceConfig.Grpc, func(s *grpc.Server) {
 		pb.RegisterConfiguratorServiceServer(s, configuratorServer)
@@ -134,7 +141,8 @@ func runGrpcServer(gormdb sql.Db) {
 	})
 
 	grpcServer.RegisterDependency("db", true, ugrpc.DBCheck(gormdb))
-	grpcServer.RegisterDependency("msgclient", true, ugrpc.MsgClientCheck(serviceConfig.MsgClient.Host))
+	grpcServer.RegisterDependency("msgclient", true,
+		ugrpc.MsgClientCheck(serviceConfig.MsgClient.Host))
 
 	go grpcServer.StartServer()
 
@@ -152,7 +160,8 @@ func msgBusListener(m mb.MsgBusServiceClient) {
 	}
 
 	if err := m.Start(); err != nil {
-		log.Fatalf("Failed to start to Message Client Service routine for service %s. Error %s", pkg.ServiceName, err.Error())
+		log.Fatalf("Failed to start to Message Client Service routine for service %s. "+
+			"Error %s", pkg.ServiceName, err.Error())
 	}
 }
 
@@ -190,7 +199,8 @@ func initCommitDB(d sql.Db) {
 				return nil
 
 			}); err != nil {
-				log.Fatalf("Database initialization failed, invalid initial state. Error: %v", err)
+				log.Fatalf("Database initialization failed, invalid initial state. "+
+					"Error: %v", err)
 			}
 		}
 	}

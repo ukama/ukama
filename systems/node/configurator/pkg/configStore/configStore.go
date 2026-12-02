@@ -13,11 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io/fs"
+	"path"
 	"sort"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/msgbus"
 	"github.com/ukama/ukama/systems/node/configurator/pkg"
@@ -31,14 +33,16 @@ import (
 	utils "github.com/ukama/ukama/systems/node/configurator/pkg/utils"
 )
 
+var ErrVersionAlreadyUsed = errors.New("already used")
+
 type ConfigStore struct {
-	Store                providers.StoreProvider
+	Source               providers.Source
 	msgbus               mb.MsgBusServiceClient
 	networkClient        creg.NetworkClient
 	siteClient           creg.SiteClient
 	nodeClient           creg.NodeClient
 	NodeFeederRoutingKey msgbus.RoutingKeyBuilder
-	configRepo           db.ConfigRepo
+	configRepo           db.ConfigurationRepo
 	commitRepo           db.CommitRepo
 	OrgName              string
 }
@@ -51,8 +55,6 @@ type FilesToUpdate struct {
 type ConfigStoreProvider interface {
 	PlanConfigStoreEvent(ctx context.Context) (*CommitPlan, error)
 	PlanConfigCommit(ctx context.Context, rVer string) (*CommitPlan, error)
-	PlanConfigCommitForNode(ctx context.Context, rVer string,
-		nodeid string) (*CommitPlan, error)
 	Apply(plan *CommitPlan) map[string]error
 }
 
@@ -100,18 +102,21 @@ type ConfigMetaData struct {
 	fileName string
 }
 
-const DIR_PREFIX = "/tmp/configstore/"
-const PERM = 0755
-
-func NewConfigStore(msgB mb.MsgBusServiceClient, cnet creg.NetworkClient, csite creg.SiteClient, cnode creg.NodeClient, cfgDb db.ConfigRepo, cmtDb db.CommitRepo, orgName string, s providers.StoreProvider, t time.Duration) *ConfigStore {
+func NewConfigStore(msgB mb.MsgBusServiceClient, cnet creg.NetworkClient,
+	csite creg.SiteClient, cnode creg.NodeClient, cfgDb db.ConfigurationRepo,
+	cmtDb db.CommitRepo, orgName string, s providers.Source,
+	t time.Duration) *ConfigStore {
+	//Need to have something same to other routes
+	routingKey := msgbus.NewRoutingKeyBuilder().SetRequestType().SetCloudSource().
+		SetSystem(pkg.SystemName).SetOrgName(orgName).SetService(pkg.ServiceName)
 
 	return &ConfigStore{
-		Store:                s,
+		Source:               s,
 		networkClient:        cnet,
 		siteClient:           csite,
 		nodeClient:           cnode,
 		msgbus:               msgB,
-		NodeFeederRoutingKey: msgbus.NewRoutingKeyBuilder().SetRequestType().SetCloudSource().SetSystem(pkg.SystemName).SetOrgName(orgName).SetService(pkg.ServiceName), //Need to have something same to other routes
+		NodeFeederRoutingKey: routingKey,
 		OrgName:              orgName,
 		configRepo:           cfgDb,
 		commitRepo:           cmtDb,
@@ -121,77 +126,47 @@ func NewConfigStore(msgB mb.MsgBusServiceClient, cnet creg.NetworkClient, csite 
 func (c *ConfigStore) PlanConfigStoreEvent(ctx context.Context) (*CommitPlan, error) {
 	log.Infof("PlanConfigStoreEvent")
 
-	dir := DIR_PREFIX + utils.RandomDirName()
-
-	err := utils.CreateDir(dir, PERM)
+	revs, err := c.Source.Open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("error creating directory: %v", err)
+		log.Errorf("Failed to open config store: %v", err)
+		return nil, err
 	}
 
-	defer func() {
-		err := utils.RemoveDir(dir)
-		if err != nil {
-			log.Errorf("error removing directory: %v", err)
-		}
-	}()
-
-	// Get latest remote version
-	lVer, err := c.Store.GetLatestRemoteConfigs(dir)
+	lVer, err := revs.Latest()
 	if err != nil {
 		log.Errorf("Failed to get latest remote configs: %v", err)
 		return nil, err
 	}
 
-	/* Get current commit */
 	cVerRec, err := c.commitRepo.GetLatest()
 	if err != nil {
 		log.Errorf("Failed to get latest commit: %v", err)
 		return nil, err
 	}
 
-	// Get current committed version
-	err = c.Store.GetRemoteConfigVersion(dir, cVerRec.Hash)
-	if err != nil {
-		log.Errorf("Failed to get current remote configs: %v", err)
-		return nil, err
-	}
-
 	if lVer == cVerRec.Hash {
-		log.Infof("HandleConfigStoreEvent remote config and current commit are same %s", cVerRec.Hash)
+		log.Infof("HandleConfigStoreEvent remote config and current commit are same %s",
+			cVerRec.Hash)
 		return nil, nil
 	}
 
-	files, dir, err := c.LookingForChanges(dir, cVerRec.Hash, lVer)
+	files, snapshot, err := c.LookingForChanges(revs, cVerRec.Hash, lVer)
 	if err != nil {
-		log.Errorf("Failed to get change list for version %s from version %s.", lVer, cVerRec.Hash)
+		log.Errorf("Failed to get change list for version %s from version %s.", lVer,
+			cVerRec.Hash)
 		return nil, err
 	}
 
-	return c.PlanCommit(files, lVer, dir), nil
+	return c.PlanCommit(files, lVer, snapshot), nil
 }
 
 func (c *ConfigStore) PlanConfigCommit(ctx context.Context,
 	rVer string) (*CommitPlan, error) {
 	log.Infof("PlanConfigCommit")
 
-	dir := DIR_PREFIX + utils.RandomDirName()
-
-	err := utils.CreateDir(dir, PERM)
+	revs, err := c.Source.Open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("error creating directory: %v", err)
-	}
-
-	defer func() {
-		err := utils.RemoveDir(dir)
-		if err != nil {
-			log.Errorf("error removing directory: %v", err)
-		}
-	}()
-
-	// Get requested remote version
-	err = c.Store.GetRemoteConfigVersion(dir, rVer)
-	if err != nil {
-		log.Errorf("Failed to get requested remote configs: %v", err)
+		log.Errorf("Failed to open config store: %v", err)
 		return nil, err
 	}
 
@@ -202,116 +177,160 @@ func (c *ConfigStore) PlanConfigCommit(ctx context.Context,
 	}
 
 	if rVer == cVerRec.Hash {
-		log.Infof("HandleConfigCommitReq remote config and requested commit are same %s", cVerRec.Hash)
+		log.Infof("HandleConfigCommitReq remote config and requested commit are same %s",
+			cVerRec.Hash)
 		return nil, nil
 	}
 
-	// Get current committed version
-	err = c.Store.GetRemoteConfigVersion(dir, cVerRec.Hash)
-	if err != nil {
-		log.Errorf("Failed to get current remote configs: %v", err)
+	if err := c.checkNotUsed(rVer); err != nil {
+		log.Errorf("Failed to accept requested version %s: %v", rVer, err)
 		return nil, err
 	}
 
-	files, dir, err := c.LookingForChanges(dir, cVerRec.Hash, rVer)
+	files, snapshot, err := c.LookingForChanges(revs, cVerRec.Hash, rVer)
 	if err != nil {
-		log.Errorf("Failed to get change list for version %s from version %s.", rVer, cVerRec.Hash)
+		log.Errorf("Failed to get change list for version %s from version %s.", rVer,
+			cVerRec.Hash)
 		return nil, err
 	}
 
-	return c.PlanCommit(files, rVer, dir), nil
+	return c.PlanCommit(files, rVer, snapshot), nil
 }
 
-func (c *ConfigStore) PlanConfigCommitForNode(ctx context.Context, rVer string,
-	nodeid string) (*CommitPlan, error) {
-	log.Infof("PlanConfigCommitForNode")
-
-	dir := DIR_PREFIX + utils.RandomDirName()
-
-	err := utils.CreateDir(dir, PERM)
-	if err != nil {
-		return nil, fmt.Errorf("error creating directory: %v", err)
+func (c *ConfigStore) checkNotUsed(version string) error {
+	_, err := c.commitRepo.Get(version)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
 	}
 
-	defer func() {
-		err := utils.RemoveDir(dir)
-		if err != nil {
-			log.Errorf("error removing directory: %v", err)
-		}
-	}()
-
-	// Get requested remote version
-	err = c.Store.GetRemoteConfigVersion(dir, rVer)
 	if err != nil {
-		log.Errorf("Failed to get requested remote configs: %v", err)
-		return nil, err
+		return fmt.Errorf("error checking if version %s was used: %w", version, err)
 	}
 
-	files, dir, err := c.LookingForNodeConfigs(dir, nodeid, rVer)
-	if err != nil {
-		log.Errorf("Failed to get change list of configs for node %s in rev %s.", nodeid, rVer)
-		return nil, err
-	}
-
-	return c.PlanCommit(files, rVer, dir), nil
+	return fmt.Errorf("version %s was %w; to go back, revert the change in the "+
+		"config store", version, ErrVersionAlreadyUsed)
 }
 
-func (c *ConfigStore) LookingForNodeConfigs(dir string, nodeId string, rVer string) ([]FilesToUpdate, string, error) {
-	log.Infof("Looking for nodeid %s configs", nodeId)
-
-	path, err := utils.FindDir(nodeId, dir+providers.COMMIT_DIR_NAME)
-	if err != nil {
-		log.Errorf("Failed to find nodeid %s config under %s dir", nodeId, dir+providers.COMMIT_DIR_NAME)
-		return nil, "", err
-	}
-
-	filesUpdated, err := utils.GetFiles(*path)
-	if err != nil {
-		log.Errorf("Failed to get diff remote configs: %v", err)
-		return nil, "", err
-	}
-
-	var filesToUpdate []FilesToUpdate
-	lprefix := dir + providers.COMMIT_DIR_NAME + "/"
-	for _, file := range filesUpdated {
-		filePath := strings.Split(file, lprefix)
-		filesToUpdate = append(filesToUpdate, FilesToUpdate{Name: filePath[1], Reason: REASON_ADDED})
-	}
-
-	log.Infof("Files to be updated %+v", filesToUpdate)
-	return filesToUpdate, lprefix, nil
-}
-
-func (c *ConfigStore) LookingForChanges(dir string, cVer string, rVer string) ([]FilesToUpdate, string, error) {
+func (c *ConfigStore) LookingForChanges(revs providers.Revisions, cVer string,
+	rVer string) ([]FilesToUpdate, fs.FS, error) {
 	log.Infof("Looking for changes in config")
 
-	filesUpdated, err := c.Store.GetDiff(cVer, rVer, dir+providers.LATEST_DIR_NAME)
+	current, err := revs.Snapshot(cVer)
+	if err != nil {
+		log.Errorf("Failed to get current remote configs: %v", err)
+		return nil, nil, err
+	}
+
+	requested, err := revs.Snapshot(rVer)
+	if err != nil {
+		log.Errorf("Failed to get requested remote configs: %v", err)
+		return nil, nil, err
+	}
+
+	filesUpdated, err := changedFiles(revs, current, requested, cVer, rVer)
 	if err != nil {
 		log.Errorf("Failed to get diff remote configs: %v", err)
-		return nil, "", err
+		return nil, nil, err
 	}
 
 	var filesToUpdate []FilesToUpdate
-	cfPrefix := dir + providers.COMMIT_DIR_NAME + "/"
-	lfPrefix := dir + providers.LATEST_DIR_NAME + "/"
 	for _, file := range filesUpdated {
-		_, change, reason, err := utils.JsonDiff(cfPrefix+file, lfPrefix+file)
+		source, err := readSnapshotFile(current, file)
 		if err != nil {
-			log.Errorf("Failed to get json diff between %s and %s: %v", cfPrefix+file, lfPrefix+file, err)
-			return nil, "", err
+			return nil, nil, err
+		}
+
+		target, err := readSnapshotFile(requested, file)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		_, change, reason, err := utils.JsonDiff(source, target)
+		if err != nil {
+			log.Errorf("Failed to get json diff of %s between %s and %s: %v", file, cVer,
+				rVer, err)
+			return nil, nil, err
 		}
 
 		if change {
-			filesToUpdate = append(filesToUpdate, FilesToUpdate{Name: file, Reason: reason})
+			filesToUpdate = append(filesToUpdate, FilesToUpdate{Name: file,
+				Reason: reason})
 		}
 	}
 
 	log.Infof("Files to be updated %+v", filesToUpdate)
-	return filesToUpdate, lfPrefix, nil
+	return filesToUpdate, requested, nil
+}
+
+func changedFiles(revs providers.Revisions, current fs.FS, requested fs.FS, cVer string,
+	rVer string) ([]string, error) {
+	if lister, ok := revs.(providers.ChangeLister); ok {
+		return lister.ChangedFiles(cVer, rVer)
+	}
+
+	currentFiles, err := snapshotFiles(current)
+	if err != nil {
+		return nil, err
+	}
+
+	requestedFiles, err := snapshotFiles(requested)
+	if err != nil {
+		return nil, err
+	}
+
+	var files []string
+	for name, data := range requestedFiles {
+		if old, ok := currentFiles[name]; !ok || string(old) != string(data) {
+			files = append(files, name)
+		}
+	}
+	for name := range currentFiles {
+		if _, ok := requestedFiles[name]; !ok {
+			files = append(files, name)
+		}
+	}
+	sort.Strings(files)
+
+	return files, nil
+}
+
+func snapshotFiles(snapshot fs.FS) (map[string][]byte, error) {
+	files := make(map[string][]byte)
+
+	err := fs.WalkDir(snapshot, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+
+		data, err := fs.ReadFile(snapshot, name)
+		if err != nil {
+			return err
+		}
+		files[name] = data
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error listing config files: %w", err)
+	}
+
+	return files, nil
+}
+
+func readSnapshotFile(snapshot fs.FS, name string) ([]byte, error) {
+	data, err := fs.ReadFile(snapshot, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error reading config file %s: %w", name, err)
+	}
+
+	return data, nil
 }
 
 func (c *ConfigStore) PlanCommit(filesToUpdate []FilesToUpdate, rVer string,
-	dir string) *CommitPlan {
+	snapshot fs.FS) *CommitPlan {
 	plan := &CommitPlan{
 		Version:   rVer,
 		configs:   make(map[string]*ConfigData, len(filesToUpdate)),
@@ -337,9 +356,11 @@ func (c *ConfigStore) PlanCommit(filesToUpdate []FilesToUpdate, rVer string,
 
 			/* This will filter out invalid network, site and nodes
 			Also reads the file store the config */
-			configToCommit, err := c.PrepareConfigCommit(cMetaData, dir+file.Name, file.Reason)
+			configToCommit, err := c.PrepareConfigCommit(cMetaData, snapshot, file.Name,
+				file.Reason)
 			if err != nil {
-				log.Errorf("Failed to prepare config commit for file %s and metadata %v. Error: %v", file.Name, c, err)
+				log.Errorf("Failed to prepare config commit for file %s and "+
+					"metadata %v. Error: %v", file.Name, c, err)
 				continue
 			}
 			configToCommit.Reason = file.Reason
@@ -419,7 +440,8 @@ func IfFileName(f string) bool {
 	return fileName
 }
 
-func (c *ConfigStore) PrepareConfigCommit(d *ConfigMetaData, file string, reason int) (*ConfigData, error) {
+func (c *ConfigStore) PrepareConfigCommit(d *ConfigMetaData, snapshot fs.FS, file string,
+	reason int) (*ConfigData, error) {
 
 	log.Infof("Preparing commit config %s for node %+v", file, d)
 	// var netId uuid.UUID
@@ -427,11 +449,13 @@ func (c *ConfigStore) PrepareConfigCommit(d *ConfigMetaData, file string, reason
 
 	// netId, err = uuid.FromString(d.network)
 	// if err != nil {
-	// 	return nil, status.Errorf(codes.InvalidArgument, "invalid network ID format: %s", err.Error())
+	// return nil, status.Errorf(codes.InvalidArgument, "invalid network ID format: %s",
+	// err.Error())
 	// }
 
 	// if err := c.registrySystem.ValidateNetwork(netId.String(), d.org); err != nil {
-	// 	return nil, status.Errorf(codes.InvalidArgument, "invalid network ID: %s", err.Error())
+	// return nil, status.Errorf(codes.InvalidArgument, "invalid network ID: %s",
+	// err.Error())
 	// }
 
 	// if err := c.registrySystem.ValidateSite(d.network, d.site, d.org); err != nil {
@@ -444,7 +468,7 @@ func (c *ConfigStore) PrepareConfigCommit(d *ConfigMetaData, file string, reason
 
 	var data []byte
 	if reason != REASON_DELETED {
-		data, err = os.ReadFile(file)
+		data, err = fs.ReadFile(snapshot, file)
 		if err != nil {
 			log.Errorf("unable to read file %s. Error %v", file, err)
 			return nil, err
@@ -452,7 +476,7 @@ func (c *ConfigStore) PrepareConfigCommit(d *ConfigMetaData, file string, reason
 	}
 
 	configReq := &ConfigData{
-		FileName: filepath.Base(file), /* filename with path */
+		FileName: path.Base(file), /* filename with path */
 		App:      d.app,
 		Data:     data,
 	}
@@ -533,17 +557,19 @@ func (c *ConfigStore) recordState(n string, commit string, state db.CommitState)
 		return err
 	}
 
-	cRec.Commit = db.Commit{Hash: commit}
+	last := &db.Commit{Hash: commit}
 
 	cmt, err := c.commitRepo.Get(commit)
 	if err == nil {
-		cRec.Commit = *cmt
+		last = cmt
 	}
 
-	return c.configRepo.UpdateLastCommit(*cRec, &state)
+	return c.configRepo.Update(*cRec, db.ConfigurationUpdate{LastCommit: last,
+		LastCommitState: &state})
 }
 
-func (c *ConfigStore) PublishCommitInfo(m *ConfigMetaData, route string, ver string, t uint32, count int) error {
+func (c *ConfigStore) PublishCommitInfo(m *ConfigMetaData, route string, ver string,
+	t uint32, count int) error {
 	m.app = "configd"
 	m.fileName = "version.json"
 
@@ -559,7 +585,8 @@ func (c *ConfigStore) PublishCommitInfo(m *ConfigMetaData, route string, ver str
 
 	jd, err := json.Marshal(&cdata)
 	if err != nil {
-		log.Errorf("Failed to marshal config version data %+v. Errors %s", cdata, err.Error())
+		log.Errorf("Failed to marshal config version data %+v. Errors %s", cdata,
+			err.Error())
 		return err
 	}
 
@@ -579,7 +606,8 @@ func (c *ConfigStore) PublishCommitInfo(m *ConfigMetaData, route string, ver str
 
 	err = c.msgbus.PublishRequest(route, msg)
 	if err != nil {
-		log.Errorf("Failed to publish message %+v with key %+v. Errors %s", jsonMsg, route, err.Error())
+		log.Errorf("Failed to publish message %+v with key %+v. Errors %s", jsonMsg,
+			route, err.Error())
 		return err
 	}
 

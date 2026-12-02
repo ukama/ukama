@@ -10,15 +10,17 @@ package db
 
 import (
 	"github.com/ukama/ukama/systems/common/sql"
-
-	"gorm.io/gorm/clause"
 )
 
 type CommitRepo interface {
-	Add(hash string) error
 	Get(hash string) (*Commit, error)
-	GetAll() ([]Commit, error)
+	List(f CommitFilter) ([]Commit, error)
 	GetLatest() (*Commit, error)
+}
+
+type CommitFilter struct {
+	Hash  string
+	Limit int
 }
 
 type commitRepo struct {
@@ -29,19 +31,6 @@ func NewCommitRepo(db sql.Db) CommitRepo {
 	return &commitRepo{
 		Db: db,
 	}
-}
-
-func (n *commitRepo) Add(hash string) error {
-	commit := Commit{
-		Hash: hash,
-	}
-
-	r := n.Db.GetGormDb().Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "hash"}},
-		DoNothing: true,
-	}).Create(&commit)
-
-	return r.Error
 }
 
 func (n *commitRepo) Get(hash string) (*Commit, error) {
@@ -55,16 +44,25 @@ func (n *commitRepo) Get(hash string) (*Commit, error) {
 	return &commit, nil
 }
 
-func (n *commitRepo) GetAll() ([]Commit, error) {
-	var commit []Commit
+func (n *commitRepo) List(f CommitFilter) ([]Commit, error) {
+	var commits []Commit
 
-	result := n.Db.GetGormDb().Find(&commit)
+	q := n.Db.GetGormDb()
 
+	if f.Hash != "" {
+		q = q.Where("hash = ?", f.Hash)
+	}
+
+	if f.Limit > 0 {
+		q = q.Limit(f.Limit)
+	}
+
+	result := q.Order("id").Find(&commits)
 	if result.Error != nil {
 		return nil, result.Error
 	}
 
-	return commit, nil
+	return commits, nil
 }
 
 func (n *commitRepo) GetLatest() (*Commit, error) {

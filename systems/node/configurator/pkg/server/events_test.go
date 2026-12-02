@@ -10,20 +10,23 @@ package server
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
-	mbmocks "github.com/ukama/ukama/systems/common/mocks"
-	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
-	eCfgPb "github.com/ukama/ukama/systems/common/pb/gen/ukama"
+	"google.golang.org/protobuf/types/known/anypb"
+	"gorm.io/gorm"
+
 	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/node/configurator/mocks"
 	"github.com/ukama/ukama/systems/node/configurator/pkg"
 	"github.com/ukama/ukama/systems/node/configurator/pkg/db"
-	"google.golang.org/protobuf/types/known/anypb"
-	"gorm.io/gorm"
+
+	mbmocks "github.com/ukama/ukama/systems/common/mocks"
+	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
+	eCfgPb "github.com/ukama/ukama/systems/common/pb/gen/ukama"
 )
 
 var testNode = ukama.NewVirtualNodeId("HomeNode")
@@ -33,10 +36,11 @@ func TestConfiguratorServer_EventNotification(t *testing.T) {
 	// Arrange
 	msgbusClient := &mbmocks.MsgBusServiceClient{}
 	commitRepo := &mocks.CommitRepo{}
-	configRepo := &mocks.ConfigRepo{}
+	configRepo := &mocks.ConfigurationRepo{}
 	configStore := &mocks.ConfigStoreProvider{}
 
-	s := NewConfiguratorServer(msgbusClient, configRepo, commitRepo, configStore, testOrgName, pkg.IsDebugMode,
+	s := NewConfiguratorServer(msgbusClient, configRepo, commitRepo, configStore,
+		testOrgName, pkg.IsDebugMode,
 		nil,
 		0,
 	)
@@ -62,9 +66,6 @@ func TestConfiguratorServer_EventNotification(t *testing.T) {
 		})
 
 		assert.NoError(t, err)
-		// Registration must not configure an unassigned node.
-		configStore.AssertNotCalled(t, "PlanConfigCommitForNode", mock.Anything,
-			mock.Anything, mock.Anything)
 		configStore.AssertExpectations(t)
 		assert.NoError(t, err)
 	})
@@ -120,9 +121,12 @@ func TestConfiguratorServer_EventNotification(t *testing.T) {
 		commitRepo.On("Get", evt.Commit).Return(&cmt, nil).Once()
 		cfg.Commit = cmt
 
-		configRepo.On("UpdateCurrentCommit", mock.Anything, mock.MatchedBy(func(a *db.CommitState) bool {
-			return *a == db.CommitState(evt.Status)
-		})).Return(nil).Once()
+		configRepo.On("Update", mock.Anything,
+			mock.MatchedBy(func(ch db.ConfigurationUpdate) bool {
+				return ch.LastCommit == nil && ch.LastCommitState == nil &&
+					ch.Commit.Hash == evt.Commit &&
+					*ch.State == db.CommitState(evt.Status)
+			})).Return(nil).Once()
 
 		_, err = eventServer.EventNotification(context.Background(), &epb.Event{
 			RoutingKey: "event.node.local.testorg.messaging.mesh.config.create",
@@ -158,9 +162,12 @@ func TestConfiguratorServer_EventNotification(t *testing.T) {
 
 		commitRepo.On("Get", evt.Commit).Return(&cmt, nil).Once()
 
-		configRepo.On("UpdateLastCommit", mock.Anything, mock.MatchedBy(func(a *db.CommitState) bool {
-			return *a == db.CommitState(evt.Status)
-		})).Return(nil).Once()
+		configRepo.On("Update", mock.Anything,
+			mock.MatchedBy(func(ch db.ConfigurationUpdate) bool {
+				return ch.Commit == nil && ch.State == nil &&
+					ch.LastCommit.Hash == evt.Commit &&
+					*ch.LastCommitState == db.CommitState(evt.Status)
+			})).Return(nil).Once()
 
 		_, err = eventServer.EventNotification(context.Background(), &epb.Event{
 			RoutingKey: "event.node.local.testorg.messaging.mesh.config.create",
@@ -172,4 +179,111 @@ func TestConfiguratorServer_EventNotification(t *testing.T) {
 		configStore.AssertExpectations(t)
 		assert.NoError(t, err)
 	})
+}
+
+const (
+	nodeCreateRoute   = "event.cloud.local.testorg.registry.node.node.create"
+	nodeDeleteRoute   = "event.cloud.local.testorg.registry.node.node.delete"
+	configUpdateRoute = "event.node.local.testorg.messaging.mesh.config.create"
+	testCommitHash    = "commithash"
+)
+
+func configUpdate(t *testing.T, status eCfgPb.UpdateStatus) *anypb.Any {
+	msg, err := anypb.New(&eCfgPb.NodeConfigUpdateEvent{NodeId: testNode.String(),
+		Commit: testCommitHash, Status: status})
+	assert.NoError(t, err)
+
+	return msg
+}
+
+func TestConfiguratorEventServer_EventNotificationErrors(t *testing.T) {
+	errRepo := errors.New("repo down")
+	wrongPayload, err := anypb.New(&epb.Notification{})
+	assert.NoError(t, err)
+	nodeCreate, err := anypb.New(&epb.EventRegistryNodeCreate{NodeId: testNode.String()})
+	assert.NoError(t, err)
+	nodeDelete, err := anypb.New(&epb.EventRegistryNodeDelete{NodeId: testNode.String()})
+	assert.NoError(t, err)
+
+	tests := []struct {
+		name    string
+		route   string
+		msg     *anypb.Any
+		setup   func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo)
+		wantErr bool
+	}{
+		{name: "NodeCreateWrongPayload", route: nodeCreateRoute, msg: wrongPayload,
+			wantErr: true},
+		{name: "NodeDeleteWrongPayload", route: nodeDeleteRoute, msg: wrongPayload,
+			wantErr: true},
+		{name: "ConfigUpdateWrongPayload", route: configUpdateRoute, msg: wrongPayload,
+			wantErr: true},
+		{name: "UnknownRoute", route: "event.cloud.local.testorg.foo.bar.baz.buz",
+			msg: wrongPayload},
+		{name: "NodeCreateRepoFailure", route: nodeCreateRoute, msg: nodeCreate,
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Add", testNode.String()).Return(errRepo).Once()
+			}, wantErr: true},
+		{name: "NodeDeleteRepoFailure", route: nodeDeleteRoute, msg: nodeDelete,
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Delete", testNode.String()).Return(errRepo).Once()
+			}, wantErr: true},
+		{name: "ConfigUpdateUnknownNode", route: configUpdateRoute,
+			msg: configUpdate(t, eCfgPb.UpdateStatus_Success),
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Get", testNode.String()).Return(nil, errRepo).Once()
+			}, wantErr: true},
+		{name: "ConfigUpdateUnknownCommit", route: configUpdateRoute,
+			msg: configUpdate(t, eCfgPb.UpdateStatus_Success),
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Get", testNode.String()).Return(&db.Configuration{}, nil).Once()
+				cmt.On("Get", testCommitHash).Return(nil, errRepo).Once()
+			}, wantErr: true},
+		{name: "ConfigUpdateCurrentCommitFailure", route: configUpdateRoute,
+			msg: configUpdate(t, eCfgPb.UpdateStatus_Success),
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Get", testNode.String()).Return(&db.Configuration{}, nil).Once()
+				cmt.On("Get", testCommitHash).Return(&db.Commit{}, nil).Once()
+				cfg.On("Update", mock.Anything, mock.Anything).
+					Return(errRepo).Once()
+			}, wantErr: true},
+		{name: "ConfigUpdateLastCommitFailure", route: configUpdateRoute,
+			msg: configUpdate(t, eCfgPb.UpdateStatus_Failed),
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Get", testNode.String()).Return(&db.Configuration{}, nil).Once()
+				cmt.On("Get", testCommitHash).Return(&db.Commit{}, nil).Once()
+				cfg.On("Update", mock.Anything, mock.Anything).
+					Return(errRepo).Once()
+			}, wantErr: true},
+		{name: "ConfigUpdateUnwantedState", route: configUpdateRoute,
+			msg: configUpdate(t, eCfgPb.UpdateStatus_Partial),
+			setup: func(cfg *mocks.ConfigurationRepo, cmt *mocks.CommitRepo) {
+				cfg.On("Get", testNode.String()).Return(&db.Configuration{}, nil).Once()
+				cmt.On("Get", testCommitHash).Return(&db.Commit{}, nil).Once()
+			}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configRepo := &mocks.ConfigurationRepo{}
+			commitRepo := &mocks.CommitRepo{}
+			if tt.setup != nil {
+				tt.setup(configRepo, commitRepo)
+			}
+			s := NewConfiguratorServer(&mbmocks.MsgBusServiceClient{}, configRepo,
+				commitRepo, &mocks.ConfigStoreProvider{}, testOrgName, pkg.IsDebugMode,
+				nil, 0)
+
+			_, err := NewConfiguratorEventServer(testOrgName, s).EventNotification(
+				context.Background(), &epb.Event{RoutingKey: tt.route, Msg: tt.msg})
+
+			if tt.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+			configRepo.AssertExpectations(t)
+			commitRepo.AssertExpectations(t)
+		})
+	}
 }
