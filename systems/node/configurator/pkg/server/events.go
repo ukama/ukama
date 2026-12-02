@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"strings"
 
-
 	"github.com/ukama/ukama/systems/common/msgbus"
 	"github.com/ukama/ukama/systems/node/configurator/pkg/db"
 
@@ -29,17 +28,21 @@ type ConfiguratorEventServer struct {
 	epb.UnimplementedEventNotificationServiceServer
 }
 
-func NewConfiguratorEventServer(orgName string, s *ConfiguratorServer) *ConfiguratorEventServer {
+func NewConfiguratorEventServer(orgName string,
+	s *ConfiguratorServer) *ConfiguratorEventServer {
 	return &ConfiguratorEventServer{
 		s:       s,
 		orgName: orgName,
 	}
 }
 
-func (n *ConfiguratorEventServer) EventNotification(ctx context.Context, e *epb.Event) (*epb.EventResponse, error) {
-	log.Infof("Received a message with Routing key %s and Message %+v", e.RoutingKey, e.Msg)
+func (n *ConfiguratorEventServer) EventNotification(ctx context.Context,
+	e *epb.Event) (*epb.EventResponse, error) {
+	log.Infof("Received a message with Routing key %s and Message %+v", e.RoutingKey,
+		e.Msg)
 	switch e.RoutingKey {
-	case msgbus.PrepareRoute(n.orgName, "event.cloud.local.{{ .Org}}.registry.node.node.create"):
+	case msgbus.PrepareRoute(n.orgName,
+		"event.cloud.local.{{ .Org}}.registry.node.node.create"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.EventRegistryNodeCreate](e.Msg)
 		if err != nil {
 			log.Errorf("Failed to unmarshal EventRegistryNodeCreate: %v", err)
@@ -51,7 +54,8 @@ func (n *ConfiguratorEventServer) EventNotification(ctx context.Context, e *epb.
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(n.orgName, "event.cloud.local.{{ .Org}}.registry.node.node.delete"):
+	case msgbus.PrepareRoute(n.orgName,
+		"event.cloud.local.{{ .Org}}.registry.node.node.delete"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.EventRegistryNodeDelete](e.Msg)
 		if err != nil {
 			log.Errorf("Failed to unmarshal EventRegistryNodeDelete: %v", err)
@@ -63,7 +67,8 @@ func (n *ConfiguratorEventServer) EventNotification(ctx context.Context, e *epb.
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(n.orgName, "event.node.local.{{ .Org}}.messaging.mesh.config.create"):
+	case msgbus.PrepareRoute(n.orgName,
+		"event.node.local.{{ .Org}}.messaging.mesh.config.create"):
 		msg, err := cpb.UnmarshalProtoEvent[eCfgPb.NodeConfigUpdateEvent](e.Msg)
 		if err != nil {
 			log.Errorf("Failed to unmarshal NodeConfigUpdateEvent: %v", err)
@@ -82,7 +87,8 @@ func (n *ConfiguratorEventServer) EventNotification(ctx context.Context, e *epb.
 }
 
 // so, commenting for compiling.
-func (n *ConfiguratorEventServer) handleRegistryNodeAddEvent(key string, msg *epb.EventRegistryNodeCreate) error {
+func (n *ConfiguratorEventServer) handleRegistryNodeAddEvent(key string,
+	msg *epb.EventRegistryNodeCreate) error {
 	log.Infof("Keys %s and Proto is: %+v", key, msg)
 
 	//TBU
@@ -94,7 +100,8 @@ func (n *ConfiguratorEventServer) handleRegistryNodeAddEvent(key string, msg *ep
 	*/
 	err := n.s.configRepo.Add(strings.ToLower(msg.NodeId))
 	if err != nil {
-		log.Errorf("Error adding node %s to configuration repo.Error: %+v", msg.NodeId, err)
+		log.Errorf("Error adding node %s to configuration repo.Error: %+v", msg.NodeId,
+			err)
 		return err
 	}
 
@@ -103,26 +110,30 @@ func (n *ConfiguratorEventServer) handleRegistryNodeAddEvent(key string, msg *ep
 	return nil
 }
 
-func (n *ConfiguratorEventServer) handleRegistryNodeDeleteEvent(msg *epb.EventRegistryNodeDelete) error {
+func (n *ConfiguratorEventServer) handleRegistryNodeDeleteEvent(
+	msg *epb.EventRegistryNodeDelete) error {
 	nodeId := strings.ToLower(msg.NodeId)
 	if nodeId == "" {
 		return fmt.Errorf("node delete event has no node id")
 	}
 
 	if err := n.s.configRepo.Delete(nodeId); err != nil {
-		log.Errorf("Error deleting node %s from configuration repo. Error: %+v", nodeId, err)
+		log.Errorf("Error deleting node %s from configuration repo. Error: %+v", nodeId,
+			err)
 		return err
 	}
 	return nil
 }
 
 // so, commenting for compiling.
-func (n *ConfiguratorEventServer) handleNodeConfigUpdateEvent(key string, msg *eCfgPb.NodeConfigUpdateEvent) error {
+func (n *ConfiguratorEventServer) handleNodeConfigUpdateEvent(key string,
+	msg *eCfgPb.NodeConfigUpdateEvent) error {
 	log.Infof("Keys %s and Proto is: %+v", key, msg)
 
 	cfg, err := n.s.configRepo.Get(strings.ToLower(msg.NodeId))
 	if err != nil {
-		log.Errorf("Error reading node %s from configuration repo.Error: %+v", msg.NodeId, err)
+		log.Errorf("Error reading node %s from configuration repo.Error: %+v", msg.NodeId,
+			err)
 		return err
 	}
 
@@ -135,16 +146,19 @@ func (n *ConfiguratorEventServer) handleNodeConfigUpdateEvent(key string, msg *e
 	state := db.CommitState(uint8(msg.GetStatus()))
 	switch state {
 	case db.Success, db.Rollback, db.Default:
-		cfg.Commit = *c
-		err = n.s.configRepo.UpdateCurrentCommit(*cfg, &state)
+		err = n.s.configRepo.Update(*cfg, db.ConfigurationUpdate{Commit: c,
+			State: &state})
 		if err != nil {
-			log.Errorf("Error updating node %s commit configuration repo.Error: %+v", msg.NodeId, err)
+			log.Errorf("Error updating node %s commit configuration repo.Error: %+v",
+				msg.NodeId, err)
 			return err
 		}
 	case db.Failed:
-		err = n.s.configRepo.UpdateLastCommit(*cfg, &state)
+		err = n.s.configRepo.Update(*cfg, db.ConfigurationUpdate{LastCommit: c,
+			LastCommitState: &state})
 		if err != nil {
-			log.Errorf("Error adding node %s last commit configuration repo.Error: %+v", msg.NodeId, err)
+			log.Errorf("Error adding node %s last commit configuration repo.Error: %+v",
+				msg.NodeId, err)
 			return err
 		}
 	default:

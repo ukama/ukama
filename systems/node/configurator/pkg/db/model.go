@@ -35,12 +35,12 @@ type CommitState uint8
 
 const (
 	Undefined CommitState = iota
-	Default   CommitState = 1 /* First time when node connects */
-	Success   CommitState = 2 /* After first successful commit */
-	Failed    CommitState = 3 /* After failed  commit */
-	Published CommitState = 4 /* After commit is pushed to NodeFeeder but still waiting for confirmation from node */
-	Partial   CommitState = 5 /* After partial commits */
-	Rollback  CommitState = 6 /* After commit is pushed to msgclient.*/
+	Default               /* First time when node connects */
+	Success               /* After first successful commit */
+	Failed                /* After failed  commit */
+	Published             /* After commit is pushed to NodeFeeder but still waiting for confirmation from node */
+	Partial               /* After partial commits */
+	Rollback              /* After commit is pushed to msgclient.*/
 )
 
 func (e *CommitState) Scan(value interface{}) error {
@@ -77,9 +77,9 @@ func ParseCommitState(s string) CommitState {
 		return Success
 	case "failed":
 		return Failed
-	case "committed":
-		return Rollback
 	case "rollback":
+		return Rollback
+	case "published":
 		return Published
 	default:
 		return Undefined

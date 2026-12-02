@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -45,7 +46,7 @@ func newTestServer() (*ConfiguratorServer, serverDeps) {
 		configStore: &mocks.ConfigStoreProvider{},
 		opMgr:       &cmocks.ManagerClient{},
 	}
-	s := NewConfiguratorServer(&cmocks.MsgBusServiceClient{}, &mocks.ConfigRepo{},
+	s := NewConfiguratorServer(&cmocks.MsgBusServiceClient{}, &mocks.ConfigurationRepo{},
 		&mocks.CommitRepo{}, d.configStore, testOrgName, pkg.IsDebugMode, d.opMgr,
 		1800)
 	return s, d
@@ -110,6 +111,20 @@ func TestConfiguratorServer_ApplyConfig(t *testing.T) {
 
 		assert.Equal(t, codes.Internal, status.Code(err))
 		d.opMgr.AssertNotCalled(t, "Start", mock.Anything)
+	})
+
+	t.Run("AlreadyUsedVersionIsFailedPrecondition", func(t *testing.T) {
+		s, d := newTestServer()
+		d.configStore.On("PlanConfigCommit", mock.Anything, testHash).
+			Return(nil, fmt.Errorf("version %s was %w", testHash,
+				configstore.ErrVersionAlreadyUsed)).Once()
+
+		_, err := s.ApplyConfig(context.Background(), req)
+
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+		assert.ErrorContains(t, err, testHash)
+		d.opMgr.AssertNotCalled(t, "Start", mock.Anything)
+		d.configStore.AssertNotCalled(t, "Apply", mock.Anything)
 	})
 
 	t.Run("LocksEachNodeAndCompletesAfterDispatch", func(t *testing.T) {
@@ -253,7 +268,7 @@ func TestConfiguratorServer_ConfigEvent(t *testing.T) {
 
 func TestConfiguratorServer_GetConfigVersion(t *testing.T) {
 	s, _ := newTestServer()
-	configRepo := &mocks.ConfigRepo{}
+	configRepo := &mocks.ConfigurationRepo{}
 	s.configRepo = configRepo
 	configRepo.On("Get", "node-id").Return(&db.Configuration{
 		NodeId:          "node-id",

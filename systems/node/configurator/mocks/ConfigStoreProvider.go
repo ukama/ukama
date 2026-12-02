@@ -65,36 +65,6 @@ func (_m *ConfigStoreProvider) PlanConfigCommit(ctx context.Context, rVer string
 	return r0, r1
 }
 
-// PlanConfigCommitForNode provides a mock function with given fields: ctx, rVer, nodeid
-func (_m *ConfigStoreProvider) PlanConfigCommitForNode(ctx context.Context, rVer string, nodeid string) (*configstore.CommitPlan, error) {
-	ret := _m.Called(ctx, rVer, nodeid)
-
-	if len(ret) == 0 {
-		panic("no return value specified for PlanConfigCommitForNode")
-	}
-
-	var r0 *configstore.CommitPlan
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) (*configstore.CommitPlan, error)); ok {
-		return rf(ctx, rVer, nodeid)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) *configstore.CommitPlan); ok {
-		r0 = rf(ctx, rVer, nodeid)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*configstore.CommitPlan)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
-		r1 = rf(ctx, rVer, nodeid)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // PlanConfigStoreEvent provides a mock function with given fields: ctx
 func (_m *ConfigStoreProvider) PlanConfigStoreEvent(ctx context.Context) (*configstore.CommitPlan, error) {
 	ret := _m.Called(ctx)

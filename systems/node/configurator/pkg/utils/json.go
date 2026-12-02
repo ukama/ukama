@@ -10,42 +10,44 @@ package utils
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/wI2L/jsondiff"
 
 	log "github.com/sirupsen/logrus"
 )
 
-func JsonDiff(srcFile string, targetFile string) ([]string, bool, int, error) {
+const (
+	stateAdded   = 1
+	stateDeleted = 2
+	stateUpdated = 3
+)
+
+func JsonDiff(source []byte, target []byte) ([]string, bool, int, error) {
 	change := false
 	state := 0
-	source, err := os.ReadFile(srcFile)
-	if err != nil {
-		log.Warningf("File may be added in latest commit. Error reading json file %s.  Error %+v", srcFile, err)
+
+	if source == nil {
+		log.Warningf("File may be added in latest commit")
 		source = []byte("{}")
-		state = 1 /* Added */
+		state = stateAdded
 	}
 
-	target, err := os.ReadFile(targetFile)
-	if err != nil {
-		log.Warningf("File may be deleted in latest commit. Error reading json file %s: %v", targetFile, err)
-		state = 2 /* State */
-		return nil, true, state, nil
+	if target == nil {
+		log.Warningf("File may be deleted in latest commit")
+		return nil, true, stateDeleted, nil
 	}
 
 	patch, err := jsondiff.CompareJSON(source, target)
 	if err != nil {
-		log.Errorf("error comparing json file %s and %s: %v", srcFile, targetFile, err)
-		return nil, change, state, err
+		log.Errorf("error comparing json content: %v", err)
+		return nil, change, state, fmt.Errorf("error comparing json content: %w", err)
 	}
 
 	var changedValues []string
 	for _, op := range patch {
-		fmt.Printf("%s\n", op)
 		changedValues = append(changedValues, op.String())
 		change = true
-		state = 3 /* Updated */
+		state = stateUpdated
 	}
 
 	return changedValues, change, state, nil

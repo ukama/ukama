@@ -14,11 +14,12 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/ukama/ukama/systems/common/msgbus"
 	"github.com/ukama/ukama/systems/node/configurator/pkg"
 	"github.com/ukama/ukama/systems/node/configurator/pkg/db"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	log "github.com/sirupsen/logrus"
 	mb "github.com/ukama/ukama/systems/common/msgBusServiceClient"
@@ -40,18 +41,21 @@ type ConfiguratorServer struct {
 	orgName                string
 	configStore            configstore.ConfigStoreProvider
 	commitRepo             db.CommitRepo
-	configRepo             db.ConfigRepo
+	configRepo             db.ConfigurationRepo
 	opManager              copr.ManagerClient
 	opLeaseSecs            uint32
 }
 
-func NewConfiguratorServer(msgBus mb.MsgBusServiceClient, cfgDb db.ConfigRepo,
+func NewConfiguratorServer(msgBus mb.MsgBusServiceClient, cfgDb db.ConfigurationRepo,
 	cmtDb db.CommitRepo, configStore configstore.ConfigStoreProvider, orgName string,
 	debug bool, opMgr copr.ManagerClient, leaseSecs uint32) *ConfiguratorServer {
 
 	log.Infof("Config store created: %+v", configStore)
+	routingKey := msgbus.NewRoutingKeyBuilder().SetCloudSource().
+		SetSystem(pkg.SystemName).SetOrgName(orgName).SetService(pkg.ServiceName)
+
 	return &ConfiguratorServer{
-		configuratorRoutingKey: msgbus.NewRoutingKeyBuilder().SetCloudSource().SetSystem(pkg.SystemName).SetOrgName(orgName).SetService(pkg.ServiceName),
+		configuratorRoutingKey: routingKey,
 		msgbus:                 msgBus,
 		debug:                  pkg.IsDebugMode,
 		orgName:                orgName,
@@ -63,7 +67,12 @@ func NewConfiguratorServer(msgBus mb.MsgBusServiceClient, cfgDb db.ConfigRepo,
 	}
 }
 
-func (c *ConfiguratorServer) ConfigEvent(ctx context.Context, req *pb.ConfigStoreEvent) (*pb.ConfigStoreEventResponse, error) {
+// ConfigEvent applies the latest version of the config store after a push.
+//
+// Limit: it only runs if the config store is set up to call it on push. This has not been
+// verified; without it, call ApplyConfig with the hash of the pushed commit.
+func (c *ConfiguratorServer) ConfigEvent(ctx context.Context,
+	req *pb.ConfigStoreEvent) (*pb.ConfigStoreEventResponse, error) {
 	log.Infof("Received a event from config store %v", req)
 	plan, err := c.configStore.PlanConfigStoreEvent(ctx)
 	if err != nil {
@@ -77,14 +86,37 @@ func (c *ConfiguratorServer) ConfigEvent(ctx context.Context, req *pb.ConfigStor
 	return &pb.ConfigStoreEventResponse{}, nil
 }
 
-func (c *ConfiguratorServer) ApplyConfig(ctx context.Context, req *pb.ApplyConfigRequest) (*pb.ApplyConfigResponse, error) {
+// ApplyConfig sends the requested config version to the nodes.
+//
+// TODO: Going back to an already used version fails with FailedPrecondition. This is a
+// temporary measure: changes are computed from the newest row of the commits table, and
+// going back adds no row, so the next change would be compared with the wrong version and
+// could be silently skipped.
+//
+// For now, roll back from a clone of the config store, on its default branch:
+//
+//	git pull
+//	git revert --no-edit <good-commit>..HEAD
+//	git push
+//
+// Limit: git revert stops on a merge commit, which has to be reverted on its own:
+//
+//	git revert --no-edit -m 1 <merge-commit>
+//
+// This creates new commits with the old content. The push event applies the newest one
+// (see the limit on ConfigEvent); otherwise, call ApplyConfig with its hash.
+//
+// Remove this restriction once the wanted and last sent versions are tracked per node
+// (#1949). Related: one full config message per node (#1950).
+func (c *ConfiguratorServer) ApplyConfig(ctx context.Context,
+	req *pb.ApplyConfigRequest) (*pb.ApplyConfigResponse, error) {
 	log.Infof("Received a request to apply config  %v", req)
 
 	plan, err := c.configStore.PlanConfigCommit(ctx, req.Hash)
 	if err != nil {
 		log.Errorf("Error while handling apply config req commit %s.Error: %s",
 			req.Hash, err.Error())
-		return &pb.ApplyConfigResponse{}, status.Errorf(codes.Internal, "%v", err)
+		return &pb.ApplyConfigResponse{}, status.Errorf(planCode(err), "%v", err)
 	}
 
 	if err := c.applyPlan(plan); err != nil {
@@ -163,6 +195,14 @@ func (c *ConfiguratorServer) lockNodes(nodes []string) ([]*copr.OperationInfo, e
 	return resp.Operations, nil
 }
 
+func planCode(err error) codes.Code {
+	if errors.Is(err, configstore.ErrVersionAlreadyUsed) {
+		return codes.FailedPrecondition
+	}
+
+	return codes.Internal
+}
+
 func markRunningCode(err error) codes.Code {
 	switch {
 	case errors.Is(err, copr.ErrNotRunnable):
@@ -194,11 +234,13 @@ func (c *ConfiguratorServer) completeOperation(op *copr.OperationInfo) {
 	}
 }
 
-func (c *ConfiguratorServer) GetConfigVersion(ctx context.Context, req *pb.ConfigVersionRequest) (*pb.ConfigVersionResponse, error) {
+func (c *ConfiguratorServer) GetConfigVersion(ctx context.Context,
+	req *pb.ConfigVersionRequest) (*pb.ConfigVersionResponse, error) {
 	log.Infof("Received a request to get config for node  %v", req)
 	cfg, err := c.configRepo.Get(req.NodeId)
 	if err != nil {
-		log.Errorf("Error while reading config for node %s. Error: %s", req.NodeId, err.Error())
+		log.Errorf("Error while reading config for node %s. Error: %s", req.NodeId,
+			err.Error())
 	}
 
 	return &pb.ConfigVersionResponse{
