@@ -1,0 +1,102 @@
+# Case P10.01. Operator Guide rows 9.12, 10.01, 10.02, 10.04, 10.05, 11.01.
+# Console GraphQL references: billing.graphql#GetPayments,
+# billing.graphql#GetPayment, packages.graphql#addPayment.
+# Store the first payment ID. Repeat the same plan and amount, resolve each
+# payment separately by its own ID, and read again without changing sales
+# totals. Native payment_equals binds to the latest captured ID; the earlier-ID
+# lookup remains pending.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p10-01-select-repeat-purchase-receipts
+description: Store the first payment ID.
+seed: 8251
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p10-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 1
+  ues_per_site: 0
+packages:
+  - ref: allocation_plan
+    name: Explicit Allocation Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 2.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, packages, subscribers, sims]
+phases:
+  - name: capture_first_settlement
+    checks:
+      - type: payment_equals
+        ues: all
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 1
+        immediate: true
+  - name: repeat_same_offer
+    events:
+      - type: purchase_package
+        ues: all
+        package: allocation_plan
+    checks:
+      - type: payment_equals
+        ues: all
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 2
+        immediate: true
+      - type: subscriber_billing_summary
+        ues: ue-000001
+        expected_count: 2
+        expected_value: 4.0
+        tolerance: 0.001
+        timeout_seconds: 120
+  - name: read_again_after_both_sales
+    checks:
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 2
+        immediate: true
+      - type: kpi_value
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        span: daily
+        expected_value: 4.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5

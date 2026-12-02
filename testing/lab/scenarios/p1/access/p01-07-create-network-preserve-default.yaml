@@ -1,0 +1,43 @@
+# Case P01.07. Operator Guide rows 1.12, 3.01.
+# Console GraphQL references: networks.graphql#AddNetwork,
+# networks.graphql#getNetworks, networks.graphql#getNetwork,
+# networks.graphql#SetDefaultNetwork.
+# Read back two distinct network IDs after creation. Verify isDefault on the
+# first and second network records before and after adding the second. The v1
+# identity assertion cannot inspect this flag.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p01-07-create-network-preserve-default
+description: Read back two distinct network IDs after creation.
+seed: 8122
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p01-07, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 2
+  sites_per_network: 0
+  nodes_per_site:
+    tower: 0
+    amplifier: 0
+    controller: 0
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: read_both_created_networks
+    checks:
+      - type: list_contains
+        view: networks
+        ref: net-001
+      - type: list_contains
+        view: networks
+        ref: net-002
+      - type: entity_reconciles
+        entity: network
+        ref: net-001
+      - type: entity_reconciles
+        entity: network
+        ref: net-002

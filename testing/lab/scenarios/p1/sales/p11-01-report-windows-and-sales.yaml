@@ -1,0 +1,96 @@
+# Case P11.01. Operator Guide rows 11.01, 11.02, 11.06, 11.07, 11.11.
+# Console GraphQL references: analytics.graphql#GetKpiValues,
+# analytics.graphql#GetKpiTimeSeries, commerce.graphql#RevenueOverview,
+# billing.graphql#GetPayments.
+# Two buyers make three payments. Reconcile their cash totals and daily, weekly
+# and monthly aggregations. Native rollups do not synthesize three independently
+# dated transactions or a rolling-window UI selection.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p11-01-report-windows-and-sales
+description: Two buyers make three payments.
+seed: 8266
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p11-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 2
+  ues_per_site: 0
+packages:
+  - ref: allocation_plan
+    name: Explicit Allocation Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 2.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, packages, subscribers, sims]
+phases:
+  - name: distinguish_buyers_from_sales
+    events:
+      - type: purchase_package
+        ues: ue-000001
+        package: allocation_plan
+    checks:
+      - type: subscriber_billing_summary
+        ues: ue-000001
+        expected_count: 2
+        expected_value: 4.0
+        tolerance: 0.001
+        timeout_seconds: 120
+      - type: subscriber_billing_summary
+        ues: ue-000002
+        expected_count: 1
+        expected_value: 2.0
+        tolerance: 0.001
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 3
+        immediate: true
+  - name: read_revenue_aggregations
+    checks:
+      - type: kpi_value
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        span: daily
+        expected_value: 6.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_value
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        span: weekly
+        expected_value: 6.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_value
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        span: monthly
+        expected_value: 6.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_rollup_consistency
+        networks: net-001
+        key: REVENUE
+        scope_key: network_id
+        op: SUM
+        expected_value: 6.0
+        tolerance: 0.001
+        timeout_seconds: 600

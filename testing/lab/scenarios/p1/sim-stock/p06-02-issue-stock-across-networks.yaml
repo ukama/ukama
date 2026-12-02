@@ -1,0 +1,94 @@
+# Case P06.02. Operator Guide rows 6.08, 7.06, 7.07.
+# Console GraphQL references: sims.graphql#GetSimsFromPool,
+# sims.graphql#allocateSim, sims.graphql#getSim,
+# packages.graphql#getPackagesForSim.
+# Read the shared available stock. Issue an exact card on South and allocate
+# automatically on North. Verify each resulting SIM, subscriber and first
+# package in its assigned network.
+version: 1
+name: p06-02-issue-stock-across-networks
+description: Read the shared available stock.
+seed: 8192
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p06-02, bff]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 2
+  sites_per_network: 0
+  sims_per_network: 1
+  ues_per_site: 0
+packages:
+  - ref: allocation_plan
+    name: Explicit Allocation Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 2.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, packages, subscribers]
+phases:
+  - name: read_org_pool
+    checks:
+      - type: sim_pool_contains_sims
+        ues: all
+        timeout_seconds: 180
+      - type: sim_unallocated
+        ues: all
+        expected: unallocated
+        immediate: true
+  - name: issue_exact_on_second_network
+    events:
+      - type: allocate_sim
+        ues: ue-000002
+        package: allocation_plan
+        variant: specific
+    checks:
+      - type: sim_unallocated
+        ues: ue-000002
+        expected: allocated
+        immediate: true
+      - type: sim_unallocated
+        ues: ue-000001
+        expected: unallocated
+        immediate: true
+      - type: payment_equals
+        ues: ue-000002
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+  - name: issue_auto_on_first_network
+    events:
+      - type: allocate_sim
+        ues: ue-000001
+        package: allocation_plan
+        variant: auto
+    checks:
+      - type: sim_unallocated
+        ues: ue-000001
+        expected: allocated
+        immediate: true
+      - type: package_assignment_count
+        ues: ue-000001
+        package: allocation_plan
+        expected_count: 1
+        immediate: true
+      - type: sim_unallocated
+        ues: ue-000002
+        expected: allocated
+        immediate: true
+      - type: payment_equals
+        ues: ue-000001
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120

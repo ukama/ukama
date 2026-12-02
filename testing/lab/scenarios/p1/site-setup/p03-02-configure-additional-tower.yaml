@@ -1,0 +1,83 @@
+# Case P03.02. Operator Guide rows 3.03, 3.05.
+# Console GraphQL references: sites.graphql#addSite, sites.graphql#getSite,
+# nodes.graphql#getNodesForSite, sites.graphql#GetSites.
+# Commission two distinct node sets in order. The first site persists as the
+# second is created; the assigned IDs and counts belong to their respective
+# sites.
+version: 1
+name: p03-02-configure-additional-tower
+description: Commission two distinct node sets in order.
+seed: 8147
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p03-02, bff]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 2
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: verify_ready_before_site_assignment
+    checks:
+      - type: node_status_equals
+        view: node_pool
+        nodes: all
+        connectivity: Online
+        state: Ready
+        immediate: true
+        timeout_seconds: 120
+  - name: configure_site_1
+    events:
+      - type: configure_sites
+        sites: site-001
+        state: ready
+    checks:
+      - type: entity_reconciles
+        entity: site
+        ref: site-001
+      - type: list_count_equals
+        target: sites
+        networks: net-001
+        expected_count: 1
+      - type: site_node_counts_equals
+        sites: site-001
+        timeout_seconds: 180
+        total: 3
+        online: 3
+  - name: configure_site_2
+    events:
+      - type: configure_sites
+        sites: site-002
+        state: ready
+    checks:
+      - type: entity_reconciles
+        entity: site
+        ref: site-002
+      - type: list_count_equals
+        target: sites
+        networks: net-001
+        expected_count: 2
+      - type: site_node_counts_equals
+        sites: site-002
+        timeout_seconds: 180
+        total: 3
+        online: 3
+      - type: entity_reconciles
+        entity: site
+        ref: site-001
+      - type: site_node_counts_equals
+        sites: site-001
+        timeout_seconds: 180
+        total: 3
+        online: 3

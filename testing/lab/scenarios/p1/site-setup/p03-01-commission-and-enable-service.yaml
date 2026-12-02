@@ -1,0 +1,87 @@
+# Case P03.01. Operator Guide rows 3.03, 3.04, 3.05, 3.09, 3.14.
+# Console GraphQL references: sites.graphql#addSite, sites.graphql#GetSites,
+# nodes.graphql#getNodesForSite, controller.graphql#ToggleRFStatus,
+# controller.graphql#ToggleService.
+# Wait for the three registered node IDs, configure the site, reconcile the
+# saved site, enable service and prove data on its test SIM.
+version: 1
+name: p03-01-commission-and-enable-service
+description: Wait for the three registered node IDs, configure the site, reconcile the saved site, enable service and prove data on its test SIM.
+seed: 8146
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p03-01, bff]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 1
+packages:
+  - ref: restart_plan
+    name: Site Restart Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, nodes, node_site_links, packages, subscribers, sims]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: verify_ready_before_site_assignment
+    checks:
+      - type: node_status_equals
+        view: node_pool
+        nodes: all
+        connectivity: Online
+        state: Ready
+        immediate: true
+        timeout_seconds: 120
+  - name: assign_nodes_to_site
+    events:
+      - type: configure_sites
+        sites: all
+        state: ready
+    checks:
+      - type: node_status_equals
+        view: nodes_list
+        nodes: all
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+      - type: entity_reconciles
+        entity: site
+        ref: site-001
+  - name: establish_service
+    events:
+      - type: toggle_radio
+        sites: all
+        state: 'on'
+      - type: toggle_service
+        sites: all
+        state: 'on'
+      - type: start_ues
+        ues: all
+      - type: wait_ues_attached
+        ues: all
+      - type: traffic
+        ues: all
+        amount_mb: 5
+    checks:
+      - type: traffic_allowed
+        ues: all
+        amount_mb: 1
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        restart_available: true
+        timeout_seconds: 300
+        immediate: true
