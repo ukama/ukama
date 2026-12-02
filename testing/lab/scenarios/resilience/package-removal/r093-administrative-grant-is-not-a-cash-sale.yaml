@@ -1,10 +1,13 @@
+# Scenario R093. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Consume data on the grant and inspect Home data sold,
+# revenue and purchases before and after. The grant contributes usage only.
 version: 1
 name: r093-administrative-grant-is-not-a-cash-sale
-description: After clearing credit, add a package directly through the administrative assignment action; the grant must not be misreported as a new cash receipt.
+description: Allow credit to expire naturally. Verify the scenario’s recovery or historical accounting with the original paid assignment retained.
 seed: 6193
 suite: resilience
 priority: p1
-tags: [virtual, package-removal, backend-only, removal, contract]
+tags: [virtual, package-removal, backend-only, removal, contract, partial-automation]
 status: active
 provider:
   type: virtual
@@ -19,11 +22,11 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 2
   - ref: grant
     name: Resilience Grant
     data_mb: 100
@@ -33,14 +36,16 @@ packages:
     country: USA
     assign_percent: 0
 phases:
-  - name: clear
+  - name: expire
     events:
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 3
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -49,6 +54,13 @@ phases:
         package: base
         expected_count: 1
         immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: grant
     events:
       - type: add_package_to_sim
@@ -64,7 +76,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true

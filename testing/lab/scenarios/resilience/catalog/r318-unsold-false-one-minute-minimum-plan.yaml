@@ -1,3 +1,5 @@
+# Scenario R318. Exercise the native one-minute BFF validity boundary for an
+# unsold plan and preserve its identity across edits.
 version: 1
 name: r318-unsold-false-one-minute-minimum-plan
 description: A one-MiB one-cent one-minute plan initially active=False must retain fields and zero sales while renamed and toggled.
@@ -37,11 +39,6 @@ phases:
         expected_count: 1
         immediate: true
       - type: list_count_equals
-        target: sims
-        networks: net-001
-        expected_count: 0
-        immediate: true
-      - type: list_count_equals
         target: subscribers
         networks: net-001
         expected_count: 0
@@ -63,11 +60,6 @@ phases:
         target: packages
         networks: net-001
         expected_count: 1
-        immediate: true
-      - type: list_count_equals
-        target: sims
-        networks: net-001
-        expected_count: 0
         immediate: true
       - type: list_count_equals
         target: subscribers

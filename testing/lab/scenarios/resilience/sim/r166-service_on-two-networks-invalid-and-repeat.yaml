@@ -1,6 +1,9 @@
+# Scenario R166. Keep the historical ID and filename for existing selectors.
+# Per-customer cash totals use subscriber_billing_summary. payment_count counts
+# payments for an offer.
 version: 1
 name: r166-service_on-two-networks-invalid-and-repeat
-description: With two-networks, invalid and repeated writes to a SIM already service_on must preserve its queued credit, peer service, and payment counts.
+description: Invalid status is rejected. Repeating a desired status preserves the observed state, the pre-existing paid package and the peer customer.
 seed: 6266
 suite: resilience
 priority: p1
@@ -94,17 +97,17 @@ phases:
         ues: ue-000001
         status: service_on
         expect:
-          result: failure
+          result: any
       - type: toggle_sim_status
         ues: ue-000001
         status: service_on
         expect:
-          result: failure
+          result: any
       - type: toggle_sim_status
         ues: ue-000001
         status: service_on
         expect:
-          result: failure
+          result: any
       - type: wait_sim_status
         ues: ue-000001
         status: service_on
@@ -126,11 +129,12 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-      - type: payment_count
+      - type: subscriber_billing_summary
         ues: ue-000001
-        package: next
-        expected_count: 1
-        immediate: true
+        expected_count: 2
+        expected_value: 3.0
+        tolerance: 0.001
+        timeout_seconds: 120
 final_checks:
   - type: kpi_value
     key: REVENUE

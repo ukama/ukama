@@ -1,10 +1,11 @@
+# Scenario R123. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r123-unique-name-with-cleared-entitlements
-description: Apply unique-name with cleared entitlements; catalog identity and fields, assignment counts, and original payment totals must remain consistent.
+description: Apply unique-name with expired entitlements; catalog identity and fields, assignment counts, and original payment totals must remain consistent.
 seed: 6223
 suite: resilience
 priority: p1
-tags: [virtual, catalog, backend-only, catalog, history, lifecycle]
+tags: [virtual, catalog, backend-only, history, lifecycle]
 status: active
 provider:
   type: virtual
@@ -19,11 +20,11 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 2
   - ref: next
     name: Resilience Next
     data_mb: 100
@@ -43,8 +44,10 @@ packages:
 phases:
   - name: prepare
     events:
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 3
     checks:
       - type: package_fields_equal
         package: base
@@ -52,7 +55,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -71,6 +74,13 @@ phases:
         networks: net-001
         expected_count: 3
         immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: mutate
     events:
       - type: update_package
@@ -83,7 +93,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -113,7 +123,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true

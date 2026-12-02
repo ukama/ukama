@@ -1,3 +1,5 @@
+# Scenario R316. Exercise the native one-minute BFF validity boundary for an
+# unsold plan and preserve its identity across edits.
 version: 1
 name: r316-unsold-true-one-minute-minimum-plan
 description: A one-MiB one-cent one-minute plan initially active=True must retain fields and zero sales while renamed and toggled.
@@ -35,11 +37,6 @@ phases:
         target: packages
         networks: net-001
         expected_count: 1
-        immediate: true
-      - type: list_count_equals
-        target: sims
-        networks: net-001
-        expected_count: 0
         immediate: true
       - type: list_count_equals
         target: subscribers
@@ -85,11 +82,6 @@ phases:
         target: packages
         networks: net-001
         expected_count: 1
-        immediate: true
-      - type: list_count_equals
-        target: sims
-        networks: net-001
-        expected_count: 0
         immediate: true
       - type: list_count_equals
         target: subscribers

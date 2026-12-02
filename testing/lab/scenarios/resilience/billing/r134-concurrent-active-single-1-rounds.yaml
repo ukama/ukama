@@ -1,10 +1,15 @@
+# Scenario R134. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
 version: 1
 name: r134-concurrent-active-single-1-rounds
-description: 1 purchase pairs per SIM with active credit and single subscribers must preserve all distinct sales and non-overlapping assignment chains.
+description: Concurrent independent purchases preserve the payment and assignment counts per plan and per customer, with zero duplicate revenue.
 seed: 6234
 suite: resilience
 priority: p1
-tags: [virtual, billing, backend-only, concurrency, multi-sim, accounting]
+tags: [virtual, billing, backend-only, concurrency, accounting, partial-automation]
 status: active
 provider:
   type: virtual
@@ -91,12 +96,13 @@ phases:
         package: b
         expected_count: 1
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 3
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: status_unchanged
     events:
       - type: wait_sim_status

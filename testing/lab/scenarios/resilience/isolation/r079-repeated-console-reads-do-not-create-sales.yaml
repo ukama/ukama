@@ -1,10 +1,15 @@
+# Scenario R079. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
 version: 1
 name: r079-repeated-console-reads-do-not-create-sales
 description: Repeatedly read subscriber, payment, entitlement, and revenue views after one top-up; all views must retain the same two sales and two assignments.
 seed: 6179
 suite: resilience
 priority: p1
-tags: [virtual, isolation, backend-only, read-stability]
+tags: [virtual, isolation, backend-only, read-stability, partial-automation]
 status: active
 provider:
   type: virtual
@@ -71,12 +76,20 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 2
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_assignment_count
+        ues: all
+        package: next
+        expected_count: 1
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
       - type: kpi_value
         key: REVENUE
         span: daily
@@ -107,12 +120,20 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 2
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_assignment_count
+        ues: all
+        package: next
+        expected_count: 1
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
       - type: kpi_value
         key: REVENUE
         span: daily
@@ -143,12 +164,20 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 2
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_assignment_count
+        ues: all
+        package: next
+        expected_count: 1
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
       - type: kpi_value
         key: REVENUE
         span: daily

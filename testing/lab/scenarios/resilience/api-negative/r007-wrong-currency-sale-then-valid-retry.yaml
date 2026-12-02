@@ -1,10 +1,15 @@
+# Scenario R007. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
 version: 1
 name: r007-wrong-currency-sale-then-valid-retry
 description: Reject wrong currency sale without a payment or entitlement; a corrected purchase must create exactly one settled sale.
 seed: 6107
 suite: resilience
 priority: p1
-tags: [virtual, api-negative, backend-only, negative, contract]
+tags: [virtual, api-negative, backend-only, negative, contract, partial-automation]
 status: active
 provider:
   type: virtual
@@ -99,13 +104,13 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-      - type: package_state
+      - type: package_assignment_count
         ues: all
         package: next
-        expected: queued
+        expected_count: 1
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
       - type: payment_count
         ues: all
         package: next

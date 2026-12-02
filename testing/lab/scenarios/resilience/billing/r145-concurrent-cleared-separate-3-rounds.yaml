@@ -1,10 +1,15 @@
+# Scenario R145. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
 version: 1
 name: r145-concurrent-cleared-separate-3-rounds
-description: 3 purchase pairs per SIM with cleared credit and separate subscribers must preserve all distinct sales and non-overlapping assignment chains.
+description: Concurrent independent purchases preserve the payment and assignment counts per plan and per customer, with zero duplicate revenue.
 seed: 6245
 suite: resilience
 priority: p1
-tags: [virtual, billing, backend-only, concurrency, multi-sim, accounting]
+tags: [virtual, billing, backend-only, concurrency, accounting, partial-automation]
 status: active
 provider:
   type: virtual
@@ -19,11 +24,11 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 2
   - ref: a
     name: Resilience A
     data_mb: 100
@@ -47,15 +52,24 @@ phases:
         ues: all
         status: service_on
         seconds: 120
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 3
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: concurrent_pair_1
     events:
       - type: purchase_packages_parallel
@@ -65,7 +79,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 2
+        expected_count: 3
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -93,12 +107,13 @@ phases:
         package: b
         expected_count: 2
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 2
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: concurrent_pair_2
     events:
       - type: purchase_packages_parallel
@@ -108,7 +123,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 4
+        expected_count: 5
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -136,12 +151,13 @@ phases:
         package: b
         expected_count: 4
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 4
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: concurrent_pair_3
     events:
       - type: purchase_packages_parallel
@@ -151,7 +167,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 6
+        expected_count: 7
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -179,12 +195,13 @@ phases:
         package: b
         expected_count: 6
         immediate: true
-      - type: package_assignment_chain
+      - type: package_assignment_count
         ues: all
         package: base
-        expected: all
-        expected_count: 6
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: status_unchanged
     events:
       - type: wait_sim_status

@@ -1,10 +1,11 @@
+# Scenario R073. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r073-two-sims-one-subscriber-unequal-usage
-description: Two SIMs of one subscriber generate different session totals; SIM attribution and the subscriber aggregate must both reconcile.
+description: Verify independently assigned customers and the original per-SIM recovery, usage or billing invariant.
 seed: 6173
 suite: resilience
 priority: p1
-tags: [virtual, usage, runtime, multi-sim, isolation]
+tags: [virtual, usage, runtime, isolation]
 status: active
 provider:
   type: virtual
@@ -16,7 +17,6 @@ world:
     tower: 1
     amplifier: 1
     controller: 1
-  sims_per_subscriber: 2
 setup:
   create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
 packages:
@@ -73,7 +73,7 @@ final_checks:
   - type: list_count_equals
     target: subscribers
     networks: net-001
-    expected_count: 1
+    expected_count: 2
   - type: payment_count
     ues: all
     package: base

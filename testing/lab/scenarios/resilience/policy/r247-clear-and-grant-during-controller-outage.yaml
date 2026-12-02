@@ -1,6 +1,7 @@
+# Scenario R247. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r247-clear-and-grant-during-controller-outage
-description: clear-and-grant during controller disconnection; recovered nodes must use the backend subscription state with correct cash history and traffic enforcement.
+description: Allow credit to expire naturally. Verify the scenario’s recovery or historical accounting with the original paid assignment retained.
 seed: 6347
 suite: resilience
 priority: p1
@@ -22,11 +23,11 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 5
   - ref: next
     name: Resilience Next
     data_mb: 100
@@ -85,15 +86,17 @@ phases:
         immediate: true
   - name: change_while_partitioned
     events:
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 3
       - type: add_package_to_sim
         ues: all
         package: next
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -114,6 +117,13 @@ phases:
         package: base
         expected_count: 1
         immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: reconnect
     events:
       - type: reconnect_nodes
@@ -145,7 +155,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -182,7 +192,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
