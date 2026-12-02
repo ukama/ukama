@@ -1,0 +1,25 @@
+# Case N06.02 / R364. Operator Guide rows 6.04, 6.05, 6.09, 6.11, 6.13.
+# Console GraphQL references: sims.graphql#uploadSims,
+# sims.graphql#GetSimsFromPool, sims.graphql#GetSimPoolStats.
+# Import 17 distinct new cards with repeats, invalid rows, and pre-existing
+# Assigned/Faulty cards. Replay, then correct a rejected row. Compare unique
+# additions and each original owner/status.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r364-deduplicate-and-correct-batch-rows
+description: Import 17 distinct new cards with repeats, invalid rows, and pre-existing Assigned/Faulty cards.
+seed: 9192
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n06-02, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

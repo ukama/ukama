@@ -1,0 +1,133 @@
+# Case N10.02 / R388. Operator Guide rows 10.07.
+# Console GraphQL references: packages.graphql#addPackagesToSim,
+# billing.graphql#GetPayment, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# On two distinct SIMs issue the same offer once for cash and once as a grant,
+# in opposite orders. Each SIM acquires two copies; each customer pays once for
+# that offer. Read the actual paid record for each payer.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r388-separate-paid-and-granted-receipts
+description: On two distinct SIMs issue the same offer once for cash and once as a grant, in opposite orders.
+seed: 9252
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n10-02, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 2
+  ues_per_site: 0
+packages:
+  - ref: allocation_plan
+    name: Explicit Allocation Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 2.0
+    assign_percent: 100
+  - ref: shared_offer
+    name: Paid and granted offer
+    data_mb: 100
+    duration_days: 1
+    amount: 3.0
+    assign_percent: 0
+setup:
+  create_via_bff: [networks, packages, subscribers, sims]
+phases:
+  - name: grant_to_first_customer_and_sell_to_second
+    events:
+      - type: add_package_to_sim
+        ues: ue-000001
+        package: shared_offer
+      - type: purchase_package
+        ues: ue-000002
+        package: shared_offer
+    checks:
+      - type: package_assignment_count
+        ues: ue-000001
+        package: shared_offer
+        expected_count: 1
+        immediate: true
+      - type: package_assignment_count
+        ues: ue-000002
+        package: shared_offer
+        expected_count: 1
+        immediate: true
+      - type: subscriber_billing_summary
+        ues: ue-000001
+        expected_count: 1
+        expected_value: 2.0
+        tolerance: 0.001
+        timeout_seconds: 120
+      - type: subscriber_billing_summary
+        ues: ue-000002
+        expected_count: 2
+        expected_value: 5.0
+        tolerance: 0.001
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: shared_offer
+        expected_count: 1
+        immediate: true
+      - type: payment_equals
+        ues: ue-000002
+        package: shared_offer
+        expected_value: 3
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+  - name: reverse_order_for_each_customer
+    events:
+      - type: purchase_package
+        ues: ue-000001
+        package: shared_offer
+      - type: add_package_to_sim
+        ues: ue-000002
+        package: shared_offer
+    checks:
+      - type: package_assignment_count
+        ues: ue-000001
+        package: shared_offer
+        expected_count: 2
+        immediate: true
+      - type: package_assignment_count
+        ues: ue-000002
+        package: shared_offer
+        expected_count: 2
+        immediate: true
+      - type: subscriber_billing_summary
+        ues: all
+        expected_count: 2
+        expected_value: 5.0
+        tolerance: 0.001
+        timeout_seconds: 120
+      - type: payment_equals
+        ues: ue-000001
+        package: shared_offer
+        expected_value: 3
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: shared_offer
+        expected_count: 2
+        immediate: true
+      - type: kpi_value
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        span: daily
+        expected_value: 10.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5

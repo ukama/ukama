@@ -1,0 +1,79 @@
+# Case N07.02 / R369. Operator Guide rows 7.03.
+# Console GraphQL references: subscribers.graphql#addSubscriber,
+# subscribers.graphql#getSubscriber, packages.graphql#getPackages.
+# Register against an entirely inactive catalog. Verify that the subscriber
+# exists without an assignment or payment. Activate the offer and issue once to
+# the original subscriber. V1 seeds the stock pool automatically.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r369-register-with-missing-stock-or-plan
+description: Register against an entirely inactive catalog.
+seed: 9207
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n07-02, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 1
+  ues_per_site: 0
+packages:
+  - ref: allocation_plan
+    name: Explicit Allocation Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 2.0
+    assign_percent: 100
+    active: false
+setup:
+  create_via_bff: [networks, packages, subscribers]
+phases:
+  - name: register_with_no_eligible_offer
+    checks:
+      - type: entity_reconciles
+        entity: subscriber
+        ref: sub-000001
+      - type: list_count_equals
+        target: subscribers
+        networks: net-001
+        expected_count: 1
+      - type: sim_unallocated
+        ues: ue-000001
+        expected: unallocated
+        immediate: true
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 0
+        immediate: true
+  - name: enable_offer_and_issue
+    events:
+      - type: set_package_active
+        package: allocation_plan
+        active: true
+      - type: allocate_sim
+        ues: ue-000001
+        package: allocation_plan
+        variant: specific
+    checks:
+      - type: entity_reconciles
+        entity: subscriber
+        ref: sub-000001
+      - type: sim_unallocated
+        ues: ue-000001
+        expected: allocated
+        immediate: true
+      - type: package_state
+        ues: all
+        package: allocation_plan
+        expected: active
+        timeout_seconds: 120
+      - type: subscriber_billing_summary
+        ues: ue-000001
+        expected_count: 1
+        expected_value: 2.0
+        tolerance: 0.001
+        timeout_seconds: 120

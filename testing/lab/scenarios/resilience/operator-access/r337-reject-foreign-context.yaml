@@ -1,0 +1,27 @@
+# Case N01.07 / R337. Operator Guide rows 1.01, 1.05, 1.06, 1.08, 1.15, 2.01,
+# 5.02, 6.08, 7.01, 10.06, 11.10.
+# Console GraphQL references: users.graphql#Whoami, orgs.graphql#getOrg,
+# network-customers.graphql#NetworkCustomers,
+# site-detail.graphql#NetworkSiteDetail, billing.graphql#GetPayments.
+# Use isolated credentials for two organizations and unrelated record IDs. An
+# unauthorized request must disclose no foreign record or financial amount. A
+# single-identity two-network fixture cannot prove this.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r337-reject-foreign-context
+description: Use isolated credentials for two organizations and unrelated record IDs.
+seed: 9122
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n01-07, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

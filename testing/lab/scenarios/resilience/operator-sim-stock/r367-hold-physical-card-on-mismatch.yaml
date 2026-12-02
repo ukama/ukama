@@ -1,0 +1,23 @@
+# Case N06.05 / R367. Operator Guide rows 6.07, 7.15.
+# Console GraphQL references: sims.graphql#GetSimsFromPool, sims.graphql#getSim.
+# Reconcile the assigned ICCID through the BFF. The human handover of the
+# printed physical card has no mutation or observable BFF outcome.
+# WIP: this outcome belongs to the identity provider, local client, or physical
+# handover.
+version: 1
+name: r367-hold-physical-card-on-mismatch
+description: Reconcile the assigned ICCID through the BFF.
+seed: 9195
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n06-05, outside-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

@@ -1,0 +1,26 @@
+# Case N01.06 / R336. Operator Guide rows 1.14, 7.14, 9.11.
+# Console GraphQL references: sims.graphql#allocateSim,
+# packages.graphql#addPayment, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# Get lost-response outcomes for both sale and allocation. Reconcile the
+# original payment/ICCID after credentials change before retrying. V1 cannot
+# control the commit/reply boundary or change principals.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r336-session-ends-after-submit
+description: Get lost-response outcomes for both sale and allocation.
+seed: 9121
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n01-06, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

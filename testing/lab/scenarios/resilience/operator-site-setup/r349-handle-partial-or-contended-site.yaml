@@ -1,0 +1,25 @@
+# Case N03.07 / R349. Operator Guide rows 3.13.
+# Console GraphQL references: sites.graphql#addSite, sites.graphql#getSite,
+# nodes.graphql#getNodesForSite.
+# Race two site creations for the same node set and observe
+# incomplete/mismatched saved IDs. Require single ownership and withhold service
+# activation until identity is reconciled.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r349-handle-partial-or-contended-site
+description: Race two site creations for the same node set and observe incomplete/mismatched saved IDs.
+seed: 9152
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-07, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

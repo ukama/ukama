@@ -1,0 +1,108 @@
+# Case N04.03 / R352. Operator Guide rows 4.08.
+# Console GraphQL references: software.graphql#UpdateSoftware,
+# controller.graphql#RestartSite, operation.graphql#GetNodeOperationStatus,
+# operation.graphql#GetSiteOperationStatus.
+# Observe site availability, start a controller restart and submit the
+# now-conflicting site restart. Verify the refusal and that the site becomes
+# available after the controller recovers. This uses one lab identity.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r352-reject-conflict-from-stale-session
+description: Observe site availability, start a controller restart and submit the now-conflicting site restart.
+seed: 9163
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n04-03, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: healthy_actions_available
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        restart_available: true
+        rf_available: true
+        service_available: true
+        immediate: true
+        timeout_seconds: 300
+  - name: restart_controller_and_verify_busy_reasons
+    events:
+      - type: restart_nodes
+        type_selector: controller
+        count_per_network: 1
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: true
+        restart_available: false
+        rf_available: false
+        service_available: false
+        restart_reason: present
+        rf_reason: present
+        service_reason: present
+        timeout_seconds: 60
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        restart_available: false
+        restart_reason: present
+  - name: refuse_stale_site_restart
+    events:
+      - type: restart_site
+        sites: all
+        expect:
+          result: failure
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        restart_available: false
+        restart_reason: present
+  - name: wait_for_restart_completion
+    events:
+      - type: wait_node_connectivity
+        type_selector: controller
+        count_per_network: 1
+        connectivity: Offline
+        seconds: 120
+      - type: wait_node_connectivity
+        type_selector: controller
+        count_per_network: 1
+        connectivity: Online
+        seconds: 300
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        immediate: true

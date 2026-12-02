@@ -1,0 +1,89 @@
+# Case N09.06 / R385. Operator Guide rows 8.11, 9.01, 9.11, 11.03.
+# Console GraphQL references: packages.graphql#addPayment,
+# billing.graphql#GetPayments, packages.graphql#getPackagesForSim.
+# Try to buy an ineligible offer and reconcile zero extra payments, assignments
+# or revenue. Cancelling a selection before submission has no BFF mutation.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r385-refuse-ineligible-or-cancelled-topup
+description: Try to buy an ineligible offer and reconcile zero extra payments, assignments or revenue.
+seed: 9241
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n09-06, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 1
+  ues_per_site: 0
+packages:
+  - ref: bootstrap
+    name: Inactive Purchase Bootstrap
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 100
+  - ref: inactive_plan
+    name: Inactive Purchase Plan
+    data_mb: 100
+    duration_minutes: 5
+    amount: 5.0
+    active: false
+    assign_percent: 0
+setup:
+  create_via_bff: [networks, packages, subscribers, sims]
+phases:
+  - name: reject_inactive_purchase
+    events:
+      - type: purchase_package
+        ues: all
+        package: inactive_plan
+        expect:
+          result: failure
+    checks:
+      - type: package_fields_equal
+        networks: all
+        package: inactive_plan
+      - type: package_state
+        ues: all
+        package: inactive_plan
+        expected: absent
+      - type: package_assignment_count
+        ues: all
+        expected_count: 1
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: all
+        package: inactive_plan
+        column: revenue
+        expected_value: 0.0
+        timeout_seconds: 600
+  - name: recover_once_eligible
+    events:
+      - type: set_package_active
+        package: inactive_plan
+        active: true
+      - type: purchase_package
+        ues: all
+        package: inactive_plan
+    checks:
+      - type: package_assignment_count
+        ues: all
+        package: inactive_plan
+        expected_count: 1
+        immediate: true
+      - type: payment_count
+        ues: all
+        package: inactive_plan
+        expected_count: 1
+        immediate: true
+      - type: subscriber_billing_summary
+        ues: ue-000001
+        expected_count: 2
+        expected_value: 6.0
+        tolerance: 0.001
+        timeout_seconds: 120

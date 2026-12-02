@@ -1,0 +1,25 @@
+# Case N09.04 / R383. Operator Guide rows 9.15, 10.15.
+# Console GraphQL references: billing.graphql#GetPayment,
+# billing.graphql#GetPayments, sims.graphql#getSim, packages.graphql#getPackage.
+# Resolve a wrong SIM sale and wrong plan sale by original payment ID. Reconcile
+# credited versus intended identities. No published operation records a Support
+# correction linked to the original payment.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r383-trace-wrong-sale-correction
+description: Resolve a wrong SIM sale and wrong plan sale by original payment ID.
+seed: 9239
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n09-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

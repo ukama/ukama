@@ -1,0 +1,24 @@
+# Case N01.03 / R333. Operator Guide rows 1.04, 1.05.
+# Console GraphQL references: users.graphql#Whoami, orgs.graphql#getOrg,
+# onboarding-status.graphql#onboardingStatus.
+# A missing membership must block private organization reads. There is no
+# published mutation to fail or retry a welcome acknowledgement.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r333-retry-welcome-and-handle-no-membership
+description: A missing membership must block private organization reads.
+seed: 9118
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n01-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

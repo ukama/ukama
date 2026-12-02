@@ -1,0 +1,24 @@
+# Case N06.04 / R366. Operator Guide rows 6.14.
+# Console GraphQL references: sims.graphql#uploadSims,
+# sims.graphql#GetSimsFromPool.
+# Submit overlapping batches A/B/C and B/C/D concurrently. The union contains
+# four distinct new cards; sum of newly admitted cards is four.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r366-serialize-overlapping-sim-batches
+description: Submit overlapping batches A/B/C and B/C/D concurrently.
+seed: 9194
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n06-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

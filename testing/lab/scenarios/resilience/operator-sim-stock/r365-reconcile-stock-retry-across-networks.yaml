@@ -1,0 +1,25 @@
+# Case N06.03 / R365. Operator Guide rows 6.06, 6.12, 6.15.
+# Console GraphQL references: sims.graphql#uploadSims, sims.graphql#allocateSim,
+# sims.graphql#GetSimsFromPool, sims.graphql#GetSimPoolStats.
+# Lose a batch acknowledgement; allocate a newly admitted card on the second
+# network before retry. Reconcile at 99/100/101 rows by ICCID across pages, with
+# stable owner and no duplicate.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r365-reconcile-stock-retry-across-networks
+description: Lose a batch acknowledgement; allocate a newly admitted card on the second network before retry.
+seed: 9193
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n06-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

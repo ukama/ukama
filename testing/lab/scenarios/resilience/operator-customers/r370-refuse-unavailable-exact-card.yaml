@@ -1,0 +1,25 @@
+# Case N07.03 / R370. Operator Guide rows 6.09, 6.10, 7.06, 7.07.
+# Console GraphQL references: sims.graphql#allocateSim,
+# sims.graphql#GetSimsFromPool, packages.graphql#getSimsBySubscriber.
+# Try absent, Assigned, Faulty, and just-claimed ICCIDs for a different
+# unassigned customer. Re-read the original owner, waiting applicant and losing
+# cards. The exact-allocation action always selects its modeled ICCID.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r370-refuse-unavailable-exact-card
+description: Try absent, Assigned, Faulty, and just-claimed ICCIDs for a different unassigned customer.
+seed: 9208
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n07-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

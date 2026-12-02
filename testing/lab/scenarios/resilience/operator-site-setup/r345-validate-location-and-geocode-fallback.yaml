@@ -1,0 +1,24 @@
+# Case N03.03 / R345. Operator Guide rows 3.04, 3.08.
+# Console GraphQL references: sites.graphql#addSite, sites.graphql#getSite.
+# Submit missing, invalid and valid coordinates. Compare persisted values and
+# site count. A geocoder outage and a human-readable fallback address have no
+# dedicated BFF operation.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r345-validate-location-and-geocode-fallback
+description: Submit missing, invalid and valid coordinates.
+seed: 9148
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

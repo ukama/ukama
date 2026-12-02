@@ -1,0 +1,93 @@
+# Case N03.02 / R344. Operator Guide rows 3.06, 3.07.
+# Console GraphQL references: nodes.graphql#GetNodes,
+# nodes.graphql#GetNodeState, sites.graphql#addSite, sites.graphql#GetSites.
+# Observe unavailable unassigned hardware and zero sites. Recover the node
+# before creating the site. Missing, mismatched and already-claimed IDs require
+# direct control of addSite inputs.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r344-reject-unready-or-mismatched-installation
+description: Observe unavailable unassigned hardware and zero sites.
+seed: 9147
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-02, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: verify_ready_before_site_assignment
+    checks:
+      - type: node_status_equals
+        view: node_pool
+        nodes: all
+        connectivity: Online
+        state: Ready
+        immediate: true
+        timeout_seconds: 120
+  - name: observe_unavailable_installation
+    events:
+      - type: disconnect_nodes
+        type_selector: amplifier
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: amplifier
+        count_per_network: 1
+        connectivity: Offline
+        seconds: 180
+    checks:
+      - type: node_status_equals
+        view: nodes_list
+        type_selector: amplifier
+        connectivity: Offline
+        timeout_seconds: 180
+      - type: list_count_equals
+        target: sites
+        networks: net-001
+        expected_count: 0
+  - name: recover_before_commissioning
+    events:
+      - type: reconnect_nodes
+        type_selector: amplifier
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: amplifier
+        count_per_network: 1
+        connectivity: Online
+        seconds: 180
+    checks:
+      - type: node_status_equals
+        view: nodes_list
+        type_selector: amplifier
+        connectivity: Online
+        state: Ready
+        timeout_seconds: 180
+  - name: assign_nodes_to_site
+    events:
+      - type: configure_sites
+        sites: all
+        state: ready
+    checks:
+      - type: node_status_equals
+        view: nodes_list
+        nodes: all
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+      - type: entity_reconciles
+        entity: site
+        ref: site-001

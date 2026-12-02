@@ -1,0 +1,25 @@
+# Case N11.04 / R393. Operator Guide rows 11.01, 11.06, 11.07, 11.10, 11.11.
+# Console GraphQL references: billing.graphql#GetPayments,
+# commerce.graphql#RevenueOverview, analytics.graphql#GetKpiTimeSeries.
+# Insert payments around both sides of agreed cutoffs and vary network/window
+# order. Each ID belongs once to its intended scope. Exact timezone and endpoint
+# inclusion need an agreed product rule and a controllable clock.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r393-isolate-rollup-cutoffs-and-stale-responses
+description: Insert payments around both sides of agreed cutoffs and vary network/window order.
+seed: 9269
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n11-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

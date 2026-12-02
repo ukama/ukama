@@ -1,0 +1,25 @@
+# Case N01.04 / R334. Operator Guide rows 1.09, 1.10.
+# Console GraphQL references: nodes-list.graphql#NodesList,
+# sites-list.graphql#SitesList, network-customers.graphql#NetworkCustomers.
+# Get the original resource IDs, switch the query scope, then repeat the first
+# scope. Verify list/detail ownership. Saved selection fallback and
+# delayed-response rendering are client concerns.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r334-reject-stale-detail-and-preference
+description: Get the original resource IDs, switch the query scope, then repeat the first scope.
+seed: 9119
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n01-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

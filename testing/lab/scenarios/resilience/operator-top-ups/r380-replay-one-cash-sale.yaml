@@ -1,0 +1,26 @@
+# Case N09.01 / R380. Operator Guide rows 9.11, 11.03.
+# Console GraphQL references: packages.graphql#addPayment,
+# billing.graphql#GetPayment, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# Replay the same logical sale identity across a dropped response, then make a
+# separate genuine purchase of the same plan. V1 creates a new transaction per
+# purchase and cannot replay the original transport request.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r380-replay-one-cash-sale
+description: Replay the same logical sale identity across a dropped response, then make a separate genuine purchase of the same plan.
+seed: 9236
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n09-01, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

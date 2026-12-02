@@ -1,0 +1,26 @@
+# Case N09.03 / R382. Operator Guide rows 9.14, 10.14, 11.04.
+# Console GraphQL references: packages.graphql#addPayment,
+# billing.graphql#GetPayment, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# Fail assignment after settlement; recover against the original payment twice
+# and verify one issued copy with the original identity, date and amount. No new
+# cash sale.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r382-recover-failed-paid-assignment
+description: Fail assignment after settlement; recover against the original payment twice and verify one issued copy with the original identity, date and amount.
+seed: 9238
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n09-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

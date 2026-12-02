@@ -1,0 +1,153 @@
+# Case N04.01 / R350. Operator Guide rows 3.14, 4.01, 4.02, 4.03, 4.04, 4.05,
+# 4.06.
+# Console GraphQL references: operation.graphql#GetSiteOperationStatus,
+# controller.graphql#ToggleRFStatus, controller.graphql#RestartSite,
+# nodes.graphql#ToggleInternetSwitch.
+# Disconnect amplifier then tower. Require blocked RF/restart with reasons,
+# legitimate controller-port operations and accurate recovery. Confirmations are
+# client-side.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r350-enforce-operation-prerequisites
+description: Disconnect amplifier then tower.
+seed: 9161
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n04-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: healthy_actions_available
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        restart_available: true
+        rf_available: true
+        service_available: true
+        immediate: true
+        timeout_seconds: 300
+  - name: degraded_site_reported
+    events:
+      - type: disconnect_nodes
+        type_selector: amplifier
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: amplifier
+        count_per_network: 1
+        connectivity: Offline
+        seconds: 120
+    checks:
+      - type: site_node_counts_equals
+        sites: all
+        total: 3
+        online: 2
+        offline: 1
+        timeout_seconds: 120
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        rf_available: false
+        restart_available: false
+        service_available: true
+        rf_reason: present
+        restart_reason: present
+  - name: refuse_rf_and_restart
+    events:
+      - type: toggle_radio
+        sites: all
+        state: 'on'
+        expect:
+          result: failure
+      - type: restart_site
+        sites: all
+        expect:
+          result: failure
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        busy: false
+        rf_available: false
+  - name: leave_controller_reachable
+    events:
+      - type: disconnect_nodes
+        type_selector: tower
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: tower
+        count_per_network: 1
+        connectivity: Offline
+        seconds: 180
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        rf_available: false
+        service_available: false
+  - name: toggle_only_designated_controller_port
+    events:
+      - type: toggle_internet_switch
+        sites: all
+        state: 'off'
+        port: 9
+      - type: toggle_internet_switch
+        sites: all
+        state: 'on'
+        port: 9
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        busy: false
+  - name: restore_nodes
+    events:
+      - type: reconnect_nodes
+        type_selector: tower
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: tower
+        count_per_network: 1
+        connectivity: Online
+        seconds: 180
+      - type: reconnect_nodes
+        type_selector: amplifier
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: amplifier
+        count_per_network: 1
+        connectivity: Online
+        seconds: 180
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        timeout_seconds: 180
+        poll_seconds: 3
+        restart_available: true
+        rf_available: true
+        service_available: true

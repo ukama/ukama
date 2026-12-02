@@ -1,0 +1,25 @@
+# Case N05.04 / R360. Operator Guide rows 5.11.
+# Console GraphQL references: packages.graphql#addPackage,
+# packages.graphql#getPackages, packages.graphql#getPackage.
+# Lose create response before and after commit. Match scope, price, allowance,
+# validity and ID, including a same-name offer with different terms, before
+# retrying.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r360-reconcile-lost-plan-create
+description: Lose create response before and after commit.
+seed: 9179
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n05-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

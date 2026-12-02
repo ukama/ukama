@@ -1,0 +1,25 @@
+# Case N07.05 / R372. Operator Guide rows 7.11.
+# Console GraphQL references: sims.graphql#allocateSim,
+# sims.graphql#GetSimsFromPool, packages.graphql#getSimsBySubscriber.
+# Two distinct customers compete for the last ICCID using exact and automatic
+# allocation. Replenish and retry only for the loser; count one original winning
+# assignment.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r372-serialize-last-card-allocation
+description: Two distinct customers compete for the last ICCID using exact and automatic allocation.
+seed: 9210
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n07-05, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

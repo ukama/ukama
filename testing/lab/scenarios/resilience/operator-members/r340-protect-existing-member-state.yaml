@@ -1,0 +1,24 @@
+# Case N02.03 / R340. Operator Guide rows 2.08, 2.09, 2.10.
+# Console GraphQL references: invitations.graphql#CreateInvitation,
+# invitations.graphql#GetInvitationsByEmail, members.graphql#GetMembers.
+# Try invitations for Active, already accepted and Deactivated identities.
+# Compare before/after membership ID, role and count.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r340-protect-existing-member-state
+description: Try invitations for Active, already accepted and Deactivated identities.
+seed: 9133
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n02-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage
