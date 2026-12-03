@@ -1,11 +1,23 @@
+# Scenario R091. Keep the historical ID and filename for existing selectors.
+# Runner. Native remove_package_from_sim unsets Current and clears every
+# assignment. The direct guarded request must be exercised manually.
+# Manual acceptance. On the fixture, record the assignment IDs, Current
+# balance and expiry, Upcoming order, payment IDs and peer SIM contents.
+# Manual acceptance. Request removal of the Current assignment alone. Repeat
+# for each distinct Upcoming position, including the tail.
+# Manual acceptance. Expect refusal each time. Re-read the same IDs,
+# balances, expiry, queue order and payment history. A failed request must
+# not first unset Current or remove any other assignment.
+# Manual acceptance. Make the request on only the target SIM. Recheck the
+# independent peer queue before and after.
 version: 1
 name: r091-clear-one-sim-keeps-peer-queue
-description: Remove all assignments from one SIM; the second SIM must retain its active and queued packages and both customers keep their historical payments.
+description: Reject targeted removal of an issued package and preserve the paid queue and history.
 seed: 6191
 suite: resilience
 priority: p1
-tags: [virtual, package-removal, backend-only, removal, isolation]
-status: active
+tags: [virtual, package-removal, backend-only, removal, isolation, manual-validation]
+status: wip
 provider:
   type: virtual
 world:
@@ -45,54 +57,3 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-  - name: clear_first
-    events:
-      - type: remove_package_from_sim
-        ues: ue-000001
-    checks:
-      - type: package_assignment_count
-        ues: ue-000001
-        expected_count: 0
-        timeout_seconds: 120
-        poll_seconds: 2
-        immediate: true
-      - type: package_assignment_count
-        ues: ue-000002
-        expected_count: 2
-        timeout_seconds: 120
-        poll_seconds: 2
-        immediate: true
-      - type: package_state
-        ues: ue-000002
-        package: base
-        expected: active
-        timeout_seconds: 120
-        poll_seconds: 2
-        immediate: true
-      - type: package_state
-        ues: ue-000002
-        package: next
-        expected: queued
-        timeout_seconds: 120
-        poll_seconds: 2
-        immediate: true
-      - type: payment_count
-        ues: all
-        package: base
-        expected_count: 2
-        immediate: true
-      - type: payment_count
-        ues: all
-        package: next
-        expected_count: 2
-        immediate: true
-final_checks:
-  - type: kpi_value
-    key: REVENUE
-    span: daily
-    op: SUM
-    networks: net-001
-    expected_value: 6.0
-    tolerance: 0.001
-    timeout_seconds: 600
-    poll_seconds: 5

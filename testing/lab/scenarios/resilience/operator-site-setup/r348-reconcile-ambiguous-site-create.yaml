@@ -1,0 +1,25 @@
+# Case N03.06 / R348. Operator Guide rows 3.12.
+# Console GraphQL references: sites.graphql#addSite, sites.graphql#GetSites,
+# sites.graphql#getSite, nodes.graphql#getNodesForSite.
+# Inject rejection, loss before commit and loss after commit. Reconcile by
+# network, site and three node IDs before a retry. Native creation cannot
+# intercept the response at these boundaries.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r348-reconcile-ambiguous-site-create
+description: Inject rejection, loss before commit and loss after commit.
+seed: 9151
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-06, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

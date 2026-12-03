@@ -1,0 +1,67 @@
+# Case N05.01 / R357. Operator Guide rows 5.03, 5.08.
+# Console GraphQL references: packages.graphql#isPackageNameAvailable,
+# packages.graphql#updatePacakge, packages.graphql#getPackage.
+# Record two plan IDs, try to rename one to the other's name and require refusal
+# with both records preserved. Racing two creates requires a concurrent
+# addPackage action.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r357-reject-duplicate-plan-names
+description: Record two plan IDs, try to rename one to the other's name and require refusal with both records preserved.
+seed: 9176
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n05-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  ues_per_site: 0
+packages:
+  - ref: first_plan
+    name: First Rename Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 3.0
+    currency: USD
+    active: true
+    assign_percent: 100
+  - ref: second_plan
+    name: Existing Duplicate Plan
+    data_mb: 500
+    duration_days: 7
+    amount: 7.0
+    currency: USD
+    active: true
+    assign_percent: 0
+setup:
+  create_via_bff: [networks, packages]
+phases:
+  - name: check_duplicate_name
+    checks:
+      - type: package_name_available
+        package: first_plan
+        variant: other_package
+        other_package: second_plan
+        expected: unavailable
+  - name: reject_duplicate_rename
+    events:
+      - type: update_package
+        package: first_plan
+        other_package: second_plan
+        expect:
+          result: failure
+    checks:
+      - type: package_fields_equal
+        networks: net-001
+        package: first_plan
+      - type: package_name_available
+        package: first_plan
+        variant: current
+        expected: unavailable
+      - type: list_count_equals
+        target: packages
+        networks: net-001
+        expected_count: 2

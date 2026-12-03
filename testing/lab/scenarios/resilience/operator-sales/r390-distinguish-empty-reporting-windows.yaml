@@ -1,0 +1,86 @@
+# Case N11.01 / R390. Operator Guide rows 11.12, 11.13.
+# Console GraphQL references: analytics.graphql#GetPerformanceReport,
+# analytics.graphql#GetKpiValues, commerce.graphql#RevenueOverview,
+# commerce.graphql#PackagesDashboard.
+# Read the active unsold plan: zero sales/amount and retained catalog row. Use
+# independently dated sales to distinguish a zero current period from an older
+# chart sale.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r390-distinguish-empty-reporting-windows
+description: 'Read the active unsold plan: zero sales/amount and retained catalog row.'
+seed: 9266
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n11-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 0
+packages:
+  - ref: unsold_plan
+    name: Active Unsold Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 3.0
+    active: true
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links, packages]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: verify_unsold_active_row
+    checks:
+      - type: performance_report_row
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: unsold_plan
+        active: true
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: unsold_plan
+        column: sold
+        expected_value: 0
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: unsold_plan
+        column: revenue
+        expected_value: 0
+        timeout_seconds: 600
+      - type: package_fields_equal
+        networks: net-001
+        package: unsold_plan
+  - name: reconcile_unsold_row_on_second_read
+    checks:
+      - type: performance_report_cell
+        report: package_performance
+        span: monthly
+        networks: net-001
+        package: unsold_plan
+        column: sold
+        expected_value: 0
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: monthly
+        networks: net-001
+        package: unsold_plan
+        column: revenue
+        expected_value: 0
+        timeout_seconds: 600

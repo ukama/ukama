@@ -1,0 +1,139 @@
+# Case P04.01. Operator Guide rows 4.01, 4.02, 4.11, 4.12.
+# Console GraphQL references: controller.graphql#RestartSite,
+# operation.graphql#GetSiteOperationStatus, controller.graphql#ToggleRFStatus,
+# controller.graphql#ToggleService.
+# Monitor the controller while the tower and amplifier restart. Restore Radio
+# and Cellular, then verify service with the same funded SIM and a fresh traffic
+# probe.
+version: 1
+name: p04-01-restart-site-and-restore-service
+description: Monitor the controller while the tower and amplifier restart.
+seed: 8161
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p04-01, bff]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 1
+packages:
+  - ref: restart_plan
+    name: Site Restart Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: wait_for_assigned_site
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        service_available: true
+        timeout_seconds: 300
+        immediate: true
+  - name: establish_service
+    events:
+      - type: toggle_radio
+        sites: all
+        state: 'on'
+      - type: toggle_service
+        sites: all
+        state: 'on'
+      - type: start_ues
+        ues: all
+      - type: wait_ues_attached
+        ues: all
+      - type: traffic
+        ues: all
+        amount_mb: 5
+    checks:
+      - type: traffic_allowed
+        ues: all
+        amount_mb: 1
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        restart_available: true
+        timeout_seconds: 300
+        immediate: true
+  - name: restart_site
+    events:
+      - type: start_node_connectivity_monitor
+        type_selector: controller
+        connectivity: Online
+      - type: restart_site
+        sites: all
+    checks:
+      - type: site_operation_status_equals
+        sites: all
+        busy: true
+        timeout_seconds: 60
+        immediate: true
+  - name: wait_for_site_recovery
+    events:
+      - type: wait_node_connectivity
+        type_selector: tower
+        connectivity: Offline
+        seconds: 180
+      - type: wait_node_connectivity
+        type_selector: amplifier
+        connectivity: Offline
+        seconds: 180
+      - type: wait_node_connectivity
+        nodes: all
+        connectivity: Online
+        seconds: 300
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        service_available: true
+        timeout_seconds: 300
+        immediate: true
+  - name: enable_service_and_verify_traffic
+    events:
+      - type: toggle_radio
+        sites: all
+        state: 'on'
+      - type: toggle_service
+        sites: all
+        state: 'on'
+        retry_busy_seconds: 30
+      - type: wait_ues_attached
+        ues: all
+        seconds: 300
+      - type: traffic
+        ues: all
+        amount_mb: 5
+    checks:
+      - type: traffic_allowed
+        ues: all
+        amount_mb: 1
+  - name: verify_controller_remained_online
+    events:
+      - type: stop_node_connectivity_monitor

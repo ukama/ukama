@@ -1,0 +1,25 @@
+# Case N05.05 / R361. Operator Guide rows 5.13, 5.14, 9.10.
+# Console GraphQL references: packages.graphql#deletePackage,
+# packages.graphql#getPackage, packages.graphql#getPackagesForSim.
+# Delete a catalog offer with a Current or waiting issued copy on an active or
+# paused SIM. Refuse deletion and preserve the catalog and each assignment ID,
+# including on a peer network.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r361-protect-live-catalog-plan
+description: Delete a catalog offer with a Current or waiting issued copy on an active or paused SIM.
+seed: 9180
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n05-05, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

@@ -1,0 +1,25 @@
+# Case N06.01 / R363. Operator Guide rows 6.01, 6.02.
+# Console GraphQL references: sims.graphql#uploadSims,
+# sims.graphql#GetSimsFromPool, sims.graphql#GetSimPoolStats.
+# Use controlled base64 CSV payloads of 10485759, 10485760 and 10485761 decoded
+# bytes and malformed content. Compare imported ICCID sets. File readability and
+# picker behavior are client-side.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r363-validate-batch-file-boundaries
+description: Use controlled base64 CSV payloads of 10485759, 10485760 and 10485761 decoded bytes and malformed content.
+seed: 9191
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n06-01, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

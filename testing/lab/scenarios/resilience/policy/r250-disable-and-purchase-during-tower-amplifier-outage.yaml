@@ -1,10 +1,17 @@
+# Scenario R250. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
+# Manual acceptance. For each refused purchase, compare the receipt list
+# before and after. No receipt may appear.
 version: 1
 name: r250-disable-and-purchase-during-tower-amplifier-outage
-description: disable-and-purchase during tower and amplifier disconnection; recovered nodes must use the backend subscription state with correct cash history and traffic enforcement.
+description: While partitioned, pause the target SIM and reject its top-up. After reconnect, confirm service is still blocked, restore it and retry the purchase once.
 seed: 6350
 suite: resilience
 priority: p1
-tags: [virtual, policy, runtime, outage, stale-state]
+tags: [virtual, policy, runtime, outage, stale-state, partial-automation]
 status: active
 provider:
   type: virtual
@@ -108,24 +115,26 @@ phases:
       - type: purchase_package
         ues: all
         package: next
+        expect:
+          result: failure
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 2
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: package_state
         ues: all
         package: next
-        expected: queued
+        expected: absent
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: payment_count
         ues: all
         package: next
-        expected_count: 1
+        expected_count: 0
         immediate: true
   - name: reconnect
     events:
@@ -164,21 +173,21 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 2
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: package_state
         ues: all
         package: next
-        expected: queued
+        expected: absent
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: payment_count
         ues: all
         package: next
-        expected_count: 1
+        expected_count: 0
         immediate: true
   - name: stale_credit_not_accepted
     events:
@@ -194,21 +203,21 @@ phases:
         timeout_seconds: 60
       - type: package_assignment_count
         ues: all
-        expected_count: 2
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: package_state
         ues: all
         package: next
-        expected: queued
+        expected: absent
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
       - type: payment_count
         ues: all
         package: next
-        expected_count: 1
+        expected_count: 0
         immediate: true
   - name: explicit_recovery
     events:
@@ -219,14 +228,17 @@ phases:
         ues: all
         status: service_on
         seconds: 120
-    checks:
-      - type: package_state
+      - type: purchase_package
         ues: all
         package: next
-        expected: queued
+    checks:
+      - type: package_assignment_count
+        ues: all
+        package: next
+        expected_count: 1
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
       - type: payment_count
         ues: all
         package: next

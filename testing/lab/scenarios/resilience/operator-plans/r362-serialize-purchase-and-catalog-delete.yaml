@@ -1,0 +1,26 @@
+# Case N05.06 / R362. Operator Guide rows 5.15, 9.10.
+# Console GraphQL references: packages.graphql#deletePackage,
+# packages.graphql#addPayment, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# Order deletion before purchase, after issuance, and between settlement and
+# assignment. Reconcile each payment once and preserve issued copy and receipt
+# whenever issuance wins.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r362-serialize-purchase-and-catalog-delete
+description: Order deletion before purchase, after issuance, and between settlement and assignment.
+seed: 9181
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n05-06, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

@@ -1,0 +1,120 @@
+# Case N05.02 / R358. Operator Guide rows 5.04, 5.05.
+# Console GraphQL references: packages.graphql#addPackage,
+# packages.graphql#isPackageNameAvailable, packages.graphql#getPackages.
+# Reject invalid allowance, duration, price and currency; confirm no invalid
+# name is reserved and no plan created. Test malformed organization/network
+# scope with separately controlled input.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: r358-reject-invalid-plan-terms
+description: Reject invalid allowance, duration, price and currency; confirm no invalid name is reserved and no plan created.
+seed: 9177
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n05-02, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks, packages]
+packages:
+  - ref: base
+    name: Resilience Base
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    currency: USD
+    country: USA
+    assign_percent: 100
+phases:
+  - name: reject_allowance
+    events:
+      - type: create_invalid_package
+        package: base
+        variant: allowance
+        expect:
+          result: failure
+    checks:
+      - type: package_name_available
+        package: base
+        variant: allowance
+        immediate: true
+      - type: package_fields_equal
+        package: base
+        networks: all
+        immediate: true
+      - type: list_count_equals
+        target: packages
+        networks: net-001
+        expected_count: 1
+        immediate: true
+  - name: reject_duration
+    events:
+      - type: create_invalid_package
+        package: base
+        variant: duration
+        expect:
+          result: failure
+    checks:
+      - type: package_name_available
+        package: base
+        variant: duration
+        immediate: true
+      - type: package_fields_equal
+        package: base
+        networks: all
+        immediate: true
+      - type: list_count_equals
+        target: packages
+        networks: net-001
+        expected_count: 1
+        immediate: true
+  - name: reject_price
+    events:
+      - type: create_invalid_package
+        package: base
+        variant: price
+        expect:
+          result: failure
+    checks:
+      - type: package_name_available
+        package: base
+        variant: price
+        immediate: true
+      - type: package_fields_equal
+        package: base
+        networks: all
+        immediate: true
+      - type: list_count_equals
+        target: packages
+        networks: net-001
+        expected_count: 1
+        immediate: true
+  - name: reject_currency
+    events:
+      - type: create_invalid_package
+        package: base
+        variant: currency
+        expect:
+          result: failure
+    checks:
+      - type: package_name_available
+        package: base
+        variant: currency
+        immediate: true
+      - type: package_fields_equal
+        package: base
+        networks: all
+        immediate: true
+      - type: list_count_equals
+        target: packages
+        networks: net-001
+        expected_count: 1
+        immediate: true
+      - type: package_visible
+        package: base
+        networks: net-001

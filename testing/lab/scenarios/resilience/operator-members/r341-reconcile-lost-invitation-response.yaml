@@ -1,0 +1,24 @@
+# Case N02.04 / R341. Operator Guide rows 2.12, 2.13.
+# Console GraphQL references: invitations.graphql#CreateInvitation,
+# invitations.graphql#GetInvitationsByEmail, members.graphql#GetMembers.
+# Lose the result before commit, then after commit, and reconcile by email.
+# Include acceptance before reconciliation and require exactly one member.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r341-reconcile-lost-invitation-response
+description: Lose the result before commit, then after commit, and reconcile by email.
+seed: 9134
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n02-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

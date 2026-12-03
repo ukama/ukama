@@ -1,0 +1,104 @@
+# Case P10.02. Operator Guide rows 10.03, 10.06, 10.09.
+# Console GraphQL references: billing.graphql#GetPayment,
+# billing.graphql#GetPayments, sims.graphql#toggleSimServiceStatus,
+# packages.graphql#getPackagesForSim.
+# Re-read the historical paid record while Current, Inactive and Ended. Require
+# original identity, cash method, timestamp and amount. For Suspended use a
+# separately provisioned authorized fixture; service_off is Inactive.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p10-02-retrieve-historical-receipt
+description: Re-read the historical paid record while Current, Inactive and Ended.
+seed: 8252
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p10-02, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 1
+  ues_per_site: 0
+packages:
+  - ref: allocation_plan
+    name: Explicit Allocation Plan
+    data_mb: 100
+    amount: 2.0
+    assign_percent: 100
+    duration_minutes: 2
+setup:
+  create_via_bff: [networks, packages, subscribers, sims]
+phases:
+  - name: read_current_sale
+    checks:
+      - type: payment_equals
+        ues: all
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+  - name: pause_and_retrieve
+    events:
+      - type: toggle_sim_status
+        ues: ue-000001
+        status: service_off
+      - type: wait_sim_status
+        ues: ue-000001
+        status: service_off
+        seconds: 120
+    checks:
+      - type: payment_equals
+        ues: all
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 1
+        immediate: true
+  - name: read_ended_sale
+    events:
+      - type: wait_package_boundary
+        ues: ue-000001
+        package: allocation_plan
+        offset_seconds: 3
+    checks:
+      - type: package_state
+        ues: all
+        package: allocation_plan
+        expected: inactive
+        timeout_seconds: 120
+      - type: payment_equals
+        ues: all
+        package: allocation_plan
+        expected_value: 2.0
+        currency: USD
+        payment_method: cash
+        status: settled
+        required: true
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: allocation_plan
+        expected_count: 1
+        immediate: true
+      - type: kpi_value
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        span: daily
+        expected_value: 2.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5

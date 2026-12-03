@@ -1,0 +1,25 @@
+# Case N09.02 / R381. Operator Guide rows 9.13, 10.13, 11.04.
+# Console GraphQL references: packages.graphql#addPayment,
+# billing.graphql#GetPayment, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# Hold assignment after a settled payment across a reporting cutoff. Record one
+# payment/revenue contribution and subsequently exactly one linked issued copy.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r381-settled-payment-pending-assignment
+description: Hold assignment after a settled payment across a reporting cutoff.
+seed: 9237
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n09-02, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

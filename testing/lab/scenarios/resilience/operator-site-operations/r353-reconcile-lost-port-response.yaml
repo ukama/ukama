@@ -1,0 +1,25 @@
+# Case N04.04 / R353. Operator Guide rows 4.09.
+# Console GraphQL references: nodes.graphql#ToggleInternetSwitch,
+# operation.graphql#GetSiteOperationStatus.
+# Lose the reply before and after the targeted port changes. Reconcile target
+# and peer physical states before repeating a command. The allowlist supplies a
+# mutation; site action availability is not a port-state readback.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r353-reconcile-lost-port-response
+description: Lose the reply before and after the targeted port changes.
+seed: 9164
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n04-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

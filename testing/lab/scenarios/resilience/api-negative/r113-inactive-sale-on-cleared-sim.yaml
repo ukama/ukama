@@ -1,6 +1,7 @@
+# Scenario R113. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r113-inactive-sale-on-cleared-sim
-description: Reject inactive sale on a cleared SIM without delayed ledger effects; corrected retry must create one paid entitlement and preserve SIM status.
+description: Reject inactive sale on a expired SIM without delayed ledger effects; corrected retry must create one paid entitlement and preserve SIM status.
 seed: 6213
 suite: resilience
 priority: p1
@@ -19,11 +20,11 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 2
   - ref: next
     name: Resilience Next
     data_mb: 100
@@ -40,15 +41,24 @@ phases:
         ues: all
         status: service_on
         seconds: 120
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 3
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: reject
     events:
       - type: purchase_package
@@ -59,7 +69,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -87,7 +97,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 1
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -123,7 +133,7 @@ phases:
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 1
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true

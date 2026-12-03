@@ -1,0 +1,149 @@
+# Case P08.01. Operator Guide rows 8.03, 8.04, 8.06, 8.08, 9.06, 9.08, 10.09.
+# Console GraphQL references: sims.graphql#toggleSimServiceStatus,
+# sims.graphql#getSim, packages.graphql#getPackagesForSim,
+# billing.graphql#GetPayments.
+# Pause and restore before expiry with a waiting purchase. Check reconnect,
+# credit and unchanged sale count. Compare timestamps and balances of individual
+# assignments through the available data.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p08-01-restore-before-expiry
+description: Pause and restore before expiry with a waiting purchase.
+seed: 8221
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p08-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 1
+packages:
+  - ref: sim_plan
+    name: SIM Lifecycle Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 100
+  - ref: waiting
+    name: Waiting offer
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 0
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: establish_active_sim
+    events:
+      - type: toggle_service
+        sites: all
+        state: 'on'
+      - type: start_ues
+        ues: all
+      - type: wait_ues_attached
+        ues: all
+      - type: purchase_package
+        ues: all
+        package: waiting
+    checks:
+      - type: ue_pdn
+        ues: all
+        expected: allowed
+        apn: internet
+        timeout_seconds: 90
+        same_pdn: true
+      - type: traffic_allowed
+        ues: all
+        amount_mb: 1
+      - type: package_state
+        ues: all
+        package: sim_plan
+        expected: active
+  - name: deactivate_sim
+    events:
+      - type: toggle_sim_status
+        ues: all
+        status: service_off
+      - type: wait_sim_status
+        ues: all
+        status: service_off
+        seconds: 120
+    checks:
+      - type: ue_pdn
+        ues: all
+        expected: blocked
+        apn: internet
+        timeout_seconds: 90
+        same_pdn: true
+      - type: traffic_blocked
+        ues: all
+        amount_mb: 1
+      - type: package_assignment_count
+        ues: all
+        package: sim_plan
+        expected_count: 1
+      - type: package_assignment_count
+        ues: all
+        package: waiting
+        expected_count: 1
+        immediate: true
+      - type: package_state
+        ues: all
+        package: sim_plan
+        expected: active
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: waiting
+        expected_count: 1
+        immediate: true
+  - name: reactivate_sim
+    events:
+      - type: toggle_sim_status
+        ues: all
+        status: service_on
+      - type: wait_sim_status
+        ues: all
+        status: service_on
+        seconds: 120
+      - type: wait_ues_attached
+        ues: all
+    checks:
+      - type: ue_pdn
+        ues: all
+        expected: allowed
+        apn: internet
+        timeout_seconds: 90
+        same_pdn: true
+      - type: traffic_allowed
+        ues: all
+        amount_mb: 1
+      - type: package_state
+        ues: all
+        package: sim_plan
+        expected: active
+      - type: package_assignment_count
+        ues: all
+        package: waiting
+        expected_count: 1
+        immediate: true
+      - type: package_state
+        ues: all
+        package: sim_plan
+        expected: active
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: waiting
+        expected_count: 1
+        immediate: true

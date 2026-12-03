@@ -1,0 +1,25 @@
+# Case N10.01 / R387. Operator Guide rows 10.02, 10.03, 10.06, 10.08, 10.10.
+# Console GraphQL references: billing.graphql#GetPayment,
+# billing.graphql#GetPayments, packages.graphql#getPackagesForSim.
+# Create two same-price, same-plan payments. After the second sale retrieve the
+# first by its own ID, not by plan/latest. V1 can observe both sale counts and
+# latest payment, but cannot select the saved first ID.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r387-match-original-receipt-after-repeat-sale
+description: Create two same-price, same-plan payments.
+seed: 9251
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n10-01, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

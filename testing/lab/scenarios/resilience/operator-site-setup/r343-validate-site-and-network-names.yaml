@@ -1,0 +1,25 @@
+# Case N03.01 / R343. Operator Guide rows 3.02.
+# Console GraphQL references: networks.graphql#AddNetwork,
+# sites.graphql#addSite, networks.graphql#getNetworks, sites.graphql#GetSites.
+# Submit 2-, 3-, 40- and 41-character names and invalid character variants to
+# both resource mutations. Require rejection with no extra object where the
+# backend enforces the operator naming rule. Native setup generates names.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r343-validate-site-and-network-names
+description: Submit 2-, 3-, 40- and 41-character names and invalid character variants to both resource mutations.
+seed: 9146
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-01, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

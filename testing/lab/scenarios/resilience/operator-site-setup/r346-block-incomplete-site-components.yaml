@@ -1,0 +1,25 @@
+# Case N03.04 / R346. Operator Guide rows 3.09.
+# Console GraphQL references: components.graphql#GetComponentsByUserId,
+# sites.graphql#addSite, sites.graphql#getSite.
+# Remove each required component from an independently controlled installation,
+# attempt creation, then repair. Compare exact node and component IDs and
+# require no partial site.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r346-block-incomplete-site-components
+description: Remove each required component from an independently controlled installation, attempt creation, then repair.
+seed: 9149
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-04, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

@@ -1,0 +1,25 @@
+# Case N07.01 / R368. Operator Guide rows 7.02.
+# Console GraphQL references: subscribers.graphql#addSubscriber,
+# subscribers.graphql#getSubscribersByNetwork.
+# Omit the first name and separately supply an invalid optional email. Read by
+# network and require no durable record before correction, then a single
+# subscriber. Retaining form input is client-side.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r368-preserve-invalid-registration-form
+description: Omit the first name and separately supply an invalid optional email.
+seed: 9206
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n07-01, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

@@ -1,10 +1,11 @@
+# Scenario R330. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r330-monthly-revenue-series-after-removed-credit
-description: Monthly revenue series after removed-credit must keep ordered buckets and computation metadata, with exactly three dollars of settled facts and no duplicated sale.
+description: Monthly revenue series after expired-credit must keep ordered buckets and computation metadata, with exactly three dollars of settled facts and no duplicated sale.
 seed: 6430
 suite: resilience
 priority: p1
-tags: [virtual, analytics, backend-only, analytics, time-series, history]
+tags: [virtual, analytics, backend-only, time-series, history]
 status: active
 provider:
   type: virtual
@@ -19,31 +20,54 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 2
   - ref: next
     name: Resilience Next
     data_mb: 100
-    duration_days: 1
     amount: 2.0
     currency: USD
     country: USA
     assign_percent: 0
+    duration_minutes: 2
 phases:
-  - name: mutate
+  - name: expire_first_and_observe_successor
     events:
       - type: purchase_package
         ues: all
         package: next
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: all
+        package: base
+        offset_seconds: 3
+    checks:
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_state
+        ues: all
+        package: next
+        expected: active
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+  - name: mutate
+    events:
+      - type: wait_package_boundary
+        ues: all
+        package: next
+        offset_seconds: 3
     checks:
       - type: package_assignment_count
         ues: all
-        expected_count: 0
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -57,6 +81,20 @@ phases:
         package: next
         expected_count: 1
         immediate: true
+      - type: package_state
+        ues: all
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_state
+        ues: all
+        package: next
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: series_converges
     checks:
       - type: kpi_timeseries

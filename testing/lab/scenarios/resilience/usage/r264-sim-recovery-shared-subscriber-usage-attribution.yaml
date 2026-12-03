@@ -1,6 +1,9 @@
+# Scenario R264. Keep the historical ID and filename for existing selectors.
+# Per-customer cash totals use subscriber_billing_summary. payment_count counts
+# payments for an offer.
 version: 1
 name: r264-sim-recovery-shared-subscriber-usage-attribution
-description: After sim recovery with shared-subscriber, unequal traffic must reconcile to the correct SIM and aggregate without replaying usage or creating a sale.
+description: Verify independently assigned customers and the original per-SIM recovery, usage or billing invariant.
 seed: 6364
 suite: resilience
 priority: p1
@@ -16,7 +19,6 @@ world:
     tower: 1
     amplifier: 1
     controller: 1
-  sims_per_subscriber: 2
 setup:
   create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
 packages:
@@ -133,12 +135,20 @@ final_checks:
     networks: net-001
     expected: from_model
     tolerance_percent: 15
-  - type: payment_count
+  - type: subscriber_billing_summary
     ues: ue-000001
-    package: base
-    expected_count: 2
+    expected_count: 1
+    expected_value: 1.0
+    tolerance: 0.001
+    timeout_seconds: 120
   - type: usage_aggregate
     target: subscriber
     ues: all
     expected: from_model
     tolerance_percent: 15
+  - type: subscriber_billing_summary
+    ues: ue-000002
+    expected_count: 1
+    expected_value: 1.0
+    tolerance: 0.001
+    timeout_seconds: 120

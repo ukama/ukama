@@ -1,10 +1,17 @@
+# Scenario R112. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
+# Manual acceptance. For each refused purchase, compare the receipt list
+# before and after. No receipt may appear.
 version: 1
 name: r112-inactive-sale-on-disabled-sim
-description: Reject inactive sale on a disabled SIM without delayed ledger effects; corrected retry must create one paid entitlement and preserve SIM status.
+description: Reject a sale while service is paused, even after correcting its terms. Restore service before the single successful paid retry.
 seed: 6212
 suite: resilience
 priority: p1
-tags: [virtual, api-negative, backend-only, negative, contract, atomicity]
+tags: [virtual, api-negative, backend-only, negative, contract, atomicity, partial-automation]
 status: active
 provider:
   type: virtual
@@ -113,7 +120,7 @@ phases:
         package: base
         expected_count: 1
         immediate: true
-  - name: correct_and_retry
+  - name: reject_correct_terms_while_paused
     events:
       - type: set_package_active
         package: next
@@ -121,38 +128,78 @@ phases:
       - type: purchase_package
         ues: all
         package: next
+        expect:
+          result: failure
       - type: wait_sim_status
         ues: all
         status: service_off
         seconds: 120
     checks:
-      - type: package_assignment_count
+      - type: package_state
         ues: all
-        expected_count: 2
+        package: base
+        expected: active
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
       - type: package_state
         ues: all
         package: next
-        expected: queued
+        expected: absent
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
+      - type: package_assignment_count
+        ues: all
+        expected_count: 1
         immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
       - type: payment_count
+        ues: all
+        package: next
+        expected_count: 0
+        immediate: true
+      - type: kpi_value
+        immediate: true
+        key: REVENUE
+        span: daily
+        op: SUM
+        networks: net-001
+        expected_value: 1.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+  - name: restore_then_retry
+    events:
+      - type: toggle_sim_status
+        ues: all
+        status: service_on
+      - type: wait_sim_status
+        ues: all
+        status: service_on
+        seconds: 120
+      - type: purchase_package
+        ues: all
+        package: next
+    checks:
+      - type: package_assignment_count
+        ues: all
+        expected_count: 2
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_assignment_count
         ues: all
         package: next
         expected_count: 1
         immediate: true
-      - type: payment_equals
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: payment_count
         ues: all
         package: next
-        status: settled
-        payment_method: cash
-        currency: USD
-        expected_value: 5.0
-        tolerance: 0.001
-        required: true
+        expected_count: 1
         immediate: true
 final_checks:
   - type: payment_entitlement_reconciles

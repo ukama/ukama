@@ -1,0 +1,236 @@
+# Case P11.02. Operator Guide rows 11.08, 11.09, 11.10.
+# Console GraphQL references: analytics.graphql#GetPerformanceReport,
+# commerce.graphql#PackagesDashboard, billing.graphql#GetPayments.
+# Sell four offers whose revenue order differs from volume order. Retire one,
+# then verify its historic sales, distinct counts, revenue and rank. The
+# cross-network variant also requires distinct payments in each network.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p11-02-rank-and-scope-plan-performance
+description: Sell four offers whose revenue order differs from volume order.
+seed: 8267
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p11-02, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sims_per_network: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks, packages, subscribers, sims]
+packages:
+  - ref: entry
+    name: Reporting entry
+    data_mb: 100
+    duration_days: 7
+    amount: 2
+    currency: USD
+    country: USA
+    assign_percent: 100
+  - ref: weekly
+    name: Reporting weekly
+    data_mb: 200
+    duration_days: 7
+    amount: 7
+    currency: USD
+    country: USA
+    assign_percent: 0
+  - ref: monthly
+    name: Reporting monthly
+    data_mb: 300
+    duration_days: 7
+    amount: 20
+    currency: USD
+    country: USA
+    assign_percent: 0
+  - ref: legacy
+    name: Reporting legacy
+    data_mb: 400
+    duration_days: 7
+    amount: 1
+    currency: USD
+    country: USA
+    assign_percent: 0
+phases:
+  - name: sell_and_rank_four_offers
+    events:
+      - type: purchase_package
+        ues: all
+        package: entry
+      - type: purchase_package
+        ues: all
+        package: entry
+      - type: purchase_package
+        ues: all
+        package: entry
+      - type: purchase_package
+        ues: all
+        package: weekly
+      - type: purchase_package
+        ues: all
+        package: weekly
+      - type: purchase_package
+        ues: all
+        package: monthly
+      - type: purchase_package
+        ues: all
+        package: legacy
+      - type: purchase_package
+        ues: all
+        package: legacy
+      - type: purchase_package
+        ues: all
+        package: legacy
+      - type: set_package_active
+        package: legacy
+        active: false
+    checks:
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: entry
+        column: sold
+        expected_value: 4
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: entry
+        column: revenue
+        expected_value: 8
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: entry
+        column: data_used
+        expected_value: 0
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: weekly
+        column: sold
+        expected_value: 2
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: weekly
+        column: revenue
+        expected_value: 14
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: weekly
+        column: data_used
+        expected_value: 0
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: monthly
+        column: sold
+        expected_value: 1
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: monthly
+        column: revenue
+        expected_value: 20
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: monthly
+        column: data_used
+        expected_value: 0
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: legacy
+        column: sold
+        expected_value: 3
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: legacy
+        column: revenue
+        expected_value: 3
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_cell
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: legacy
+        column: data_used
+        expected_value: 0
+        tolerance: 0.001
+        timeout_seconds: 600
+      - type: performance_report_row
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: monthly
+        other_package: weekly
+        expected: before
+        active: true
+      - type: performance_report_row
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: weekly
+        other_package: entry
+        expected: before
+        active: true
+      - type: performance_report_row
+        report: package_performance
+        span: daily
+        networks: net-001
+        package: entry
+        other_package: legacy
+        expected: before
+        active: true
+      - type: kpi_value
+        key: REVENUE
+        span: daily
+        op: SUM
+        networks: net-001
+        expected_value: 45
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: payment_count
+        ues: all
+        package: legacy
+        expected_count: 3
+        immediate: true

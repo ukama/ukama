@@ -1,0 +1,50 @@
+# Case P06.01. Operator Guide rows 6.01, 6.03, 6.06.
+# Console GraphQL references: sims.graphql#uploadSims,
+# sims.graphql#GetSimsFromPool, sims.graphql#GetSimPoolStats.
+# Import and reconcile 101 specific ICCIDs in the same organization. Native
+# setup uploads its generated warehouse CSV. Exact byte sizing and mixed custom
+# rows require the published uploadSims mutation with a controlled payload.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p06-01-receive-and-inspect-csv-stock
+description: Import and reconcile 101 specific ICCIDs in the same organization.
+seed: 8191
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p06-01, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+  sims_per_network: 101
+  ues_per_site: 0
+packages:
+  - ref: pool_bootstrap
+    name: SIM Pool Inventory Bootstrap
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    currency: USD
+    active: true
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, packages, subscribers]
+phases:
+  - name: warehouse_sims_reach_sim_pool
+    checks:
+      - type: sim_pool_contains_sims
+        ues: all
+        timeout_seconds: 180
+        poll_seconds: 5
+  - name: read_stock_again
+    checks:
+      - type: sim_pool_contains_sims
+        ues: all
+        timeout_seconds: 180
+        poll_seconds: 5
+      - type: sim_unallocated
+        ues: all
+        expected: unallocated
+        immediate: true

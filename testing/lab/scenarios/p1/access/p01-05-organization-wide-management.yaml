@@ -1,0 +1,105 @@
+# Case P01.05. Operator Guide rows 1.08, 2.01, 5.01, 5.02, 6.08.
+# Console GraphQL references: packages.graphql#getPackages,
+# sims.graphql#GetSimsFromPool, members.graphql#GetMembers.
+# A shared offer is visible from both networks. Each restricted offer has
+# exactly one eligible network. Read the same organization stock ICCIDs and
+# member IDs across both requests. The native slice covers offer scope and
+# stock; it cannot call GetMembers.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p01-05-organization-wide-management
+description: A shared offer is visible from both networks.
+seed: 8120
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p01-05, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 2
+  sites_per_network: 0
+  ues_per_site: 0
+  sims_per_network: 1
+packages:
+  - ref: organization_plan
+    name: Organization Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 2.0
+    scope: organization
+    assign_percent: 100
+  - ref: network_a_plan
+    name: Network A Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 3.0
+    scope: network
+    network: net-001
+    assign_percent: 0
+  - ref: network_b_plan
+    name: Network B Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 4.0
+    scope: network
+    network: net-002
+    assign_percent: 0
+setup:
+  create_via_bff: [networks, packages, subscribers]
+phases:
+  - name: verify_plan_scope
+    checks:
+      - type: package_visible
+        networks: net-001
+        package: organization_plan
+      - type: package_visible
+        networks: net-002
+        package: organization_plan
+      - type: package_visible
+        networks: net-001
+        package: network_a_plan
+      - type: package_hidden
+        networks: net-002
+        package: network_a_plan
+      - type: package_visible
+        networks: net-002
+        package: network_b_plan
+      - type: package_hidden
+        networks: net-001
+        package: network_b_plan
+  - name: compare_shared_stock_and_scoped_eligibility
+    checks:
+      - type: sim_pool_contains_sims
+        ues: all
+        timeout_seconds: 180
+      - type: sim_unallocated
+        ues: all
+        expected: unallocated
+        immediate: true
+      - type: list_count_equals
+        target: subscribers
+        networks: net-001
+        expected_count: 1
+      - type: list_count_equals
+        target: subscribers
+        networks: net-002
+        expected_count: 1
+      - type: package_visible
+        networks: net-001
+        package: organization_plan
+      - type: package_visible
+        networks: net-002
+        package: organization_plan
+      - type: package_visible
+        networks: net-001
+        package: network_a_plan
+      - type: package_hidden
+        networks: net-002
+        package: network_a_plan
+      - type: package_visible
+        networks: net-002
+        package: network_b_plan
+      - type: package_hidden
+        networks: net-001
+        package: network_b_plan

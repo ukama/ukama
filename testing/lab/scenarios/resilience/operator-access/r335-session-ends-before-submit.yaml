@@ -1,0 +1,26 @@
+# Case N01.05 / R335. Operator Guide rows 1.13.
+# Console GraphQL references: users.graphql#Whoami,
+# sims.graphql#toggleSimServiceStatus, sims.graphql#getSim,
+# billing.graphql#GetPayments.
+# Use a credential that expires before mutation and a separate authorized
+# observer. Verify no state change or payment. The runner has no per-phase
+# credential replacement.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r335-session-ends-before-submit
+description: Use a credential that expires before mutation and a separate authorized observer.
+seed: 9120
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n01-05, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

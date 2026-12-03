@@ -1,0 +1,25 @@
+# Case N03.05 / R347. Operator Guide rows 3.10, 3.11.
+# Console GraphQL references: nodes.graphql#GetNodeState, sites.graphql#addSite,
+# sites.graphql#getSite.
+# After a valid readiness read, make one node unavailable before submission.
+# Check no partially active site and retry once after recovery. Native site
+# setup waits for readiness internally.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r347-recheck-readiness-at-submit
+description: After a valid readiness read, make one node unavailable before submission.
+seed: 9150
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n03-05, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

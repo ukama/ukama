@@ -1,0 +1,26 @@
+# Case N08.02 / R376. Operator Guide rows 8.05, 8.06, 9.06, 10.09.
+# Console GraphQL references: sims.graphql#toggleSimServiceStatus,
+# sims.graphql#getSim, billing.graphql#GetPayments,
+# packages.graphql#getPackagesForSim.
+# Use a genuinely Suspended SIM, attempt agent activation, purchase and traffic,
+# then verify historic cash records. Native service_off produces an Inactive SIM
+# and cannot provision Suspended.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r376-preserve-suspension-and-history
+description: Use a genuinely Suspended SIM, attempt agent activation, purchase and traffic, then verify historic cash records.
+seed: 9222
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n08-02, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

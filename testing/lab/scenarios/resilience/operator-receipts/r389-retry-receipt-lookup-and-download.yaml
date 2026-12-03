@@ -1,0 +1,25 @@
+# Case N10.03 / R389. Operator Guide rows 10.05, 10.11, 10.12.
+# Console GraphQL references: billing.graphql#GetPayment,
+# billing.graphql#GetPayments.
+# Fail a receipt lookup and retry the identical payment ID. Confirm the original
+# payment and unchanged totals. The directory exposes billing-report PDF
+# operations; those are not sale-receipt PDFs.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r389-retry-receipt-lookup-and-download
+description: Fail a receipt lookup and retry the identical payment ID.
+seed: 9253
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n10-03, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

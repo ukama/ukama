@@ -1,0 +1,114 @@
+# Case N04.07 / R356. Operator Guide rows 3.15, 4.12, 4.13, 4.15, 8.15.
+# Console GraphQL references: controller.graphql#ToggleService,
+# operation.graphql#GetSiteOperationStatus, packages.graphql#getPackagesForSim.
+# With a reachable site and a funded SIM, disable service and verify real data
+# fails; restore service and repeat the probe. Credit and payment history must
+# survive.
+version: 1
+name: r356-diagnose-online-site-with-blocked-data
+description: With a reachable site and a funded SIM, disable service and verify real data fails; restore service and repeat the probe.
+seed: 9167
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n04-07, bff]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 1
+packages:
+  - ref: sim_plan
+    name: SIM Lifecycle Plan
+    data_mb: 100
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: establish_active_sim
+    events:
+      - type: toggle_service
+        sites: all
+        state: 'on'
+      - type: start_ues
+        ues: all
+      - type: wait_ues_attached
+        ues: all
+    checks:
+      - type: ue_pdn
+        ues: all
+        expected: allowed
+        apn: internet
+        timeout_seconds: 90
+        same_pdn: true
+      - type: traffic_allowed
+        ues: all
+        amount_mb: 1
+      - type: package_state
+        ues: all
+        package: sim_plan
+        expected: active
+  - name: block_data_on_reachable_site
+    events:
+      - type: toggle_service
+        sites: all
+        state: 'off'
+        retry_busy_seconds: 30
+    checks:
+      - type: site_node_counts_equals
+        immediate: true
+        sites: all
+        timeout_seconds: 180
+        total: 3
+        online: 3
+      - type: package_state
+        immediate: true
+        ues: all
+        package: sim_plan
+        expected: active
+        timeout_seconds: 120
+      - type: ue_pdn
+        ues: ue-000001
+        expected: absent
+        timeout_seconds: 60
+      - type: traffic_unavailable
+        ues: ue-000001
+        amount_mb: 1
+  - name: restore_and_probe
+    events:
+      - type: toggle_service
+        sites: all
+        state: 'on'
+        retry_busy_seconds: 30
+      - type: start_ues
+        ues: ue-000001
+      - type: wait_ues_attached
+        ues: ue-000001
+        seconds: 180
+      - type: wait_ue_sessions
+        ues: ue-000001
+        seconds: 90
+    checks:
+      - type: traffic_allowed
+        ues: ue-000001
+        amount_mb: 1
+      - type: package_state
+        ues: all
+        package: sim_plan
+        expected: active
+        timeout_seconds: 120
+      - type: payment_count
+        ues: all
+        package: sim_plan
+        expected_count: 1
+        immediate: true

@@ -1,0 +1,177 @@
+# Case P04.03. Operator Guide rows 4.05.
+# Console GraphQL references: controller.graphql#RestartNode,
+# operation.graphql#GetNodeOperationStatus, software.graphql#Software,
+# software.graphql#UpdateSoftware.
+# Restart the identified tower, then update the assigned controller app to a
+# release already available on the target. Check the version, terminal operation
+# and tower state. Compare other app versions independently where reportable.
+# The stock software preflight needs an already published release on the lab
+# fixture.
+# Execution covers the observations expressed in the checks below.
+version: 1
+name: p04-03-isolate-node-and-app-operation
+description: Restart the identified tower, then update the assigned controller app to a release already available on the target.
+seed: 8163
+suite: p1
+priority: p1
+tags: [virtual, operator-guide, positive, p04-03, partial-automation]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 1
+packages:
+  - ref: daily_1gb
+    name: Daily 1GB
+    data_mb: 1024
+    duration_days: 1
+    amount: 1.0
+    assign_percent: 100
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+phases:
+  - name: wait_for_assigned_site
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        service_available: true
+        timeout_seconds: 300
+        immediate: true
+  - name: before_restart
+    events:
+      - type: toggle_service
+        sites: all
+        state: 'on'
+      - type: start_ues
+        ues: ue-000001
+      - type: wait_ues_attached
+        ues: ue-000001
+    checks:
+      - type: traffic_allowed
+        ues: ue-000001
+        amount_mb: 1
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        restart_available: true
+        timeout_seconds: 300
+        immediate: true
+  - name: restart_tower
+    events:
+      - type: restart_nodes
+        type_selector: tower
+        count_per_network: 1
+      - type: wait_node_connectivity
+        type_selector: tower
+        count_per_network: 1
+        connectivity: Offline
+        seconds: 120
+      - type: wait_node_connectivity
+        type_selector: tower
+        count_per_network: 1
+        connectivity: Online
+        seconds: 300
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        service_available: true
+        timeout_seconds: 300
+        immediate: true
+  - name: enable_service_and_verify_traffic
+    events:
+      - type: wait_nodes_ready
+        nodes: all
+      - type: toggle_service
+        sites: all
+        state: 'on'
+      - type: wait_ues_attached
+        ues: ue-000001
+        seconds: 300
+    checks:
+      - type: traffic_allowed
+        ues: ue-000001
+        amount_mb: 1
+  - name: verify_app_before_version_changes
+    checks:
+      - type: node_status_equals
+        type_selector: controller
+        count_per_network: 1
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+      - type: node_health_ok
+        type_selector: controller
+        count_per_network: 1
+        app: example
+      - type: node_version_equals
+        type_selector: controller
+        count_per_network: 1
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+  - name: change_to_first_exact_version
+    events:
+      - type: software_update
+        type_selector: controller
+        count_per_network: 1
+        app: example
+        tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+    checks:
+      - type: node_version_equals
+        type_selector: controller
+        count_per_network: 1
+        app: example
+        version: ${ULAB_SOFTWARE_TARGET_VERSION}
+      - type: node_health_ok
+        type_selector: controller
+        count_per_network: 1
+        app: example
+      - type: node_status_equals
+        type_selector: controller
+        count_per_network: 1
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+      - type: node_operation_status_equals
+        type_selector: controller
+        count_per_network: 1
+        busy: false
+        immediate: true
+        timeout_seconds: 300
+      - type: node_status_equals
+        view: nodes_list
+        type_selector: tower
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 180
+final_checks:
+  - type: sim_unallocated
+    ues: ue-000001
+    expected: allocated
+    immediate: true
+  - type: balance_non_negative
+    ues: all

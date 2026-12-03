@@ -1,10 +1,17 @@
+# Scenario R026. Keep the historical ID and filename for existing selectors.
+# Manual acceptance. Where a package is still waiting, inspect each issued
+# copy by assignment ID and queue position. Verify the predecessor retains
+# its balance/expiry and the successor receives full validity when it
+# starts. Native count checks alone do not establish FIFO.
+# Manual acceptance. For each refused purchase, compare the receipt list
+# before and after. No receipt may appear.
 version: 1
 name: r026-topup-disabled-sim-does-not-enable-service
-description: A valid top-up to a disabled SIM may queue entitlement but must not silently enable SIM service.
+description: Reject a sale while service is paused, even after correcting its terms. Restore service before the single successful paid retry.
 seed: 6126
 suite: resilience
 priority: p1
-tags: [virtual, sim, backend-only, lifecycle]
+tags: [virtual, sim, backend-only, lifecycle, partial-automation]
 status: active
 provider:
   type: virtual
@@ -52,6 +59,8 @@ phases:
       - type: purchase_package
         ues: all
         package: next
+        expect:
+          result: failure
       - type: wait_sim_status
         ues: all
         status: service_off
@@ -61,32 +70,37 @@ phases:
         ues: all
         package: base
         expected: active
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
       - type: package_state
         ues: all
         package: next
-        expected: queued
+        expected: absent
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
       - type: package_assignment_count
         ues: all
-        expected_count: 2
+        expected_count: 1
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
-      - type: payment_equals
+      - type: payment_count
         ues: all
         package: next
-        status: settled
-        payment_method: cash
-        currency: USD
-        expected_value: 2.0
-        tolerance: 0.001
-        required: true
+        expected_count: 0
         immediate: true
+      - type: kpi_value
+        immediate: true
+        key: REVENUE
+        span: daily
+        op: SUM
+        networks: net-001
+        expected_value: 1.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
   - name: enable
     events:
       - type: toggle_sim_status
@@ -96,6 +110,9 @@ phases:
         ues: all
         status: service_on
         seconds: 120
+      - type: purchase_package
+        ues: all
+        package: next
     checks:
       - type: package_assignment_count
         ues: all
@@ -103,13 +120,13 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-      - type: package_state
+      - type: package_assignment_count
         ues: all
         package: next
-        expected: queued
+        expected_count: 1
+        immediate: true
         timeout_seconds: 120
         poll_seconds: 2
-        immediate: true
 final_checks:
   - type: payment_count
     ues: all

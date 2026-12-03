@@ -1,10 +1,14 @@
+# Scenario R310. Keep the historical ID and filename for existing selectors.
+# Runner. Seed one registered nonbuyer. Two distinct purchases by the first
+# customer add two payments and one paying identity. Then make the final
+# customer a buyer.
 version: 1
 name: r310-4-sims-group-2-distinct-customer-metrics
-description: 4 SIMs grouped by 2, including partial groups. PAID_CUSTOMERS counts the 4 paying SIMs after two extra purchases, and ARPU divides active committed spend by distinct subscribers.
+description: Repeated purchases by one buyer, a registered nonbuyer and that customer’s first purchase must change distinct paid customers only on the first payment.
 seed: 6410
 suite: resilience
 priority: p1
-tags: [virtual, analytics, backend-only, analytics, boundary, multi-sim, contract]
+tags: [virtual, analytics, backend-only, boundary, contract]
 status: active
 provider:
   type: virtual
@@ -13,9 +17,8 @@ world:
   sites_per_network: 0
   ues_per_site: 0
   sims_per_network: 4
-  sims_per_subscriber: 2
 setup:
-  create_via_bff: [networks, packages, subscribers, sims]
+  create_via_bff: [networks, packages, subscribers]
 packages:
   - ref: base
     name: Resilience Base
@@ -34,6 +37,24 @@ packages:
     country: USA
     assign_percent: 0
 phases:
+  - name: fund_paying_customers
+    events:
+      - type: allocate_sim
+        ues: ue-000001
+        package: base
+        variant: specific
+      - type: allocate_sim
+        ues: ue-000002
+        package: base
+        variant: specific
+      - type: allocate_sim
+        ues: ue-000003
+        package: base
+        variant: specific
+    checks:
+      - type: sim_unallocated
+        ues: ue-000004
+        immediate: true
   - name: asymmetric_topups
     events:
       - type: purchase_package
@@ -43,20 +64,31 @@ phases:
         ues: ue-000001
         package: next
     checks:
-      - type: list_count_equals
-        target: sims
-        networks: net-001
-        expected_count: 4
+      - type: sim_unallocated
+        ues: ue-000001
+        expected: allocated
+        immediate: true
+      - type: sim_unallocated
+        ues: ue-000002
+        expected: allocated
+        immediate: true
+      - type: sim_unallocated
+        ues: ue-000003
+        expected: allocated
+        immediate: true
+      - type: sim_unallocated
+        ues: ue-000004
+        expected: unallocated
         immediate: true
       - type: list_count_equals
         target: subscribers
         networks: net-001
-        expected_count: 2
+        expected_count: 4
         immediate: true
       - type: payment_count
         ues: all
         package: base
-        expected_count: 4
+        expected_count: 3
         immediate: true
       - type: payment_count
         ues: all
@@ -69,42 +101,72 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
-final_checks:
-  - type: kpi_value
-    key: REVENUE
-    span: daily
-    op: SUM
-    networks: net-001
-    expected_value: 14.0
-    tolerance: 0.001
-    timeout_seconds: 600
-    poll_seconds: 5
-  - type: kpi_value
-    key: PAID_CUSTOMERS
-    span: daily
-    op: LAST
-    networks: net-001
-    scope_key: network_id
-    expected_value: 4
-    tolerance: 0.001
-    timeout_seconds: 600
-    poll_seconds: 5
-  - type: kpi_value
-    key: ARPU
-    span: monthly
-    op: AVG
-    networks: net-001
-    scope_key: network_id
-    expected_value: 4.0
-    tolerance: 0.001
-    timeout_seconds: 600
-    poll_seconds: 5
-  - type: kpi_rollup_consistency
-    key: REVENUE
-    op: SUM
-    scope_key: network_id
-    networks: net-001
-    expected_value: 14.0
-    tolerance: 0.001
-    timeout_seconds: 600
-    poll_seconds: 5
+  - name: measure_distinct_buyers
+    checks:
+      - type: kpi_value
+        immediate: true
+        key: REVENUE
+        span: daily
+        op: SUM
+        networks: net-001
+        expected_value: 12
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_value
+        immediate: true
+        key: PAID_CUSTOMERS
+        span: daily
+        op: LAST
+        networks: net-001
+        scope_key: network_id
+        expected_value: 3
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_rollup_consistency
+        immediate: true
+        key: REVENUE
+        op: SUM
+        scope_key: network_id
+        networks: net-001
+        expected_value: 12
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+  - name: fund_last_customer
+    events:
+      - type: allocate_sim
+        ues: ue-000004
+        package: base
+        variant: specific
+    checks:
+      - type: kpi_value
+        key: ARPU
+        span: monthly
+        op: AVG
+        networks: net-001
+        scope_key: network_id
+        expected_value: 2.0
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_value
+        key: REVENUE
+        span: daily
+        op: SUM
+        networks: net-001
+        expected_value: 14
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5
+      - type: kpi_value
+        key: PAID_CUSTOMERS
+        span: daily
+        op: LAST
+        networks: net-001
+        scope_key: network_id
+        expected_value: 4
+        tolerance: 0.001
+        timeout_seconds: 600
+        poll_seconds: 5

@@ -1,0 +1,26 @@
+# Case N04.05 / R354. Operator Guide rows 4.10.
+# Console GraphQL references: software.graphql#UpdateSoftware,
+# software.graphql#Software, operation.graphql#GetNodeOperationStatus.
+# Exercise a confirmed update failure and a retry against an already available
+# app release. Re-read installed version and terminal operation before deciding
+# whether to retry a lost acknowledgement. The native software failure/retry
+# scenario requires a configured, reproducible installation failure fixture.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r354-reconcile-uncertain-app-update
+description: Exercise a confirmed update failure and a retry against an already available app release.
+seed: 9165
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n04-05, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

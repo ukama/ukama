@@ -1,0 +1,25 @@
+# Case N11.02 / R391. Operator Guide rows 11.14.
+# Console GraphQL references: billing.graphql#GetPayment,
+# commerce.graphql#RevenueOverview, analytics.graphql#GetKpiValues.
+# With a known settled payment, withhold one analytics response and separately
+# return an old value; repeat the same period after recovery and reconcile one
+# cash contribution. A real zero and an unavailable read are different outcomes.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r391-reconcile-unavailable-and-delayed-revenue
+description: With a known settled payment, withhold one analytics response and separately return an old value; repeat the same period after recovery and reconcile one cash contribution.
+seed: 9267
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n11-02, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

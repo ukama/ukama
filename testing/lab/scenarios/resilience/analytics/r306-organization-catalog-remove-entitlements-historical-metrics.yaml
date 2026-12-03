@@ -1,10 +1,11 @@
+# Scenario R306. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r306-organization-catalog-remove-entitlements-historical-metrics
-description: With organization catalog scope, remove-entitlements must preserve cash truth across sales, distinct paid customers, package revenue, and daily/weekly/monthly network revenue.
+description: Allow credit to expire naturally. Verify the scenario’s recovery or historical accounting with the original paid assignment retained.
 seed: 6406
 suite: resilience
 priority: p1
-tags: [virtual, analytics, backend-only, analytics, history]
+tags: [virtual, analytics, backend-only, history]
 status: active
 provider:
   type: virtual
@@ -19,20 +20,20 @@ packages:
   - ref: base
     name: Resilience Base
     data_mb: 100
-    duration_days: 1
     amount: 1.0
     currency: USD
     country: USA
     assign_percent: 100
+    duration_minutes: 2
   - ref: next
     name: Resilience Next
     data_mb: 100
-    duration_days: 1
     amount: 2.0
     currency: USD
     country: USA
     assign_percent: 0
     scope: organization
+    duration_minutes: 2
   - ref: other
     name: Resilience Other
     data_mb: 100
@@ -55,10 +56,33 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
+  - name: expire_first_and_observe_successor
+    events:
+      - type: wait_package_boundary
+        ues: ue-000001
+        package: base
+        offset_seconds: 3
+    checks:
+      - type: package_state
+        ues: ue-000001
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_state
+        ues: ue-000001
+        package: next
+        expected: active
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: mutate
     events:
-      - type: remove_package_from_sim
+      - type: wait_package_boundary
         ues: ue-000001
+        package: next
+        offset_seconds: 3
     checks:
       - type: payment_count
         ues: all
@@ -72,7 +96,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: ue-000001
-        expected_count: 0
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
@@ -82,6 +106,20 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true
+      - type: package_state
+        ues: ue-000001
+        package: base
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
+      - type: package_state
+        ues: ue-000001
+        package: next
+        expected: inactive
+        immediate: true
+        timeout_seconds: 120
+        poll_seconds: 2
   - name: converge_analytics
     checks:
       - type: kpi_value
@@ -167,7 +205,7 @@ phases:
         immediate: true
       - type: package_assignment_count
         ues: ue-000001
-        expected_count: 0
+        expected_count: 2
         timeout_seconds: 120
         poll_seconds: 2
         immediate: true

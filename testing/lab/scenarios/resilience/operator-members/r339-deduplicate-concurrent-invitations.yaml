@@ -1,0 +1,25 @@
+# Case N02.02 / R339. Operator Guide rows 2.06, 2.07.
+# Console GraphQL references: invitations.graphql#CreateInvitation,
+# invitations.graphql#GetInvitationsByEmail, members.graphql#GetMembers.
+# Submit two invites simultaneously for the same normalized email, with equal
+# and different roles. Reconcile one persisted invitation and one effective
+# role.
+# WIP: the existing native actions do not exercise the required operation or
+# fault boundary. No automated result is claimed.
+version: 1
+name: r339-deduplicate-concurrent-invitations
+description: Submit two invites simultaneously for the same normalized email, with equal and different roles.
+seed: 9132
+suite: resilience
+priority: p1
+tags: [virtual, operator-guide, resilience, n02-02, pending-bff]
+status: wip
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 0
+setup:
+  create_via_bff: [networks]
+phases:
+  - name: pending_bff_coverage

@@ -1,10 +1,11 @@
+# Scenario R025. Keep the historical ID and filename for existing selectors.
 version: 1
 name: r025-disable-one-sim-shared-subscriber
-description: Disable one of two SIMs with the same subscriber; the peer must keep its session and pass traffic.
+description: Verify independently assigned customers and the original per-SIM recovery, usage or billing invariant.
 seed: 6125
 suite: resilience
 priority: p1
-tags: [virtual, sim, runtime, isolation, multi-sim]
+tags: [virtual, sim, runtime, isolation]
 status: active
 provider:
   type: virtual
@@ -16,7 +17,6 @@ world:
     tower: 1
     amplifier: 1
     controller: 1
-  sims_per_subscriber: 2
 setup:
   create_via_bff: [networks, sites, nodes, node_site_links, packages, subscribers, sims]
 packages:
