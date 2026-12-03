@@ -123,12 +123,12 @@ case "${1:-}" in
         exit 0
         ;;
 
-    smoke|p0|resilience|resilience-hooks|webapp)
+    smoke|p0|p1|resilience|resilience-hooks|webapp)
         suite="$1"
         shift
         ;;
 
-    smoke/*|p0/*|resilience/*|resilience-hooks/*|webapp/*)
+    smoke/*|p0/*|p1/*|resilience/*|resilience-hooks/*|webapp/*)
         selection="$1"
         suite="${selection%%/*}"
         selector="${selection#*/}"
