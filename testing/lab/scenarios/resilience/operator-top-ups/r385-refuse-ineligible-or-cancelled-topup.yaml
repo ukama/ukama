@@ -45,16 +45,20 @@ phases:
           result: failure
     checks:
       - type: package_fields_equal
+        immediate: true
         networks: all
         package: inactive_plan
       - type: package_state
+        immediate: true
         ues: all
         package: inactive_plan
         expected: absent
       - type: package_assignment_count
+        immediate: true
         ues: all
         expected_count: 1
       - type: performance_report_cell
+        immediate: true
         report: package_performance
         span: daily
         networks: all

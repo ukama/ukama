@@ -88,6 +88,7 @@ phases:
         timeout_seconds: 120
         immediate: true
       - type: site_node_counts_equals
+        immediate: true
         sites: all
         total: 3
         online: 0
@@ -115,6 +116,7 @@ phases:
         timeout_seconds: 300
         immediate: true
       - type: site_node_counts_equals
+        immediate: true
         sites: all
         total: 3
         online: 3

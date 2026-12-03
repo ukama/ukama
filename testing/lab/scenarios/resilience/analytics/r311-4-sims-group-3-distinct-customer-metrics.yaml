@@ -109,6 +109,7 @@ phases:
   - name: measure_distinct_buyers
     checks:
       - type: kpi_value
+        immediate: true
         key: REVENUE
         span: daily
         op: SUM
@@ -118,6 +119,7 @@ phases:
         timeout_seconds: 600
         poll_seconds: 5
       - type: kpi_value
+        immediate: true
         key: PAID_CUSTOMERS
         span: daily
         op: LAST
@@ -128,6 +130,7 @@ phases:
         timeout_seconds: 600
         poll_seconds: 5
       - type: kpi_rollup_consistency
+        immediate: true
         key: REVENUE
         op: SUM
         scope_key: network_id

@@ -42,6 +42,10 @@ packages:
 phases:
   - name: pause_before_sale
     events:
+      - type: wait_sim_status
+        ues: all
+        status: service_on
+        seconds: 120
       - type: toggle_sim_status
         ues: ue-000001
         status: service_off
@@ -67,6 +71,7 @@ phases:
         expected_count: 0
         immediate: true
       - type: kpi_value
+        immediate: true
         key: REVENUE
         span: daily
         op: SUM

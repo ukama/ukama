@@ -57,12 +57,14 @@ phases:
         expected_count: 1
         immediate: true
       - type: subscriber_billing_summary
+        immediate: true
         ues: ue-000001
         expected_count: 1
         expected_value: 2.0
         tolerance: 0.001
         timeout_seconds: 120
       - type: subscriber_billing_summary
+        immediate: true
         ues: ue-000002
         expected_count: 2
         expected_value: 5.0
@@ -74,6 +76,7 @@ phases:
         expected_count: 1
         immediate: true
       - type: payment_equals
+        immediate: true
         ues: ue-000002
         package: shared_offer
         expected_value: 3

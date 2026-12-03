@@ -50,11 +50,13 @@ phases:
         seconds: 180
     checks:
       - type: node_status_equals
+        immediate: true
         view: nodes_list
         type_selector: amplifier
         connectivity: Offline
         timeout_seconds: 180
       - type: list_count_equals
+        immediate: true
         target: sites
         networks: net-001
         expected_count: 0
@@ -70,6 +72,7 @@ phases:
         seconds: 180
     checks:
       - type: node_status_equals
+        immediate: true
         view: nodes_list
         type_selector: amplifier
         connectivity: Online

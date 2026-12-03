@@ -66,16 +66,22 @@ phases:
         retry_busy_seconds: 30
     checks:
       - type: site_node_counts_equals
+        immediate: true
         sites: all
         timeout_seconds: 180
         total: 3
         online: 3
       - type: package_state
+        immediate: true
         ues: all
         package: sim_plan
         expected: active
         timeout_seconds: 120
-      - type: traffic_blocked
+      - type: ue_pdn
+        ues: ue-000001
+        expected: absent
+        timeout_seconds: 60
+      - type: traffic_unavailable
         ues: ue-000001
         amount_mb: 1
   - name: restore_and_probe
@@ -84,9 +90,14 @@ phases:
         sites: all
         state: 'on'
         retry_busy_seconds: 30
+      - type: start_ues
+        ues: ue-000001
       - type: wait_ues_attached
         ues: ue-000001
         seconds: 180
+      - type: wait_ue_sessions
+        ues: ue-000001
+        seconds: 90
     checks:
       - type: traffic_allowed
         ues: ue-000001

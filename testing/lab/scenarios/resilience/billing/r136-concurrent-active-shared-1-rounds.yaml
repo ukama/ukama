@@ -131,6 +131,7 @@ phases:
         package: base
         expected_count: 2
       - type: kpi_value
+        immediate: true
         key: REVENUE
         span: daily
         op: SUM

@@ -104,6 +104,7 @@ phases:
         timeout_seconds: 120
         poll_seconds: 2
       - type: kpi_value
+        immediate: true
         key: REVENUE
         span: daily
         op: SUM

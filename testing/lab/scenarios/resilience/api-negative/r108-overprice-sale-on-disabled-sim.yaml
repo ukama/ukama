@@ -159,6 +159,7 @@ phases:
         expected_count: 0
         immediate: true
       - type: kpi_value
+        immediate: true
         key: REVENUE
         span: daily
         op: SUM
