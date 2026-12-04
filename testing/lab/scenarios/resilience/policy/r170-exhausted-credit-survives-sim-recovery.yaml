@@ -76,9 +76,6 @@ phases:
         immediate: true
   - name: restore_availability
     events:
-      - type: toggle_sim_status
-        ues: all
-        status: service_off
       - type: wait_sim_status
         ues: all
         status: service_off
