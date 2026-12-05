@@ -20,6 +20,54 @@ com_valid_name() {
     return 0
 }
 
+com_select_apps() {
+    local builder=$1
+    local app
+
+    get_enabled_apps "$builder/boards/common.config" "$builder/boards/com.config"
+    for app in "${APPS[@]}"; do
+        if ! com_valid_name "$app"; then
+            echo "Invalid app name in the COM board configuration: $app" >&2
+            return 1
+        fi
+        if [ ! -s "$builder/configs/$app.toml" ]; then
+            echo "Missing app recipe: $builder/configs/$app.toml" >&2
+            return 1
+        fi
+    done
+    if _manifest_has_app epc "${APPS[@]}"; then
+        if ! _manifest_has_app pcrf "${APPS[@]}"; then
+            echo "Enable pcrf in the COM board configuration for EPC" >&2
+            return 1
+        fi
+        if _manifest_has_app epcemu "${APPS[@]}"; then
+            echo "Disable epcemu when epc is enabled on COM" >&2
+            return 1
+        fi
+    fi
+}
+
+com_epc_payload() {
+    local package=$1
+    local name
+    local binary
+    local loader=/lib64/ld-linux-x86-64.so.2
+
+    for name in conf/epc.env scripts/node.env config/lte_epc_sim_mem_pool.conf \
+        scripts/common.sh scripts/check-package.sh build-info.txt SHA256SUMS; do
+        test -s "$package/$name" || return 1
+    done
+    # A bundled glibc loader causes starter.d to pass the shell script to ld.so.
+    test ! -e "$package$loader" || return 1
+    com_executable "$package/scripts/run.sh" || return 1
+    for name in scb_epc_sim stats_reader_x86 log_reader_x86; do
+        binary="$package/bin/$name"
+        com_executable "$binary" && com_elf "$binary" || return 1
+        [[ "$(com_interpreter "$binary")" == "$loader" ]] || return 1
+    done
+    (cd "$package" && sha256sum --check --quiet SHA256SUMS)
+}
+
 com_app_space() {
     local manifest=$1
     local name=$2
@@ -255,6 +303,7 @@ com_find_library() {
     local package=$2
     local file=$3
     local needed=$4
+    local abi=${5:-musl}
     local origin
     local runpath
     local directory
@@ -286,7 +335,13 @@ com_find_library() {
             paths+=("$directory")
         fi
     done
-    paths+=("$root/opt/ukama/runtime/lib")
+    if [ "$abi" = glibc ]; then
+        # scripts/run.sh exports this package's lib directory.
+        paths=("$package/lib" "${paths[@]}" "$root/lib/x86_64-linux-gnu"
+               "$root/usr/lib/x86_64-linux-gnu" "$root/lib64")
+    else
+        paths+=("$root/opt/ukama/runtime/lib")
+    fi
 
     for directory in "${paths[@]}"; do
         case "$directory" in
@@ -308,7 +363,7 @@ com_find_library() {
             return 0
         fi
     done
-    printf 'Unresolved Alpine dependency %s in %s\n' "$needed" "$file" >&2
+    printf 'Unresolved %s dependency %s in %s\n' "$abi" "$needed" "$file" >&2
     return 1
 }
 
@@ -340,6 +395,7 @@ com_dependencies() {
     local package=$2
     local executable=$3
     local loader=/lib/ld-musl-x86_64.so.1
+    local abi=${4:-musl}
     local file
     local interpreter
     local libraries
@@ -348,6 +404,10 @@ com_dependencies() {
     local index=0
     local queue=("$executable")
     local checked=()
+
+    if [ "$abi" = glibc ]; then
+        loader=/lib64/ld-linux-x86-64.so.2
+    fi
 
     while [ "$index" -lt "${#queue[@]}" ]; do
         file=${queue[index]}
@@ -364,7 +424,7 @@ com_dependencies() {
         interpreter=$(com_interpreter "$file")
         if [ -n "$interpreter" ]; then
             if [ "$interpreter" != "$loader" ]; then
-                echo "Expected an Alpine x86_64 app: $file"
+                echo "Expected a $abi x86_64 app: $file"
                 echo "Found interpreter: $interpreter"
                 return 1
             fi
@@ -382,14 +442,14 @@ com_dependencies() {
             if [ -z "$needed" ]; then
                 continue
             fi
-            case "$needed" in
-                libc.so.6|ld-linux*)
-                    echo "glibc dependency in Alpine app runtime: $file"
+            case "$abi:$needed" in
+                musl:libc.so.6|musl:ld-linux*|glibc:*musl*)
+                    echo "Incompatible $needed in $abi app runtime: $file"
                     return 1
                     ;;
             esac
             if ! found=$(com_find_library \
-                "$root" "$package" "$file" "$needed"); then
+                "$root" "$package" "$file" "$needed" "$abi"); then
                 return 1
             fi
             queue+=("$found")
@@ -444,6 +504,7 @@ Usage: sudo ./validate-com-image.sh IMAGE [--repo UKAMA_ROOT]
 Checks the 16 GiB COM layout, filesystems, UEFI boot files, both Ubuntu
 roots, kernel/modules, services, manifest, packaged Alpine x86_64 apps,
 musl runtime, config links and space for first-boot app extraction.
+When the board enables epc, checks its manifest entry, package and Ubuntu libraries.
 Exit 0: static checks passed (review any WARN lines). Exit 1: a check failed.
 Host packages: dosfstools e2fsprogs fdisk jq binutils initramfs-tools-core zstd.
 
@@ -834,7 +895,11 @@ validate_config_links() {
     local relative
 
     directory=$(com_config_dir "$package" "$name")
-    if [ -n "$directory" ]; then
+    if [ "$name" = epc ]; then
+        local cfg="$root/ukama/configs/epc"
+        [[ -d "$cfg" && ! -L "$cfg" && -s "$cfg/epc.env" && ! -L "$cfg/epc.env" ]] ||
+            return 1
+    elif [ -n "$directory" ]; then
         expected="/ukama/apps/$space/$name/current/$directory"
         if ! validate_link "$root/ukama/configs/$name" "$expected"; then
             return 1
@@ -899,6 +964,7 @@ validate_helpers() {
     local package=$2
     local executable=$3
     local label=$4
+    local abi=${5:-musl}
     local extra
 
     # Include helper binaries such as wimc-agent. Libraries are checked
@@ -912,7 +978,7 @@ validate_helpers() {
         fi
         if readelf -hW "$extra" >/dev/null 2>&1; then
             validate_check "$label helper ${extra##*/}" \
-                com_dependencies "$root" "$package" "$extra"
+                com_dependencies "$root" "$package" "$extra" "$abi"
         fi
     done <"$VWORK/helpers.list"
 }
@@ -994,9 +1060,15 @@ validate_apps() {
                 file=""
             fi
             validate_check "$label $name executable" com_executable "$file"
-            validate_check "$label $name ELF and shared libraries" \
-                com_dependencies "$root" "$package" "$file"
-            validate_helpers "$root" "$package" "$file" "$label $name"
+            if [ "$key" = epc ]; then
+                validate_check "$label EPC launcher and runtime payload" \
+                    com_epc_payload "$package"
+                validate_helpers "$root" "$package" "$file" "$label $name" glibc
+            else
+                validate_check "$label $name ELF and shared libraries" \
+                    com_dependencies "$root" "$package" "$file"
+                validate_helpers "$root" "$package" "$file" "$label $name"
+            fi
 
             if [ "$key" = starterd ]; then
                 validate_check "$label complete starter.d runtime" \
@@ -1217,8 +1289,7 @@ validate_manifest() {
     # Use the existing board selection and manifest logic unchanged.
     # shellcheck source=/dev/null
     source "$builder/scripts/build-system/pkg-utils.sh"
-    get_enabled_apps "$builder/boards/common.config" \
-        "$builder/boards/com.config"
+    com_select_apps "$builder"
     if [ "${#APPS[@]}" -eq 0 ]; then
         validate_die "No COM apps enabled"
     fi
