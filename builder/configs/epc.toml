@@ -1,0 +1,18 @@
+# EPC compiles in its private Ubuntu builder. The COM image builder assembles its package.
+[build-rootfs]
+    mkdir="/conf"
+
+[build-conf]
+    from="/nodes/configs/apps/epc/epc.env"
+    to="/conf/epc.env"
+
+[capp-exec]
+    name="epc"
+    version="latest"
+    bin="run.sh"
+    path="/scripts"
+    args="scripts/node.env /ukama/state/epc"
+    readiness=true
+
+[capp-output]
+    format="tar.gz"
