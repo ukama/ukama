@@ -1835,7 +1835,10 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]sims.Package{}, nil)
 
-		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
+		simRepo.On("UpdateWithStatusGuard",
+			mock.MatchedBy(func(s *sims.Sim) bool {
+				return s.Status == ukama.SimStatusServiceOff && s.ServiceOffReason == sims.ServiceOffReasonNoPackage
+			}), ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -2208,6 +2211,81 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 
 		assert.NoError(t, err)
 
+		simRepo.AssertExpectations(t)
+		packageRepo.AssertExpectations(t)
+		agentAdapter.AssertExpectations(t)
+		msgbusClient.AssertExpectations(t)
+	})
+
+	t.Run("OperatorPausedSimStaysOffWhenPackageActivated", func(t *testing.T) {
+		msgbusClient := &cmocks.MsgBusServiceClient{}
+		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
+
+		simRepo := mocks.SimRepo{}
+		packageRepo := mocks.PackageRepo{}
+		agentFactory := &mocks.AgentFactory{}
+
+		simId := uuid.NewV4()
+		packageId := uuid.NewV4()
+		dataPlanId := uuid.NewV4()
+
+		simRepo.On("Get", simId).Return(&sims.Sim{
+			Id:               simId,
+			Type:             ukama.SimTypeTest,
+			Status:           ukama.SimStatusServiceOff,
+			ServiceOffReason: sims.ServiceOffReasonOperator,
+		}, nil).Twice()
+
+		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]sims.Package{
+				sims.Package{
+					Id:              packageId,
+					SimId:           simId,
+					PackageId:       dataPlanId,
+					DefaultDuration: 1,
+				},
+			}, nil)
+
+		packageRepo.On("Get", packageId).Return(
+			&sims.Package{
+				Id:              packageId,
+				SimId:           simId,
+				PackageId:       dataPlanId,
+				DefaultDuration: 1,
+			}, nil)
+
+		packageRepo.On("Update", []uuid.UUID{packageId},
+			mock.MatchedBy(func(p *sims.Package) bool {
+				return p.IsCurrentlyInUse && !p.StartDate.IsZero() && !p.EndDate.IsZero() && p.EndDate.After(p.StartDate)
+			}), mock.Anything).
+			Return(nil).Once()
+
+		agentAdapter := agentFactory.On("GetAgentAdapter", ukama.SimTypeTest).
+			Return(&mocks.AgentAdapter{}, true).
+			ReturnArguments.Get(0).(*mocks.AgentAdapter)
+
+		agentAdapter.On("UpdatePackage", mock.Anything, mock.Anything).Return(nil).Once()
+
+		evt := &epb.EventSimAddPackage{
+			Id:        simId.String(),
+			PackageId: dataPlanId.String(),
+		}
+
+		anyE, err := anypb.New(evt)
+		assert.NoError(t, err)
+
+		msg := &epb.Event{
+			RoutingKey: routingKey,
+			Msg:        anyE,
+		}
+
+		s := server.NewSimManagerEventServer(OrgName, orgId, &simRepo, &packageRepo, agentFactory, nil, nil, nil, nil, nil, msgbusClient, "")
+		_, err = s.EventNotification(context.TODO(), msg)
+
+		assert.NoError(t, err)
+
+		simRepo.AssertNotCalled(t, "UpdateWithStatusGuard", mock.Anything, mock.Anything, mock.Anything)
 		simRepo.AssertExpectations(t)
 		packageRepo.AssertExpectations(t)
 		agentAdapter.AssertExpectations(t)

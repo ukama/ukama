@@ -2313,7 +2313,10 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once().
 			ReturnArguments.Get(0).(*sims.Sim)
 
-		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
+		simRepo.On("UpdateWithStatusGuard",
+			mock.MatchedBy(func(s *sims.Sim) bool {
+				return s.Status == ukama.SimStatusServiceOff && s.ServiceOffReason == sims.ServiceOffReasonOperator
+			}), ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]sims.Sim{}, nil).Twice()

@@ -922,7 +922,7 @@ func (s *SimManagerServer) setSimServiceOffForAgent(ctx context.Context, reqSimI
 		return nil, err
 	}
 
-	if err := setSimServiceOff(sim, s.simRepo, s.orgId, s.metricsPusher, s.msgbus, s.baseRoutingKey); err != nil {
+	if err := setSimServiceOff(sim, sims.ServiceOffReasonOperator, s.simRepo, s.orgId, s.metricsPusher, s.msgbus, s.baseRoutingKey); err != nil {
 		return nil, err
 	}
 
@@ -1006,7 +1006,7 @@ func setSimServiceOn(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metricsP
 	return nil
 }
 
-func setSimServiceOff(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher,
+func setSimServiceOff(sim *sims.Sim, reason sims.ServiceOffReason, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher,
 	msgbus mb.MsgBusServiceClient, baseRoutingKey msgbus.RoutingKeyBuilder) error {
 	log.Infof("Turning service off for sim: %v", sim.Id)
 
@@ -1019,6 +1019,7 @@ func setSimServiceOff(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metrics
 		Id:                 sim.Id,
 		Status:             ukama.SimStatusServiceOff,
 		DeactivationsCount: sim.DeactivationsCount + 1,
+		ServiceOffReason:   reason,
 	}
 
 	// Guards against concurent status updates.
@@ -1452,6 +1453,13 @@ func setNextQueuedPackageInUseIfIdle(ctx context.Context, simId string, simRepo 
 			return nil
 		}
 
+		if sim.ServiceOffReason == sims.ServiceOffReasonOperator {
+			log.Infof("Sim %s was turned off by the operator; leaving service off with %s set in use",
+				simId, p.Id.String())
+
+			return nil
+		}
+
 		log.Infof("Sim %s had been turned off for running out of packages; resuming service now that %s is set in use",
 			simId, p.Id.String())
 
@@ -1468,7 +1476,7 @@ func setNextQueuedPackageInUseIfIdle(ctx context.Context, simId string, simRepo 
 
 	log.Infof("Turning off service for sim %s: no queued package to roll over to", simId)
 
-	return setSimServiceOff(sim, simRepo, orgId, metricsPusher, msgbus, baseRoutingKey)
+	return setSimServiceOff(sim, sims.ServiceOffReasonNoPackage, simRepo, orgId, metricsPusher, msgbus, baseRoutingKey)
 }
 
 func markPackageExpiredForSim(reqSimId, reqPackageId string, simRepo sims.SimRepo, packageRepo sims.PackageRepo,

@@ -38,7 +38,17 @@ type Sim struct {
 	TerminatedAt       time.Time
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
 	SyncStatus         ukama.StatusType
+	ServiceOffReason   ServiceOffReason `gorm:"default:0"`
 }
+
+// Only meaningful while Status is service_off. Every turn-off writes a non-zero reason because gorm struct updates skip zero values.
+type ServiceOffReason uint8
+
+const (
+	ServiceOffReasonUnknown ServiceOffReason = iota
+	ServiceOffReasonNoPackage
+	ServiceOffReasonOperator
+)
 
 type Package struct {
 	Id               uuid.UUID `gorm:"primaryKey;type:uuid"`
