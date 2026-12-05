@@ -86,6 +86,10 @@ mkdir -p -- "${PKG_DIR}"
 found=0
 for config in "${configs[@]}"; do
     [ -f "${config}" ] || continue
+    # build-com-image.sh builds EPC with its Ubuntu toolchain.
+    if [[ "$config" == "$CONFIG_DIR/epc.toml" ]]; then
+        continue
+    fi
     found=1
     (cd "$package_work" && "${BUILDER_ROOT}/app_builder" --create --config "${config}")
 done

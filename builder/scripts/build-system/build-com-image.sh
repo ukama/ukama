@@ -12,7 +12,9 @@ export LC_ALL=C
 SCRIPT_DIR=$(dirname -- "${BASH_SOURCE[0]}")
 SCRIPT_DIR=$(realpath -e "$SCRIPT_DIR")
 UKAMA_ROOT=$(realpath -e "$SCRIPT_DIR/../../..")
-OUTPUT="$PWD/ukama-com-image.img"
+OUTPUT=""
+EPC_SOURCE=""
+EPC_ONLY=no
 ALPINE_RELEASE=v3.17
 UBUNTU_RELEASE=${UBUNTU_RELEASE:-noble}
 UBUNTU_MIRROR=${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
@@ -27,6 +29,7 @@ APPS=()
 usage() {
     cat <<'EOF'
 Usage: ./build-com-image.sh [--output IMAGE] [--repo UKAMA_ROOT]
+                            [--epc-source DIR]
 
 Creates a 16 GiB Ubuntu 24.04 amd64 image for the COM/SMARC board:
   P1 boot (UEFI ESP) 512 MiB; P2 passive 4 GiB;
@@ -35,7 +38,13 @@ Creates a 16 GiB Ubuntu 24.04 amd64 image for the COM/SMARC board:
 The cnode build-env-setup.sh pipeline builds COM apps on Alpine v3.17,
 using x86_64 instead of aarch64. Existing app recipes are unchanged.
 The companion validate-com-image.sh must pass before IMAGE is replaced.
-Run as the build user with sudo privileges. No container engine is needed.
+Run as the build user with sudo privileges for disk image operations.
+Set epc=yes in builder/boards/com.config to include EPC. Its rootless
+Podman build uses the sibling EPC checkout by default. Use --epc-source
+to select another checkout for an enabled EPC build.
+The epc.toml recipe supplies the path to the Ukama node configuration.
+The package-only command needs no disk image or sudo.
+The services manifest lists PCRF before EPC.
 Host packages: debootstrap dosfstools e2fsprogs fdisk rsync jq binutils
                initramfs-tools-core zstd make wget git sudo.
 
@@ -150,6 +159,17 @@ parse_args() {
                 UKAMA_ROOT=$2
                 shift 2
                 ;;
+            --epc-source)
+                if [ "$#" -lt 2 ]; then
+                    die "Missing value for $1"
+                fi
+                EPC_SOURCE=$2
+                shift 2
+                ;;
+            --epc-package-only)
+                EPC_ONLY=yes
+                shift
+                ;;
             -h|--help)
                 usage
                 exit 0
@@ -161,6 +181,14 @@ parse_args() {
     done
 
     UKAMA_ROOT=$(realpath -e "$UKAMA_ROOT")
+    SCRIPT_DIR="$UKAMA_ROOT/builder/scripts/build-system"
+    if [ -z "$OUTPUT" ]; then
+        if [ "$EPC_ONLY" = yes ]; then
+            OUTPUT="$PWD/epc_latest.tar.gz"
+        else
+            OUTPUT="$PWD/ukama-com-image.img"
+        fi
+    fi
     output_dir=$(dirname -- "$OUTPUT")
     output_dir=$(realpath -e "$output_dir")
     output_name=$(basename -- "$OUTPUT")
@@ -186,6 +214,19 @@ require_file() {
     fi
 }
 
+resolve_epc_source() {
+    if [ -z "$EPC_SOURCE" ]; then
+        EPC_SOURCE="$(dirname -- "$UKAMA_ROOT")/EPC"
+    fi
+    if [ ! -d "$EPC_SOURCE" ]; then
+        die "epc=yes requires an EPC checkout at $EPC_SOURCE or --epc-source DIR"
+    fi
+    EPC_SOURCE=$(realpath -e -- "$EPC_SOURCE")
+    require_file "$EPC_SOURCE/utils/build/app-version.sh"
+    require_file "$EPC_SOURCE/vendor/libs/ulfius/src/Makefile"
+    require_file "$SCRIPT_DIR/build-com-epc.sh"
+}
+
 check_host() {
     local tool
     local architecture
@@ -203,6 +244,7 @@ check_host() {
             die "Missing host command: $tool"
         fi
     done
+    require_file /usr/share/debootstrap/scripts/gutsy
 
     architecture=$(uname -m)
     if [ "$architecture" != x86_64 ]; then
@@ -221,17 +263,12 @@ check_inputs() {
     local builder="$UKAMA_ROOT/builder"
     local distro="$UKAMA_ROOT/nodes/ukamaOS/distro"
 
-    require_file "$builder/scripts/build-system/pkg-utils.sh"
     require_file "$builder/scripts/build-system/build-env-setup.sh"
     require_file "$builder/scripts/build-system/build-distro.sh"
     require_file "$builder/scripts/build-system/chroot-utils.sh"
     require_file "$builder/scripts/build-all-apps.sh"
-    require_file "$builder/boards/common.config"
-    require_file "$builder/boards/com.config"
     require_file "$distro/scripts/files/services"
     require_file "$distro/system/noded/mfgdata/property/property.json"
-    require_file "$SCRIPT_DIR/validate-com-image.sh"
-    require_file /usr/share/debootstrap/scripts/gutsy
 
     if [ "$UBUNTU_RELEASE" != noble ]; then
         die "This COM image supports Ubuntu noble (24.04)"
@@ -243,28 +280,34 @@ check_inputs() {
     esac
 }
 
-preflight() {
+select_board_apps() {
     local builder="$UKAMA_ROOT/builder"
-    local output_dir
 
-    check_host
-    check_inputs
-
+    require_file "$builder/boards/common.config"
+    require_file "$builder/boards/com.config"
+    require_file "$SCRIPT_DIR/pkg-utils.sh"
+    require_file "$SCRIPT_DIR/validate-com-image.sh"
     # shellcheck source=/dev/null
-    source "$builder/scripts/build-system/pkg-utils.sh"
+    source "$SCRIPT_DIR/pkg-utils.sh"
     # Package helpers are shared with the standalone validator.
     # shellcheck source=validate-com-image.sh
     source "$SCRIPT_DIR/validate-com-image.sh"
 
-    get_enabled_apps "$builder/boards/common.config" \
-        "$builder/boards/com.config"
+    com_select_apps "$builder"
     if [ "${#APPS[@]}" -eq 0 ]; then
         die "No COM apps enabled"
     fi
+    log INFO "Enabled apps: ${APPS[*]}"
+}
+
+preflight() {
+    local output_dir
+
     if ! _manifest_has_app starterd "${APPS[@]}"; then
         die "COM requires starterd"
     fi
-    log INFO "Enabled apps: ${APPS[*]}"
+    check_inputs
+    check_host
 
     output_dir=$(dirname -- "$OUTPUT")
     WORK=$(mktemp -d "$output_dir/.com-build.XXXXXXXX")
@@ -321,6 +364,10 @@ clean_build_outputs() {
 
     log INFO "Cleaning apps, builder, platform and vendor outputs"
     for recipe in "${recipes[@]}"; do
+        # The private EPC build owns and cleans its temporary checkout.
+        if [ "$recipe" = "$UKAMA_ROOT/nodes/apps/epc/Makefile" ]; then
+            continue
+        fi
         if [ ! -f "$recipe" ]; then
             continue
         fi
@@ -489,7 +536,11 @@ stage_packages() {
 
         # starter.d creates current before launching the app. These links
         # then expose the packaged configs at the paths used by its argv.
-        if [ -n "$config_dir" ]; then
+        if [ "$key" = epc ]; then
+            # Provisioning edits the node copy. EPC verifies its package at startup.
+            mkdir -p "$overlay/ukama/configs/epc"
+            install -m 0600 "$payload/conf/epc.env" "$overlay/ukama/configs/epc/"
+        elif [ -n "$config_dir" ]; then
             ln -s "$target/$config_dir" "$overlay/ukama/configs/$name"
         fi
     done
@@ -546,6 +597,10 @@ stage_app_runtime() {
     tar --no-same-owner -xzf "$archive" -C "$vendor"
     copy_runtime_libraries "$vendor"
     for payload in "$WORK"/packages/*/*; do
+        # The EPC launcher sets its own glibc library path.
+        if [[ "$payload" == "$WORK/packages/epc/"* ]]; then
+            continue
+        fi
         if [ -d "$payload" ]; then
             copy_runtime_libraries "$payload"
         fi
@@ -651,6 +706,12 @@ EOF
 
 install_ubuntu() {
     local root=$WORK/rootfs
+    local extra_packages=()
+
+    if _manifest_has_app epc "${APPS[@]}"; then
+        extra_packages=(binutils libsctp1 libcurl3t64-gnutls libmicrohttpd12t64
+            libgcrypt20 libgnutls30t64)
+    fi
 
     log INFO "Installing Ubuntu noble amd64 rootfs"
     as_root debootstrap --arch=amd64 \
@@ -666,7 +727,8 @@ install_ubuntu() {
     as_root chmod 0755 "$root/usr/sbin/policy-rc.d"
     as_root chroot "$root" /usr/bin/env -i \
         PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
-        RELEASE="$UBUNTU_RELEASE" MIRROR="$UBUNTU_MIRROR" /bin/bash -eu <<'EOF'
+        RELEASE="$UBUNTU_RELEASE" MIRROR="$UBUNTU_MIRROR" \
+        /bin/bash -seu -- "${extra_packages[@]}" <<'EOF'
 cat >/etc/apt/sources.list <<APT
 deb ${MIRROR} ${RELEASE} main universe restricted multiverse
 deb ${MIRROR} ${RELEASE}-updates main universe restricted multiverse
@@ -679,7 +741,7 @@ apt-get install -y --no-install-recommends \
     systemd-sysv systemd-resolved systemd-timesyncd udev kmod dbus \
     openssh-server sudo locales tzdata ca-certificates curl \
     iproute2 iputils-ping ethtool tcpdump i2c-tools \
-    openvswitch-switch openvpn iptables net-tools
+    openvswitch-switch openvpn iptables net-tools "$@"
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
@@ -882,9 +944,26 @@ EOF
 }
 
 main() {
+    local epc_builder
+
     parse_args "$@"
+    select_board_apps
+    epc_builder="$SCRIPT_DIR/build-com-epc.sh"
+    if _manifest_has_app epc "${APPS[@]}"; then
+        resolve_epc_source
+        if [ "$EPC_ONLY" = yes ]; then
+            exec bash "$epc_builder" "$UKAMA_ROOT" "$EPC_SOURCE" "$OUTPUT"
+        fi
+    elif [ "$EPC_ONLY" = yes ]; then
+        die "Set epc=yes in builder/boards/com.config to build the EPC package"
+    fi
     preflight
     build_apps
+    if _manifest_has_app epc "${APPS[@]}"; then
+        bash "$epc_builder" "$UKAMA_ROOT" "$EPC_SOURCE" "$WORK/epc_latest.tar.gz"
+        as_root install -m 0644 "$WORK/epc_latest.tar.gz" \
+            "$UKAMA_ROOT/build/pkgs/epc_latest.tar.gz"
+    fi
     stage_ukama
     install_ubuntu
     prepare_boot

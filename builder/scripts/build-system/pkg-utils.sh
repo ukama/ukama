@@ -222,6 +222,7 @@ create_starter_manifest() {
     # lifecycled opens starter.d's gate for the services space
     local boot_order=("init-network" "noded" "bootstrap" "meshd" "lifecycled")
     local service_order=()
+    local late_services=()
     local app
     local first
 
@@ -237,9 +238,17 @@ create_starter_manifest() {
             starterd|init-network|noded|bootstrap|meshd|lifecycled|rlog)
                 continue
                 ;;
+            epc)
+                # Start EPC after its local PCRF when both are packaged.
+                if _manifest_has_app pcrf "${app_names[@]}"; then
+                    late_services+=("$app")
+                    continue
+                fi
+                ;;
         esac
         service_order+=("$app")
     done
+    service_order+=("${late_services[@]}")
 
     cat > "$manifest_file" <<'JSON'
 {
@@ -340,12 +349,12 @@ get_enabled_apps() {
     declare -A app_map
     local line key val
 
-    while IFS='=' read -r key val; do
+    while IFS='=' read -r key val || [[ -n "$key" ]]; do
         [[ -n "$key" && "$key" != \#* ]] && app_map["$key"]="$val"
     done < "$common_config"
 
     if [[ -n "$board_config" && -f "$board_config" ]]; then
-        while IFS='=' read -r key val; do
+        while IFS='=' read -r key val || [[ -n "$key" ]]; do
             [[ -n "$key" && "$key" != \#* ]] && app_map["$key"]="$val"
         done < "$board_config"
     fi
