@@ -96,6 +96,7 @@ typedef struct {
     int  tunExtraCount;
 
     bool epcEnable;
+    int  epcVlanId; /* Zero when vlan_id is omitted. */
     char *epcIf;
     char *epcSctpAddr;
     char *epcGtpuAddr;

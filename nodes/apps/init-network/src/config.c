@@ -7,6 +7,7 @@
  */
 
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +95,68 @@ static char *cidr_or_default(toml_table_t *table, const char *key,
     if (table == NULL || !toml_key_exists(table, key)) return strdup(fallback);
     value = toml_string_in(table, key);
     return value.ok ? value.u.s : NULL;
+}
+
+static bool valid_link_name(const char *name) {
+
+    static const char allowed[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-";
+
+    return name && name[0] && strlen(name) < IFNAMSIZ &&
+           strcmp(name, ".") != 0 && strcmp(name, "..") != 0 &&
+           strspn(name, allowed) == strlen(name);
+}
+
+/* The tower S1 subnet is /24. An explicit CIDR can override that prefix. */
+static bool vlan_address(char **address) {
+
+    struct in_addr ip;
+    char cidr[INET_ADDRSTRLEN + sizeof("/24")];
+    char *copy;
+
+    if (!*address) return false;
+    if (strchr(*address, '/')) {
+        return valid_cidr(*address, false) &&
+               strcmp(strchr(*address, '/'), "/0") != 0;
+    }
+
+    if (inet_pton(AF_INET, *address, &ip) != 1) return false;
+    snprintf(cidr, sizeof(cidr), "%s/24", *address);
+    copy = strdup(cidr);
+    if (!copy) return false;
+    usys_free(*address);
+    *address = copy;
+    return true;
+}
+
+static bool load_epc_vlan(Config *config, toml_table_t *epc) {
+
+    toml_datum_t id;
+
+    config->epcVlanId = 0;
+    if (!epc || !toml_key_exists(epc, "vlan_id")) return true;
+    id = toml_int_in(epc, "vlan_id");
+    if (!id.ok || id.u.i < 1 || id.u.i > 4094) {
+        usys_log_error("epc.vlan_id must be an integer from 1 to 4094");
+        return false;
+    }
+
+    config->epcVlanId = (int)id.u.i;
+    if (!config->epcEnable) return true;
+
+    if (!valid_link_name(config->externalIf) ||
+        !valid_link_name(config->epcIf) ||
+        strcmp(config->epcIf, config->externalIf) == 0) {
+        usys_log_error("EPC VLAN needs distinct parent and child link names");
+        return false;
+    }
+
+    if (!vlan_address(&config->epcSctpAddr) ||
+        !vlan_address(&config->epcGtpuAddr)) {
+        usys_log_error("invalid EPC VLAN IPv4 address or prefix");
+        return false;
+    }
+    return true;
 }
 
 static int toml_int_or(toml_table_t *table, const char *key, int defValue) {
@@ -326,6 +389,10 @@ bool config_load_from_file(Config *config, const char *path) {
     usys_free(config->externalIf);
     config->externalIf          = toml_string_or(routing, "external_if",
                                                  DEF_EXT_IF);
+    if (!load_epc_vlan(config, epc)) {
+        toml_free(root);
+        return false;
+    }
     config->enableIpForward     = toml_bool_or(routing, "enable_ip_forward",
                                                DEF_FORWARD_ENABLE);
     config->enableNat           = toml_bool_or(routing, "enable_nat",
