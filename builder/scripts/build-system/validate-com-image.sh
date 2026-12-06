@@ -47,6 +47,40 @@ com_select_apps() {
     fi
 }
 
+com_create_manifest() {
+    local manifest=$1
+    local config_dir=/ukama/configs/init-network
+    shift
+
+    create_manifest_file "$manifest" "$@"
+    if ! _manifest_has_app init-network "$@"; then
+        jq -e . "$manifest" >/dev/null
+        return
+    fi
+
+    # The shared recipe supplies the virtual default. Only COM overrides it.
+    jq -e --arg dir "$config_dir" '
+        def network_app:
+            .spaces[] | select(.name == "boot") |
+            .apps[] | select(.name == "init-network");
+
+        if ([network_app] | length) != 1 then
+            error("expected one init-network boot entry")
+        else
+            (network_app | .argv) |= (
+                indices("--config") as $flags |
+                if ($flags | length) == 1 and
+                   .[$flags[0] + 1] == ($dir + "/config.toml") then
+                    .[$flags[0] + 1] = ($dir + "/tower.toml")
+                else
+                    error("expected init-network --config with default path")
+                end
+            )
+        end
+    ' "$manifest" >"$manifest.tmp" || return 1
+    mv -- "$manifest.tmp" "$manifest"
+}
+
 com_epc_payload() {
     local package=$1
     local name
@@ -929,6 +963,31 @@ validate_config_links() {
     return 0
 }
 
+validate_tower_profile() {
+    local config="$1/ukama/configs/init-network/tower.toml"
+
+    # Check the three S1 settings in the packaged [epc] section.
+    awk -F '[[:space:]]*=[[:space:]]*' '
+        {
+            sub(/#.*/, "")
+            sub(/^[[:space:]]+/, "")
+            sub(/[[:space:]]+$/, "")
+        }
+        /^\[/ { epc = ($0 == "[epc]"); next }
+        epc && NF >= 2 {
+            count[$1]++
+            value[$1] = (NF == 2 ? $2 : "")
+        }
+        END {
+            interface = value["interface"]
+            exit !(count["enable"] == 1 && value["enable"] == "true" &&
+                   count["interface"] == 1 &&
+                   (interface == "\"s1\"" || interface == "\047s1\047") &&
+                   count["vlan_id"] == 1 && value["vlan_id"] ~ /^100$/)
+        }
+    ' "$config"
+}
+
 validate_profile_warnings() {
     local name=$1
     local package=$2
@@ -947,13 +1006,6 @@ validate_profile_warnings() {
             if ! grep -q '127.0.0.10' "$config"; then
                 validate_warn \
                     "Aggregator has no 127.0.0.10 TRX source; review coverage"
-            fi
-            ;;
-        init-network)
-            config="$package/ukama/configs/init-network/config.toml"
-            if grep -Eq 'virtual tower|EPCEMU' "$config"; then
-                validate_warn \
-                    "init-network has virtual-node settings; review COM NICs"
             fi
             ;;
     esac
@@ -1049,6 +1101,10 @@ validate_apps() {
         fi
         size=$(du -s --block-size=1 "$package" | awk '{print $1}')
         bytes=$((bytes + size))
+        if [ "$key" = init-network ]; then
+            validate_check "init-network tower profile enables S1 VLAN 100" \
+                validate_tower_profile "$package"
+        fi
         validate_profile_warnings "$name" "$package"
 
         for label in primary passive; do
@@ -1286,7 +1342,6 @@ validate_inputs() {
 validate_manifest() {
     local builder="$VREPO/builder"
 
-    # Use the existing board selection and manifest logic unchanged.
     # shellcheck source=/dev/null
     source "$builder/scripts/build-system/pkg-utils.sh"
     com_select_apps "$builder"
@@ -1297,8 +1352,7 @@ validate_manifest() {
     log() {
         printf '%s: %s\n' "$1" "$2"
     }
-    create_manifest_file "$VWORK/manifest.json" "${APPS[@]}"
-    jq -e . "$VWORK/manifest.json" >/dev/null
+    com_create_manifest "$VWORK/manifest.json" "${APPS[@]}"
 }
 
 validate_main() {

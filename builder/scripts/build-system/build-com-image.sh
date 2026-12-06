@@ -492,8 +492,7 @@ stage_packages() {
     local target
     local config_dir
 
-    create_manifest_file "$overlay/ukama/manifest.json" "${APPS[@]}"
-    jq -e . "$overlay/ukama/manifest.json" >/dev/null
+    com_create_manifest "$overlay/ukama/manifest.json" "${APPS[@]}"
 
     for key in "${APPS[@]}"; do
         config="$UKAMA_ROOT/builder/configs/$key.toml"

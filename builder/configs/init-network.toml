@@ -17,6 +17,10 @@
 	from="/nodes/configs/apps/init-network/config.toml"
 	to="/ukama/configs/init-network"
 
+[build-misc]
+	from="/nodes/configs/apps/init-network/tower.toml"
+	to="/ukama/configs/init-network/tower.toml"
+
 [capp-exec]
 	name="init-network"
 	version="latest"
