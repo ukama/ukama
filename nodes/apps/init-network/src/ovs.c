@@ -7,6 +7,7 @@
  */
 
 #include <errno.h>
+#include <net/if.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -298,6 +299,98 @@ static bool start_ovs(Config *config, AppStatus *status) {
     return true;
 }
 
+static bool epc_vlan_matches(Config *config) {
+
+    char vid[8];
+    const char *check =
+        "ip -d -o link show dev \"$1\" type vlan | "
+        "awk -v link=\"$1@$2:\" -v vid=\"$3\" '\n"
+        "$2 == link {\n"
+        "  for (i = 3; i + 4 <= NF; i++) {\n"
+        "    if ($i == \"vlan\" && $(i+1) == \"protocol\" &&\n"
+        "        $(i+2) == \"802.1Q\" && $(i+3) == \"id\" &&\n"
+        "        $(i+4) == vid) found = 1\n"
+        "  }\n"
+        "}\n"
+        "END { exit !found }'";
+
+    snprintf(vid, sizeof(vid), "%d", config->epcVlanId);
+    return exec_cmd(config->cmdTimeoutSec, "sh", "-c", check, "sh",
+                    config->epcIf, config->externalIf, vid, NULL) == 0;
+}
+
+/* A stale alias on the native uplink would expose an S1 address on WAN. */
+static bool epc_vlan_addresses(Config *config, bool requireBoth) {
+
+    const char *check =
+        "rows=$(ip -o -4 addr show) || exit 1\n"
+        "printf '%s\\n' \"$rows\" | "
+        "awk -v dev=\"$1\" -v sctp=\"$2\" -v gtpu=\"$3\" -v ready=\"$4\" '\n"
+        "BEGIN { split(sctp, s, \"/\"); split(gtpu, g, \"/\") }\n"
+        "$3 == \"inet\" {\n"
+        "  split($4, addr, \"/\")\n"
+        "  if (addr[1] != s[1] && addr[1] != g[1]) next\n"
+        "  sub(/@.*/, \"\", $2)\n"
+        "  if ($2 != dev) foreign = 1\n"
+        "  else if ($4 != sctp && $4 != gtpu) wrongPrefix = 1\n"
+        "  if ($4 == sctp) haveSctp = 1\n"
+        "  if ($4 == gtpu) haveGtpu = 1\n"
+        "}\n"
+        "END { exit foreign || (ready &&\n"
+        "      (wrongPrefix || !haveSctp || !haveGtpu)) }'";
+
+    return exec_cmd(config->cmdTimeoutSec, "sh", "-c", check, "sh",
+                    config->epcIf, config->epcSctpAddr, config->epcGtpuAddr,
+                    requireBoth ? "1" : "0", NULL) == 0;
+}
+
+static bool setup_epc_vlan(Config *config, AppStatus *status) {
+
+    char vid[8];
+    const char *parent = config->externalIf;
+    const char *child = config->epcIf;
+    int timeout = config->cmdTimeoutSec;
+
+    status_set(status, InitStateSetupEpcIf, "setting up EPC VLAN");
+    mark_bool(status, &status->epcIfReady, false);
+    if (!epc_vlan_addresses(config, false)) {
+        status_fail(status, "cannot confirm S1 IPs are free on other links");
+        return false;
+    }
+
+    if (if_nametoindex(child) == 0) {
+        snprintf(vid, sizeof(vid), "%d", config->epcVlanId);
+        if (exec_cmd(timeout, "ip", "link", "add", "link", parent, "name",
+                     child, "type", "vlan", "id", vid, NULL) != 0 &&
+            if_nametoindex(child) == 0) {
+            status_fail(status, "failed to create EPC VLAN");
+            return false;
+        }
+    }
+
+    if (!epc_vlan_matches(config)) {
+        status_fail(status, "EPC link has the wrong type, parent or VLAN ID");
+        return false;
+    }
+    if (exec_cmd(timeout, "ip", "link", "set", "dev", parent, "up",
+                 NULL) != 0 ||
+        exec_cmd(timeout, "ip", "link", "set", "dev", child, "up",
+                 NULL) != 0) {
+        status_fail(status, "failed to bring up EPC VLAN or its parent");
+        return false;
+    }
+    if (exec_cmd(timeout, "ip", "-4", "addr", "replace",
+                 config->epcSctpAddr, "dev", child, NULL) != 0 ||
+        exec_cmd(timeout, "ip", "-4", "addr", "replace",
+                 config->epcGtpuAddr, "dev", child, NULL) != 0) {
+        status_fail(status, "failed to configure EPC VLAN addresses");
+        return false;
+    }
+
+    mark_bool(status, &status->epcIfReady, true);
+    return true;
+}
+
 static bool setup_epc_aliases(Config *config, AppStatus *status) {
 
     char epcSctp[OVS_MAX_STR];
@@ -307,6 +400,8 @@ static bool setup_epc_aliases(Config *config, AppStatus *status) {
         mark_bool(status, &status->epcIfReady, true);
         return true;
     }
+
+    if (config->epcVlanId != 0) return setup_epc_vlan(config, status);
 
     status_set(status, InitStateSetupEpcIf, "setting up EPC host aliases");
 
@@ -950,6 +1045,12 @@ static bool check_network(Config *config, char *reason, size_t reasonSize) {
 
     if (!ovs_is_running(config)) {
         error = "ovs is not running";
+    } else if (config->epcEnable && config->epcVlanId != 0 &&
+               (!epc_vlan_matches(config) ||
+                !interface_up(config, config->externalIf) ||
+                !interface_up(config, config->epcIf) ||
+                !epc_vlan_addresses(config, true))) {
+        error = "EPC VLAN link or S1 addresses are unavailable";
     } else if (!interface_up(config, config->bridge)) {
         error = "ovs bridge is unavailable or down";
     } else if ((config->tunEnable || config->enablePolicyRouting) &&

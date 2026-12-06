@@ -1,0 +1,5 @@
+runs
+version.h
+bin
+.auth/
+adapters/webapp/*.local.json

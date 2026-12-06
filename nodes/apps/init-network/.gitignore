@@ -1,0 +1,11 @@
+src/*.o
+version.h 
+static.h 
+*.gcda 
+*.gcno
+*.gcov 
+src/*.gcda 
+src/*.gcov 
+src/*.gcno
+init-network
+tmp/

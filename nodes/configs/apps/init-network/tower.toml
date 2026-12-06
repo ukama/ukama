@@ -1,0 +1,55 @@
+# Real tower node. The switch-facing COM NIC carries native backhaul and S1.
+
+[server]
+port = 18091
+cmd_timeout_sec = 10
+
+[ovs]
+bridge = "br0"
+openflow = "OpenFlow15"
+management_dir = "/var/run/openvswitch"
+run_dir = "/var/run/openvswitch"
+db_dir = "/etc/openvswitch"
+schema = "/usr/share/openvswitch/vswitch.ovsschema"
+
+[bridge]
+address = "10.10.10.1"
+netmask = "255.255.255.0"
+cidr = "10.10.10.1/24"
+subnet = "10.10.10.0/24"
+
+[ue]
+cidr = "192.168.8.0/22"
+default_drop = true
+
+[tun]
+enable = true
+interface = "tun3"
+primary_cidr = "192.168.8.1/22"
+extra_cidrs = []
+
+# Match these values when provisioning the EPC interface and address.
+[epc]
+enable = true
+interface = "s1"
+vlan_id = 100
+sctp_address = "10.102.81.3"
+gtpu_address = "10.102.81.75"
+
+[routing]
+# Set this to the SMARC port connected to the GSW125.
+external_if = "eth0"
+enable_ip_forward = true
+enable_nat = true
+enable_policy_routing = true
+tun_table = 2000
+bridge_table = 1000
+
+[gateway]
+enable = true
+mode = "root"
+name = "ukama-gw"
+bridge_if = "gw-br"
+namespace_if = "gw0"
+address = "10.10.10.11/24"
+ip = "10.10.10.11"

@@ -98,12 +98,7 @@ static.h:
 %.o: %.c
 	$(CC) $(CFLAGS) $(COVFLAGS) -c $< -o $@
 
-install: $(TARGET_EXEC)
-	mkdir -p $(INSTALL_DIR)$(NODE_APP_DIR)
-	mkdir -p $(INSTALL_DIR)$(NODE_APP_CONFIG_DIR)/init-network
-	cp -vrf $(TARGET_EXEC) $(INSTALL_DIR)$(NODE_APP_DIR)
-	cp -vrf config/config.toml $(INSTALL_DIR)$(NODE_APP_CONFIG_DIR)/init-network/config.toml
-
 clean:
 	rm -f $(TARGET_EXEC) $(TARGET_OBJFILES) \
-		version.h static.h *.gcda *.gcno *.gcov src/*.gcda src/*.gcov src/*.gcno
+		version.h static.h *.gcda *.gcno \
+		*.gcov src/*.gcda src/*.gcov src/*.gcno
