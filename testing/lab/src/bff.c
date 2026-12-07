@@ -5878,6 +5878,17 @@ static int bff_cleanup_call(bff_client_t *c,
             return ULAB_OK;
         }
 
+        if (ulab_streq(op, "releaseNodeFromSite") &&
+            strstr(err.msg, "is not yet assigned to site/network") != NULL) {
+            if (c != NULL && c->logf != NULL) {
+                fprintf(c->logf,
+                        "cleanup ignore: %s: node not assigned to a site\n",
+                        op);
+                fflush(c->logf);
+            }
+            return ULAB_OK;
+        }
+
         if (c != NULL && c->logf != NULL) {
             fprintf(c->logf, "cleanup warning: %s: %s\n", op, err.msg);
             fflush(c->logf);
