@@ -51,7 +51,7 @@ phases:
     checks:
       - type: node_status_equals
         immediate: true
-        view: nodes_list
+        view: node_pool
         type_selector: amplifier
         connectivity: Offline
         timeout_seconds: 180
@@ -73,7 +73,7 @@ phases:
     checks:
       - type: node_status_equals
         immediate: true
-        view: nodes_list
+        view: node_pool
         type_selector: amplifier
         connectivity: Online
         state: Ready
