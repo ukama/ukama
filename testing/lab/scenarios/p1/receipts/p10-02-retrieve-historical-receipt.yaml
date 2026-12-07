@@ -2,10 +2,9 @@
 # Console GraphQL references: billing.graphql#GetPayment,
 # billing.graphql#GetPayments, sims.graphql#toggleSimServiceStatus,
 # packages.graphql#getPackagesForSim.
-# Re-read the historical paid record while Current, Inactive and Ended. Require
-# original identity, cash method, timestamp and amount. For Suspended use a
-# separately provisioned authorized fixture; service_off is Inactive.
-# Execution covers the observations expressed in the checks below.
+# Read the allocation payment while SIM service is on, after pausing service,
+# and after the package ends. Each read checks the payer, package, cash amount
+# and presence of a payment timestamp. Allocation supplies no payment ID.
 version: 1
 name: p10-02-retrieve-historical-receipt
 description: Re-read the historical paid record while Current, Inactive and Ended.
@@ -27,13 +26,32 @@ packages:
     data_mb: 100
     amount: 2.0
     assign_percent: 100
-    duration_minutes: 2
+    duration_minutes: 5
 setup:
   create_via_bff: [networks, packages, subscribers, sims]
 phases:
   - name: read_current_sale
+    events:
+      # Allocation can return before SIM activation is visible through getSim.
+      - type: wait_sim_status
+        ues: ue-000001
+        status: service_on
+        seconds: 120
     checks:
+      - type: package_state
+        ues: ue-000001
+        package: allocation_plan
+        expected: active
+        timeout_seconds: 120
+        immediate: true
+      - type: payment_count
+        ues: ue-000001
+        package: allocation_plan
+        expected_count: 1
+        timeout_seconds: 120
+        immediate: true
       - type: payment_equals
+        immediate: true
         ues: all
         package: allocation_plan
         expected_value: 2.0
@@ -53,6 +71,7 @@ phases:
         seconds: 120
     checks:
       - type: payment_equals
+        immediate: true
         ues: all
         package: allocation_plan
         expected_value: 2.0
@@ -74,11 +93,13 @@ phases:
         offset_seconds: 3
     checks:
       - type: package_state
+        immediate: true
         ues: all
         package: allocation_plan
         expected: inactive
         timeout_seconds: 120
       - type: payment_equals
+        immediate: true
         ues: all
         package: allocation_plan
         expected_value: 2.0

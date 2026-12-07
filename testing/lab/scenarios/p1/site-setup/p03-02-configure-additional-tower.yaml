@@ -44,13 +44,16 @@ phases:
         state: ready
     checks:
       - type: entity_reconciles
+        immediate: true
         entity: site
         ref: site-001
       - type: list_count_equals
+        immediate: true
         target: sites
         networks: net-001
         expected_count: 1
       - type: site_node_counts_equals
+        immediate: true
         sites: site-001
         timeout_seconds: 180
         total: 3
@@ -62,21 +65,26 @@ phases:
         state: ready
     checks:
       - type: entity_reconciles
+        immediate: true
         entity: site
         ref: site-002
       - type: list_count_equals
+        immediate: true
         target: sites
         networks: net-001
         expected_count: 2
       - type: site_node_counts_equals
+        immediate: true
         sites: site-002
         timeout_seconds: 180
         total: 3
         online: 3
       - type: entity_reconciles
+        immediate: true
         entity: site
         ref: site-001
       - type: site_node_counts_equals
+        immediate: true
         sites: site-001
         timeout_seconds: 180
         total: 3
