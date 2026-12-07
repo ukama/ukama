@@ -65,6 +65,7 @@ phases:
         timeout_seconds: 120
         immediate: true
       - type: site_operation_status_equals
+        immediate: true
         sites: all
         timeout_seconds: 180
         poll_seconds: 3
@@ -85,6 +86,7 @@ phases:
         retry_busy_seconds: 30
     checks:
       - type: site_operation_status_equals
+        immediate: true
         sites: all
         timeout_seconds: 180
         poll_seconds: 3
@@ -102,6 +104,7 @@ phases:
         seconds: 180
     checks:
       - type: site_operation_status_equals
+        immediate: true
         sites: all
         timeout_seconds: 180
         poll_seconds: 3
@@ -119,6 +122,7 @@ phases:
         port: 9
     checks:
       - type: site_operation_status_equals
+        immediate: true
         sites: all
         timeout_seconds: 180
         poll_seconds: 3
@@ -143,6 +147,7 @@ phases:
         seconds: 180
     checks:
       - type: site_operation_status_equals
+        immediate: true
         sites: all
         timeout_seconds: 180
         poll_seconds: 3

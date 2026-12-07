@@ -1,16 +1,11 @@
 # Case P04.03. Operator Guide rows 4.05.
 # Console GraphQL references: controller.graphql#RestartNode,
 # operation.graphql#GetNodeOperationStatus, software.graphql#Software,
-# software.graphql#UpdateSoftware.
-# Restart the identified tower, then update the assigned controller app to a
-# release already available on the target. Check the version, terminal operation
-# and tower state. Compare other app versions independently where reportable.
-# The stock software preflight needs an already published release on the lab
-# fixture.
-# Execution covers the observations expressed in the checks below.
+# software.graphql#UpdateSoftware. Promote the published target release and
+# wait for the controller to report that version as available before dispatch.
 version: 1
 name: p04-03-isolate-node-and-app-operation
-description: Restart the identified tower, then update the assigned controller app to a release already available on the target.
+description: Restart the tower, promote the target release and update the assigned controller app.
 seed: 8163
 suite: p1
 priority: p1
@@ -127,11 +122,27 @@ phases:
         type_selector: controller
         count_per_network: 1
         app: example
-      - type: node_version_equals
+      - type: software_status_equals
         type_selector: controller
         count_per_network: 1
         app: example
-        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        required: true
+        immediate: true
+        timeout_seconds: 180
+  - name: make_target_release_available
+    events:
+      - type: promote_release
+        app: example
+        tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+    checks:
+      - type: software_status_equals
+        type_selector: controller
+        count_per_network: 1
+        app: example
+        status: update_available
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
+        timeout_seconds: 180
   - name: change_to_first_exact_version
     events:
       - type: software_update

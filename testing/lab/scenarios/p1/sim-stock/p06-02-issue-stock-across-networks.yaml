@@ -33,6 +33,7 @@ phases:
   - name: read_org_pool
     checks:
       - type: sim_pool_contains_sims
+        immediate: true
         ues: all
         timeout_seconds: 180
       - type: sim_unallocated
