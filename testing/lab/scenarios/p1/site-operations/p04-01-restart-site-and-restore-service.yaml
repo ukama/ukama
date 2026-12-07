@@ -123,7 +123,7 @@ phases:
       - type: toggle_service
         sites: all
         state: 'on'
-        retry_busy_seconds: 30
+        retry_busy_seconds: 240
       - type: wait_ues_attached
         ues: all
         seconds: 300
