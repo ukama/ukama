@@ -650,7 +650,7 @@ func (s *SimManagerServer) TerminateSim(ctx context.Context, req *pb.SimRequest)
 }
 
 func (s *SimManagerServer) AddPackageForSim(ctx context.Context, req *pb.AddPackageRequest) (*pb.PackageResponse, error) {
-	if err := addPackageForSim(ctx, req.SimId, req.PackageId, req.StartDate, s.simRepo, s.packageRepo, s.packageClient,
+	if err := addPackageForSim(ctx, req.SimId, req.PackageId, req.StartDate, false, s.simRepo, s.packageRepo, s.packageClient,
 		s.orgName, s.orgId, s.metricsPusher, s.nucleusOrgClient, s.nucleusUserClient, s.subscriberRegistryService,
 		s.networkClient, s.msgbus, s.baseRoutingKey); err != nil {
 		return nil, err
@@ -1062,7 +1062,7 @@ func setSimServiceOff(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metrics
 	return nil
 }
 
-func addPackageForSim(ctx context.Context, simId, packageId, startDate string, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
+func addPackageForSim(ctx context.Context, simId, packageId, startDate string, allowInactivePackage bool, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
 	packageClient cdplan.PackageClient, orgName, orgId string, metricsPusher MetricsPusher, nucleusOrgClient cnuc.OrgClient,
 	nucleusUserClient cnuc.UserClient, subscriberRegistryService providers.SubscriberRegistryClientProvider, networkClient creg.NetworkClient,
 	msgbus mb.MsgBusServiceClient, baseRoutingKey msgbus.RoutingKeyBuilder) error {
@@ -1091,7 +1091,7 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string, s
 			"failed to retrieve package from data plan system. Error %s", err.Error())
 	}
 
-	if !pkgInfo.IsActive {
+	if !pkgInfo.IsActive && !allowInactivePackage {
 		return status.Error(codes.FailedPrecondition,
 			"cannot set package to sim: data plan package is no more active within its org")
 	}

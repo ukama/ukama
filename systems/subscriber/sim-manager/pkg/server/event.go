@@ -202,7 +202,8 @@ func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string, 
 
 	log.Infof("Adding package %s to sim %s", msg.ItemId, simId)
 
-	return addPackageForSim(ctx, simId, msg.ItemId, startDate, es.simRepo, es.packageRepo, es.packageClient,
+	// The sale is already settled, so a package retired since then must still be delivered.
+	return addPackageForSim(ctx, simId, msg.ItemId, startDate, true, es.simRepo, es.packageRepo, es.packageClient,
 		es.orgName, es.orgId, es.metricsPusher, es.nucleusOrgClient, es.nucleusUserClient,
 		es.subscriberRegistryService, es.networkClient, es.msgbus, es.baseRoutingKey)
 }
