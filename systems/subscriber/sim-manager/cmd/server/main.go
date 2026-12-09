@@ -165,6 +165,7 @@ func runGrpcServer(gormDB sql.Db) {
 		nucleusOrgClient,
 		nucleusUserClient,
 		paymentClient,
+		serviceConfig.AllowedActiveSims,
 	)
 
 	simManagerEventServer := server.NewSimManagerEventServer(serviceConfig.OrgName,
