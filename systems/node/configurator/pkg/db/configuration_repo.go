@@ -81,7 +81,7 @@ func (n *configurationRepo) Add(node string) error {
 func (n *configurationRepo) Get(id string) (*Configuration, error) {
 	var config Configuration
 
-	result := n.Db.GetGormDb().Preload("Commit").
+	result := n.Db.GetGormDb().Preload("Commit").Preload("LastCommit").
 		First(&config, "node_id=?", strings.ToLower(id))
 	if result.Error != nil {
 		return nil, result.Error
