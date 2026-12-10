@@ -88,7 +88,7 @@ phases:
         status: service_on
       - type: wait_sim_status
         ues: all
-        status: service_on
+        status: service_off
         seconds: 120
       - type: toggle_service
         sites: all
