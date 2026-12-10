@@ -116,6 +116,69 @@ func TestConfigurationRepo_Get(t *testing.T) {
 	})
 }
 
+func TestConfigurationRepo_GetLoadsCommits(t *testing.T) {
+	const currentHash = "6b0a48e3d06ae7708b2257321d17b36bd930f670"
+	const lastHash = "6b0a48e3d06ae7708b2257321d17b36bd930f671"
+	const query = `SELECT * FROM "configurations" WHERE node_id=$1 AND ` +
+		`"configurations"."deleted_at" IS NULL ORDER BY "configurations"."id" LIMIT $2`
+	const commits = `SELECT * FROM "commits" WHERE "commits"."id" = $1 ` +
+		`AND "commits"."deleted_at" IS NULL`
+
+	nid := ukama.NewVirtualNodeId(ukama.NODE_ID_TYPE_HOMENODE).String()
+	gdb, mock := newMockDb(t)
+	mock.ExpectQuery(exactQuery(query)).WithArgs(nid, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "node_id", "commit_id",
+			"last_commit_id"}).AddRow(1, nid, 1, 2))
+	mock.ExpectQuery(exactQuery(commits)).WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "hash"}).AddRow(1, currentHash))
+	mock.ExpectQuery(exactQuery(commits)).WithArgs(2).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "hash"}).AddRow(2, lastHash))
+
+	cfg, err := int_db.NewConfigurationRepo(&UkamaDbMock{GormDb: gdb}).
+		Get(strings.ToUpper(nid))
+
+	assert.NoError(t, err)
+	assert.NoError(t, mock.ExpectationsWereMet())
+	if assert.NotNil(t, cfg) {
+		assert.Equal(t, currentHash, cfg.Commit.Hash)
+		assert.Equal(t, lastHash, cfg.LastCommit.Hash)
+	}
+}
+
+func TestConfigurationRepo_Delete(t *testing.T) {
+	const query = `UPDATE "configurations" SET "deleted_at"=$1 WHERE node_id=$2 AND ` +
+		`"configurations"."deleted_at" IS NULL`
+
+	nid := ukama.NewVirtualNodeId(ukama.NODE_ID_TYPE_HOMENODE).String()
+
+	t.Run("Deleted", func(t *testing.T) {
+		gdb, mock := newMockDb(t)
+		mock.ExpectBegin()
+		mock.ExpectExec(exactQuery(query)).WithArgs(sqlmock.AnyArg(), nid).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		err := int_db.NewConfigurationRepo(&UkamaDbMock{GormDb: gdb}).
+			Delete(strings.ToUpper(nid))
+
+		assert.NoError(t, err)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("DbError", func(t *testing.T) {
+		gdb, mock := newMockDb(t)
+		mock.ExpectBegin()
+		mock.ExpectExec(exactQuery(query)).WithArgs(sqlmock.AnyArg(), nid).
+			WillReturnError(extsql.ErrConnDone)
+		mock.ExpectRollback()
+
+		err := int_db.NewConfigurationRepo(&UkamaDbMock{GormDb: gdb}).Delete(nid)
+
+		assert.ErrorIs(t, err, extsql.ErrConnDone)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
 func TestConfigurationRepo_Add(t *testing.T) {
 
 	t.Run("Add", func(t *testing.T) {

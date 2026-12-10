@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ukama/ukama/systems/common/grpc"
 	"github.com/ukama/ukama/systems/common/msgbus"
 	"github.com/ukama/ukama/systems/node/configurator/pkg"
 	"github.com/ukama/ukama/systems/node/configurator/pkg/db"
@@ -239,8 +240,7 @@ func (c *ConfiguratorServer) GetConfigVersion(ctx context.Context,
 	log.Infof("Received a request to get config for node  %v", req)
 	cfg, err := c.configRepo.Get(req.NodeId)
 	if err != nil {
-		log.Errorf("Error while reading config for node %s. Error: %s", req.NodeId,
-			err.Error())
+		return nil, grpc.StoreErrorToGrpc(err, "configuration")
 	}
 
 	return &pb.ConfigVersionResponse{
@@ -249,5 +249,5 @@ func (c *ConfiguratorServer) GetConfigVersion(ctx context.Context,
 		Commit:     cfg.Commit.Hash,
 		LastStatus: cfg.LastCommitState.String(),
 		LastCommit: cfg.LastCommit.Hash,
-	}, err
+	}, nil
 }

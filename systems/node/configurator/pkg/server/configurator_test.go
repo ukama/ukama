@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/node/configurator/mocks"
 	"github.com/ukama/ukama/systems/node/configurator/pkg"
@@ -285,6 +286,33 @@ func TestConfiguratorServer_GetConfigVersion(t *testing.T) {
 	assert.Equal(t, "published", resp.Status)
 	assert.Equal(t, "lastcommit", resp.LastCommit)
 	configRepo.AssertExpectations(t)
+}
+
+func TestConfiguratorServer_GetConfigVersionErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		code codes.Code
+	}{
+		{name: "UnknownNode", err: gorm.ErrRecordNotFound, code: codes.NotFound},
+		{name: "DbError", err: errors.New("connection refused"), code: codes.Internal},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestServer()
+			configRepo := &mocks.ConfigurationRepo{}
+			s.configRepo = configRepo
+			configRepo.On("Get", testNodeA).Return(nil, tt.err).Once()
+
+			resp, err := s.GetConfigVersion(context.Background(),
+				&pb.ConfigVersionRequest{NodeId: testNodeA})
+
+			assert.Nil(t, resp)
+			assert.Equal(t, tt.code, status.Code(err))
+			configRepo.AssertExpectations(t)
+		})
+	}
 }
 
 func TestMarkRunningCode(t *testing.T) {
