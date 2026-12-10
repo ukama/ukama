@@ -725,3 +725,59 @@ func prepareDb(t *testing.T) (sqlmock.Sqlmock, *gorm.DB) {
 
 	return mock, gdb
 }
+
+func TestSimRepo_UpdateWithStatusGuard(t *testing.T) {
+	guardQuery := `^UPDATE "sims" SET .* WHERE \(id = \$4 AND status = \$5 AND ` +
+		`service_off_reason = \$6\)`
+
+	tests := []struct {
+		name    string
+		rows    *sqlmock.Rows
+		dbErr   error
+		wantErr error
+	}{
+		{name: "Updated", rows: sqlmock.NewRows([]string{"id"}).AddRow(uuid.NewV4())},
+		{name: "GuardMiss", rows: sqlmock.NewRows([]string{"id"}),
+			wantErr: gorm.ErrRecordNotFound},
+		{name: "DbError", dbErr: sql.ErrConnDone, wantErr: sql.ErrConnDone},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simId := uuid.NewV4()
+			sim := db.Sim{Id: simId, ServiceOffReason: db.ServiceOffReasonOperator}
+
+			mock, gdb := prepareDb(t)
+			mock.ExpectBegin()
+
+			query := mock.ExpectQuery(guardQuery).
+				WithArgs(simId, sqlmock.AnyArg(), db.ServiceOffReasonOperator, simId,
+					ukama.SimStatusServiceOff, db.ServiceOffReasonNoPackage)
+
+			if tt.dbErr != nil {
+				query.WillReturnError(tt.dbErr)
+			} else {
+				query.WillReturnRows(tt.rows)
+			}
+
+			if tt.wantErr == nil {
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectRollback()
+			}
+
+			r := db.NewSimRepo(&UkamaDbMock{GormDb: gdb})
+
+			err := r.UpdateWithStatusGuard(&sim, ukama.SimStatusServiceOff,
+				db.ServiceOffReasonNoPackage, nil)
+
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.True(t, errors.Is(err, tt.wantErr))
+			}
+
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
