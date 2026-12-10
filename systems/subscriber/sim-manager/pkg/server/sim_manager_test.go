@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"github.com/tj/assert"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/rest/client"
@@ -1949,9 +1951,10 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		simRepo.On("Get", simId).
 			Return(&sims.Sim{
-				Id:         simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOff,
+				Id:               simId,
+				IsPhysical:       false,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
 			}, nil).
 			Once()
 
@@ -1979,9 +1982,11 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		simRepo.On("Get", simId).
 			Return(&sims.Sim{
-				Id:         simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOff,
+				Id:               simId,
+				IsPhysical:       false,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Package:          sims.Package{Id: uuid.NewV4()},
 			}, nil).
 			Once()
 
@@ -2047,11 +2052,13 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		sim := simRepo.On("Get", simId).
 			Return(&sims.Sim{
-				Id:         simId,
-				Iccid:      testIccid,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOff,
-				Type:       ukama.SimTypeTest,
+				Id:               simId,
+				Iccid:            testIccid,
+				IsPhysical:       false,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Package:          sims.Package{Id: uuid.NewV4()},
+				Type:             ukama.SimTypeTest,
 			}, nil).
 			Once().
 			ReturnArguments.Get(0).(*sims.Sim)
@@ -2129,9 +2136,11 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		simRepo.On("Get", simId).
 			Return(&sims.Sim{
-				Id:         simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOff,
+				Id:               simId,
+				IsPhysical:       false,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Package:          sims.Package{Id: uuid.NewV4()},
 			}, nil).
 			Once()
 
@@ -2211,11 +2220,13 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		sim := simRepo.On("Get", simId).
 			Return(&sims.Sim{
-				Id:         simId,
-				Iccid:      testIccid,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOff,
-				Type:       ukama.SimTypeTest,
+				Id:               simId,
+				Iccid:            testIccid,
+				IsPhysical:       false,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Package:          sims.Package{Id: uuid.NewV4()},
+				Type:             ukama.SimTypeTest,
 			}, nil).
 			Once().
 			ReturnArguments.Get(0).(*sims.Sim)
@@ -2254,11 +2265,13 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		sim := simRepo.On("Get", simId).
 			Return(&sims.Sim{
-				Id:         simId,
-				Iccid:      testIccid,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOff,
-				Type:       ukama.SimTypeTest,
+				Id:               simId,
+				Iccid:            testIccid,
+				IsPhysical:       false,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Package:          sims.Package{Id: uuid.NewV4()},
+				Type:             ukama.SimTypeTest,
 			}, nil).
 			Once().
 			ReturnArguments.Get(0).(*sims.Sim)
@@ -2345,6 +2358,91 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 		packageRepo.AssertExpectations(t)
 		simRepo.AssertExpectations(t)
 	})
+}
+
+func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
+	errDb := errors.New("connection refused")
+
+	tests := []struct {
+		name       string
+		status     ukama.SimStatus
+		reason     sims.ServiceOffReason
+		withUpdate bool
+		newReason  sims.ServiceOffReason
+		updateErr  error
+		code       codes.Code
+	}{
+		{name: "PauseAfterPackagesEndedRecordsOperator",
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			withUpdate: true,
+			newReason:  sims.ServiceOffReasonOperator, code: codes.OK},
+		{name: "PauseNewSimRecordsOperator", status: ukama.SimStatusServiceOff,
+			reason: sims.ServiceOffReasonUnknown, withUpdate: true,
+			newReason: sims.ServiceOffReasonOperator, code: codes.OK},
+		{name: "PauseAlreadyPausedSimRejected", status: ukama.SimStatusServiceOff,
+			reason: sims.ServiceOffReasonOperator, code: codes.FailedPrecondition},
+		{name: "PauseLosesRace", status: ukama.SimStatusServiceOff,
+			reason: sims.ServiceOffReasonNoPackage, withUpdate: true,
+			newReason: sims.ServiceOffReasonOperator, updateErr: gorm.ErrRecordNotFound,
+			code: codes.FailedPrecondition},
+		{name: "PauseDbError", status: ukama.SimStatusServiceOff,
+			reason: sims.ServiceOffReasonNoPackage, withUpdate: true,
+			newReason: sims.ServiceOffReasonOperator, updateErr: errDb,
+			code: codes.Internal},
+		{name: "RestorePausedSimLiftsPauseOnly", status: ukama.SimStatusServiceOn,
+			reason: sims.ServiceOffReasonOperator, withUpdate: true,
+			newReason: sims.ServiceOffReasonNoPackage, code: codes.OK},
+		{name: "RestoreSimWithoutPauseRejected", status: ukama.SimStatusServiceOn,
+			reason: sims.ServiceOffReasonNoPackage, code: codes.FailedPrecondition},
+		{name: "RestoreNewSimWithoutPackageRejected", status: ukama.SimStatusServiceOn,
+			reason: sims.ServiceOffReasonUnknown, code: codes.FailedPrecondition},
+		{name: "RestoreLosesRace", status: ukama.SimStatusServiceOn,
+			reason: sims.ServiceOffReasonOperator, withUpdate: true,
+			newReason: sims.ServiceOffReasonNoPackage, updateErr: gorm.ErrRecordNotFound,
+			code: codes.FailedPrecondition},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			packageRepo := &mocks.PackageRepo{}
+			simId := uuid.NewV4()
+
+			simRepo.On("Get", simId).Return(&sims.Sim{
+				Id:               simId,
+				Iccid:            testIccid,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: tt.reason,
+				Type:             ukama.SimTypeTest,
+			}, nil).Once()
+
+			if tt.withUpdate {
+				simRepo.On("UpdateWithStatusGuard",
+					mock.MatchedBy(func(s *sims.Sim) bool {
+						return s.Id == simId && s.ServiceOffReason == tt.newReason &&
+							s.Status == ukama.SimStatusUnknown
+					}), ukama.SimStatusServiceOff, mock.Anything).
+					Return(tt.updateErr).Once()
+			}
+
+			s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
+				nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil)
+
+			resp, err := s.ToggleSimServiceStatus(context.TODO(),
+				&pb.ToggleSimServiceStatusRequest{SimId: simId.String(),
+					Status: tt.status.String()})
+
+			assert.Equal(t, tt.code, status.Code(err))
+			if tt.code == codes.OK {
+				assert.NotNil(t, resp)
+			} else {
+				assert.Nil(t, resp)
+			}
+
+			simRepo.AssertExpectations(t)
+			packageRepo.AssertExpectations(t)
+		})
+	}
 }
 
 func TestSimManagerServer_RemovePackageForSim(t *testing.T) {

@@ -864,6 +864,21 @@ func (s *SimManagerServer) setSimServiceOnForAgent(ctx context.Context, reqSimId
 			"sim service state: %s is invalid for turning on", sim.Status)
 	}
 
+	if sim.Package.Id == uuid.Nil {
+		if sim.ServiceOffReason != sims.ServiceOffReasonOperator {
+			return nil, status.Errorf(codes.FailedPrecondition,
+				"sim %s has no operator pause to lift: "+
+					"it is off because it has no package in use", sim.Id)
+		}
+
+		err = setSimServiceOffReason(sim, sims.ServiceOffReasonNoPackage, s.simRepo)
+		if err != nil {
+			return nil, err
+		}
+
+		return &pb.ToggleSimServiceStatusResponse{}, nil
+	}
+
 	simAgent, ok := s.agentFactory.GetAgentAdapter(sim.Type)
 	if !ok {
 		return nil, status.Errorf(codes.InvalidArgument,
@@ -897,6 +912,16 @@ func (s *SimManagerServer) setSimServiceOffForAgent(ctx context.Context, reqSimI
 		return nil, err
 	}
 
+	if sim.Status == ukama.SimStatusServiceOff &&
+		sim.ServiceOffReason != sims.ServiceOffReasonOperator {
+		err = setSimServiceOffReason(sim, sims.ServiceOffReasonOperator, s.simRepo)
+		if err != nil {
+			return nil, err
+		}
+
+		return &pb.ToggleSimServiceStatusResponse{}, nil
+	}
+
 	if sim.Status != ukama.SimStatusServiceOn {
 		return nil, status.Errorf(codes.FailedPrecondition,
 			"sim service state: %s is invalid for turning off", sim.Status)
@@ -927,6 +952,28 @@ func (s *SimManagerServer) setSimServiceOffForAgent(ctx context.Context, reqSimI
 	}
 
 	return &pb.ToggleSimServiceStatusResponse{}, nil
+}
+
+func setSimServiceOffReason(sim *sims.Sim, reason sims.ServiceOffReason,
+	simRepo sims.SimRepo) error {
+	log.Infof("Setting service off reason of sim %s to %d", sim.Id, reason)
+
+	simUpdates := &sims.Sim{
+		Id:               sim.Id,
+		ServiceOffReason: reason,
+	}
+
+	err := simRepo.UpdateWithStatusGuard(simUpdates, ukama.SimStatusServiceOff, nil)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return status.Errorf(codes.FailedPrecondition,
+				"sim %s service status was already changed by another request", sim.Id)
+		}
+
+		return grpc.SqlErrorToGrpc(err, "sim")
+	}
+
+	return nil
 }
 
 func getSim(simId string, simRepo sims.SimRepo) (*sims.Sim, error) {
