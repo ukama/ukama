@@ -27,7 +27,8 @@ type SimRepo interface {
 	Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error
 
 	// This one avoids race conditionned status updates.
-	UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus, nestedFunc func(*Sim, *gorm.DB) error) error
+	UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus,
+		expectedReason ServiceOffReason, nestedFunc func(*Sim, *gorm.DB) error) error
 	Delete(simId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error
 
 	// Deprecated: Use db.SimRepo.List with iccid as filtering param instead.
@@ -205,7 +206,8 @@ func (s *simRepo) Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error 
 	return err
 }
 
-func (s *simRepo) UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus, nestedFunc func(*Sim, *gorm.DB) error) error {
+func (s *simRepo) UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus,
+	expectedReason ServiceOffReason, nestedFunc func(*Sim, *gorm.DB) error) error {
 	err := s.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
 		if nestedFunc != nil {
 			nestErr := nestedFunc(sim, tx)
@@ -215,7 +217,8 @@ func (s *simRepo) UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus
 		}
 
 		result := tx.Model(&Sim{}).
-			Where("id = ? AND status = ?", sim.Id, expectedStatus).
+			Where("id = ? AND status = ? AND service_off_reason = ?",
+				sim.Id, expectedStatus, expectedReason).
 			Clauses(clause.Returning{}).
 			Updates(sim)
 		if result.Error != nil {
