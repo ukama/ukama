@@ -471,6 +471,14 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 	}
 
 	if len(list) == 0 {
+		// A failed update can be retried.
+		list, err = s.sRepo.List(nId.String(), ukama.UpdateFailed, req.Name)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to get software: %v", err)
+		}
+	}
+
+	if len(list) == 0 {
 		return nil, status.Errorf(codes.NotFound, "software not found or already up to date")
 	}
 

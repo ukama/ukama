@@ -447,9 +447,45 @@ func TestUpdateSoftware(t *testing.T) {
 		sRepo.AssertExpectations(t)
 	})
 
+	t.Run("retry_after_failed_update", func(t *testing.T) {
+		sw := dbSoftwareFixture()
+		sw.Status = ukama.UpdateFailed
+		sRepo := mocks.NewSoftwareRepo(t)
+		sRepo.On("List", testNodeIdNormalized, ukama.UpdateAvailable, testAppNameForUpdate).
+			Return([]*db.Software{}, nil)
+		sRepo.On("List", testNodeIdNormalized, ukama.UpdateFailed, testAppNameForUpdate).
+			Return([]*db.Software{sw}, nil)
+		sRepo.On("Update", mock.MatchedBy(func(s *db.Software) bool {
+			return s.Status == ukama.UpdateInProgress
+		})).Return(nil)
+
+		msgBus := mbmocks.NewMsgBusServiceClient(t)
+		msgBus.On("PublishRequest",
+			matchSoftwareRoute(),
+			matchStarterUpdateMessage(t),
+		).Return(nil)
+
+		s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t), msgBus)
+		watches := recordWatches(s)
+		req := &pb.UpdateSoftwareRequest{NodeId: testNodeId, Name: testAppNameForUpdate,
+			Tag: testTagVersion}
+		resp, err := s.UpdateSoftware(ctx, req)
+
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		assert.Equal(t, successUpdateMsg, resp.Message)
+		assert.Equal(t, []watchCall{{sw.Id, testNodeIdNormalized, testAppNameForUpdate,
+			testTagVersion}}, *watches)
+
+		sRepo.AssertExpectations(t)
+		msgBus.AssertExpectations(t)
+	})
+
 	t.Run("not_found", func(t *testing.T) {
 		sRepo := mocks.NewSoftwareRepo(t)
 		sRepo.On("List", testNodeIdNormalized, ukama.UpdateAvailable, testAppNameForUpdate).
+			Return([]*db.Software{}, nil)
+		sRepo.On("List", testNodeIdNormalized, ukama.UpdateFailed, testAppNameForUpdate).
 			Return([]*db.Software{}, nil)
 
 		s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t),
@@ -991,6 +1027,8 @@ func TestSoftwarePromotionDuringUpdate(t *testing.T) {
 
 	// A competing request cannot select the in-progress row for dispatch.
 	sRepo.On("List", sw.NodeId, ukama.UpdateAvailable, sw.AppName).
+		Return([]*db.Software{}, nil).Once()
+	sRepo.On("List", sw.NodeId, ukama.UpdateFailed, sw.AppName).
 		Return([]*db.Software{}, nil).Once()
 	_, err = s.UpdateSoftware(context.Background(),
 		&pb.UpdateSoftwareRequest{NodeId: sw.NodeId, Name: sw.AppName, Tag: next})
