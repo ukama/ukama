@@ -9,6 +9,8 @@
 package db
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -19,6 +21,8 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+var ErrNoPackageInUse = errors.New("sim has no package in use")
+
 type SimRepo interface {
 	Add(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error
 	Get(simId uuid.UUID) (*Sim, error)
@@ -28,7 +32,9 @@ type SimRepo interface {
 
 	// This one avoids race conditionned status updates.
 	UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus,
-		expectedReason ServiceOffReason, nestedFunc func(*Sim, *gorm.DB) error) error
+		expectedReason ServiceOffReason) error
+	UpdateWithPackageInUseGuard(sim *Sim, expectedStatus ukama.SimStatus,
+		expectedReason ServiceOffReason) error
 	Delete(simId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error
 
 	// Deprecated: Use db.SimRepo.List with iccid as filtering param instead.
@@ -183,6 +189,22 @@ func (r *simRepo) List(iccid, imsi, subscriberId, networkId string, simType ukam
 
 // Update package modified non-empty fields provided by Package struct
 func (s *simRepo) Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error {
+	return s.update(sim, nestedFunc)
+}
+
+func (s *simRepo) UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus,
+	expectedReason ServiceOffReason) error {
+	return s.update(sim, nil, statusGuard(sim.Id, expectedStatus, expectedReason))
+}
+
+func (s *simRepo) UpdateWithPackageInUseGuard(sim *Sim, expectedStatus ukama.SimStatus,
+	expectedReason ServiceOffReason) error {
+	return s.update(sim, lockPackageInUse,
+		statusGuard(sim.Id, expectedStatus, expectedReason))
+}
+
+func (s *simRepo) update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error,
+	guards ...func(*gorm.DB) *gorm.DB) error {
 	err := s.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
 		if nestedFunc != nil {
 			nestErr := nestedFunc(sim, tx)
@@ -191,7 +213,7 @@ func (s *simRepo) Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error 
 			}
 		}
 
-		result := tx.Clauses(clause.Returning{}).Updates(sim)
+		result := tx.Scopes(guards...).Clauses(clause.Returning{}).Updates(sim)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -206,31 +228,22 @@ func (s *simRepo) Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error 
 	return err
 }
 
-func (s *simRepo) UpdateWithStatusGuard(sim *Sim, expectedStatus ukama.SimStatus,
-	expectedReason ServiceOffReason, nestedFunc func(*Sim, *gorm.DB) error) error {
-	err := s.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
-		if nestedFunc != nil {
-			nestErr := nestedFunc(sim, tx)
-			if nestErr != nil {
-				return nestErr
-			}
-		}
-
-		result := tx.Model(&Sim{}).
+func statusGuard(simId uuid.UUID, expectedStatus ukama.SimStatus,
+	expectedReason ServiceOffReason) func(*gorm.DB) *gorm.DB {
+	return func(tx *gorm.DB) *gorm.DB {
+		return tx.Model(&Sim{}).
 			Where("id = ? AND status = ? AND service_off_reason = ?",
-				sim.Id, expectedStatus, expectedReason).
-			Clauses(clause.Returning{}).
-			Updates(sim)
-		if result.Error != nil {
-			return result.Error
-		}
+				simId, expectedStatus, expectedReason)
+	}
+}
 
-		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
-		}
-
-		return nil
-	})
+func lockPackageInUse(sim *Sim, tx *gorm.DB) error {
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("sim_id = ? AND is_currently_in_use = ?", sim.Id, true).
+		Take(&Package{}).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNoPackageInUse
+	}
 
 	return err
 }

@@ -865,24 +865,7 @@ func (s *SimManagerServer) setSimServiceOnForAgent(ctx context.Context, reqSimId
 	}
 
 	if sim.Package.Id == uuid.Nil {
-		if sim.ServiceOffReason != sims.ServiceOffReasonOperator {
-			return nil, status.Errorf(codes.FailedPrecondition,
-				"sim %s has no operator pause to lift: "+
-					"it is off because it has no package in use", sim.Id)
-		}
-
-		err = setSimServiceOffReason(sim, sims.ServiceOffReasonNoPackage, s.simRepo)
-		if err != nil {
-			return nil, err
-		}
-
-		err = resumeSimIfPackageInUse(reqSimId, s.simRepo, s.orgId, s.metricsPusher,
-			s.msgbus, s.baseRoutingKey)
-		if err != nil {
-			return nil, err
-		}
-
-		return &pb.ToggleSimServiceStatusResponse{}, nil
+		return s.liftOperatorPause(sim)
 	}
 
 	simAgent, ok := s.agentFactory.GetAgentAdapter(sim.Type)
@@ -905,7 +888,45 @@ func (s *SimManagerServer) setSimServiceOnForAgent(ctx context.Context, reqSimId
 		return nil, err
 	}
 
-	if err := setSimServiceOn(sim, s.simRepo, s.orgId, s.metricsPusher, s.msgbus, s.baseRoutingKey); err != nil {
+	err = setSimServiceOn(sim, s.simRepo, s.orgId, s.metricsPusher, s.msgbus,
+		s.baseRoutingKey)
+	if errors.Is(err, sims.ErrNoPackageInUse) {
+		log.Infof("Package %s ended on sim %s while its service was being turned on",
+			sim.Package.Id, sim.Id)
+
+		agentRequest.IsServiceStatusOn = false
+
+		err = simAgent.Update(ctx, agentRequest)
+		if err != nil {
+			return nil, err
+		}
+
+		return s.liftOperatorPause(sim)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &pb.ToggleSimServiceStatusResponse{}, nil
+}
+
+func (s *SimManagerServer) liftOperatorPause(sim *sims.Sim) (
+	*pb.ToggleSimServiceStatusResponse, error) {
+	if sim.ServiceOffReason != sims.ServiceOffReasonOperator {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"sim %s has no operator pause to lift: "+
+				"it is off because it has no package in use", sim.Id)
+	}
+
+	err := setSimServiceOffReason(sim, sims.ServiceOffReasonNoPackage, s.simRepo)
+	if err != nil {
+		return nil, err
+	}
+
+	err = resumeSimIfPackageInUse(sim.Id.String(), s.simRepo, s.orgId, s.metricsPusher,
+		s.msgbus, s.baseRoutingKey)
+	if err != nil {
 		return nil, err
 	}
 
@@ -970,7 +991,7 @@ func setSimServiceOffReason(sim *sims.Sim, reason sims.ServiceOffReason,
 	}
 
 	err := simRepo.UpdateWithStatusGuard(simUpdates, ukama.SimStatusServiceOff,
-		sim.ServiceOffReason, nil)
+		sim.ServiceOffReason)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return status.Errorf(codes.FailedPrecondition,
@@ -996,12 +1017,13 @@ func resumeSimIfPackageInUse(simId string, simRepo sims.SimRepo, orgId string,
 		return nil
 	}
 
-	log.Infof("Package %s was set in use on sim %s while its operator pause was lifted; "+
-		"resuming service", sim.Package.Id, sim.Id)
+	log.Infof("Sim %s is off with package %s in use; resuming service", sim.Id,
+		sim.Package.Id)
 
 	err = setSimServiceOn(sim, simRepo, orgId, metricsPusher, msgbus, baseRoutingKey)
-	if status.Code(err) == codes.FailedPrecondition {
-		log.Infof("Sim %s service status was changed by another request "+
+	if status.Code(err) == codes.FailedPrecondition ||
+		errors.Is(err, sims.ErrNoPackageInUse) {
+		log.Infof("Sim %s service status or package was changed by another request "+
 			"while resuming: %v", sim.Id, err)
 
 		return nil
@@ -1046,9 +1068,13 @@ func setSimServiceOn(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metricsP
 	}
 
 	// Guards against concurent status updates.
-	err := simRepo.UpdateWithStatusGuard(simUpdates, sim.Status, sim.ServiceOffReason,
-		nil)
+	err := simRepo.UpdateWithPackageInUseGuard(simUpdates, sim.Status,
+		sim.ServiceOffReason)
 	if err != nil {
+		if errors.Is(err, sims.ErrNoPackageInUse) {
+			return fmt.Errorf("cannot turn service on for sim %s: %w", sim.Id, err)
+		}
+
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return status.Errorf(codes.FailedPrecondition,
 				"sim %s service status was already changed by another request", sim.Id)
@@ -1105,8 +1131,7 @@ func setSimServiceOff(sim *sims.Sim, reason sims.ServiceOffReason, simRepo sims.
 	}
 
 	// Guards against concurent status updates.
-	err := simRepo.UpdateWithStatusGuard(simUpdates, sim.Status, sim.ServiceOffReason,
-		nil)
+	err := simRepo.UpdateWithStatusGuard(simUpdates, sim.Status, sim.ServiceOffReason)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return status.Errorf(codes.FailedPrecondition,
@@ -1532,26 +1557,8 @@ func setNextQueuedPackageInUseIfIdle(ctx context.Context, simId string, simRepo 
 			return err
 		}
 
-		sim, err = getSim(simId, simRepo)
-		if err != nil {
-			return err
-		}
-
-		if sim.Status != ukama.SimStatusServiceOff {
-			return nil
-		}
-
-		if sim.ServiceOffReason == sims.ServiceOffReasonOperator {
-			log.Infof("Sim %s was turned off by the operator; leaving service off with %s set in use",
-				simId, p.Id.String())
-
-			return nil
-		}
-
-		log.Infof("Sim %s had been turned off for running out of packages; resuming service now that %s is set in use",
-			simId, p.Id.String())
-
-		return setSimServiceOn(sim, simRepo, orgId, metricsPusher, msgbus, baseRoutingKey)
+		return resumeSimIfPackageInUse(simId, simRepo, orgId, metricsPusher, msgbus,
+			baseRoutingKey)
 	}
 
 	log.Infof("Sim %s is idle with no queued package to set in use", simId)

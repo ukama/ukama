@@ -769,7 +769,65 @@ func TestSimRepo_UpdateWithStatusGuard(t *testing.T) {
 			r := db.NewSimRepo(&UkamaDbMock{GormDb: gdb})
 
 			err := r.UpdateWithStatusGuard(&sim, ukama.SimStatusServiceOff,
-				db.ServiceOffReasonNoPackage, nil)
+				db.ServiceOffReasonNoPackage)
+
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.True(t, errors.Is(err, tt.wantErr))
+			}
+
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestSimRepo_UpdateWithPackageInUseGuard(t *testing.T) {
+	tests := []struct {
+		name    string
+		rows    *sqlmock.Rows
+		dbErr   error
+		wantErr error
+	}{
+		{name: "PackageInUse",
+			rows: sqlmock.NewRows([]string{"id"}).AddRow(uuid.NewV4())},
+		{name: "NoPackageInUse", rows: sqlmock.NewRows([]string{"id"}),
+			wantErr: db.ErrNoPackageInUse},
+		{name: "DbError", dbErr: sql.ErrConnDone, wantErr: sql.ErrConnDone},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simId := uuid.NewV4()
+			sim := db.Sim{Id: simId, Status: ukama.SimStatusServiceOn}
+
+			mock, gdb := prepareDb(t)
+			mock.ExpectBegin()
+
+			query := mock.ExpectQuery(`^SELECT "id" FROM "packages" WHERE `+
+				`\(sim_id = \$1 AND is_currently_in_use = \$2\) AND `+
+				`"packages"."deleted_at" IS NULL LIMIT \$3 FOR UPDATE$`).
+				WithArgs(simId, true, 1)
+
+			if tt.dbErr != nil {
+				query.WillReturnError(tt.dbErr)
+			} else {
+				query.WillReturnRows(tt.rows)
+			}
+
+			if tt.wantErr == nil {
+				mock.ExpectQuery(`^UPDATE "sims" SET .* WHERE \(id = \$\d+ AND ` +
+					`status = \$\d+ AND service_off_reason = \$\d+\)`).
+					WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(simId))
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectRollback()
+			}
+
+			r := db.NewSimRepo(&UkamaDbMock{GormDb: gdb})
+
+			err := r.UpdateWithPackageInUseGuard(&sim, ukama.SimStatusServiceOff,
+				db.ServiceOffReasonOperator)
 
 			if tt.wantErr == nil {
 				assert.NoError(t, err)

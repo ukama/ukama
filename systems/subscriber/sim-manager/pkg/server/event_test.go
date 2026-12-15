@@ -1833,7 +1833,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		simRepo.On("UpdateWithStatusGuard",
 			mock.MatchedBy(func(s *sims.Sim) bool {
 				return s.Status == ukama.SimStatusServiceOff && s.ServiceOffReason == sims.ServiceOffReasonNoPackage
-			}), ukama.SimStatusServiceOn, mock.Anything, mock.Anything).Return(nil).Once()
+			}), ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -2143,13 +2143,14 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 			Id:     simId,
 			Type:   ukama.SimTypeTest,
 			Status: ukama.SimStatusServiceOff,
-		}, nil).Once()
+		}, nil).Twice()
 
 		simRepo.On("Get", simId).Return(&sims.Sim{
-			Id:     simId,
-			Type:   ukama.SimTypeTest,
-			Status: ukama.SimStatusServiceOff,
-		}, nil).Twice()
+			Id:      simId,
+			Type:    ukama.SimTypeTest,
+			Status:  ukama.SimStatusServiceOff,
+			Package: sims.Package{Id: packageId},
+		}, nil).Once()
 
 		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -2182,8 +2183,8 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 
 		agentAdapter.On("UpdatePackage", mock.Anything, mock.Anything).Return(nil).Once()
 
-		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOff,
-			sims.ServiceOffReasonUnknown, mock.Anything).Return(nil).Once()
+		simRepo.On("UpdateWithPackageInUseGuard", mock.Anything,
+			ukama.SimStatusServiceOff, sims.ServiceOffReasonUnknown).Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -2281,7 +2282,7 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 
 		assert.NoError(t, err)
 
-		simRepo.AssertNotCalled(t, "UpdateWithStatusGuard", mock.Anything, mock.Anything,
+		simRepo.AssertNotCalled(t, "UpdateWithPackageInUseGuard", mock.Anything,
 			mock.Anything, mock.Anything)
 		simRepo.AssertExpectations(t)
 		packageRepo.AssertExpectations(t)
@@ -2368,7 +2369,7 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 
 		assert.NoError(t, err)
 
-		simRepo.AssertNotCalled(t, "UpdateWithStatusGuard", mock.Anything, mock.Anything,
+		simRepo.AssertNotCalled(t, "UpdateWithPackageInUseGuard", mock.Anything,
 			mock.Anything, mock.Anything)
 		simRepo.AssertExpectations(t)
 		packageRepo.AssertExpectations(t)
