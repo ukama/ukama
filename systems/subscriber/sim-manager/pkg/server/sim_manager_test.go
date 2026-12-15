@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/mock"
 	"github.com/tj/assert"
 	"google.golang.org/grpc/codes"
@@ -2152,8 +2153,8 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 		agentAdapter.On("Update", mock.Anything,
 			mock.Anything).Return(nil).Once()
 
-		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOff,
-			mock.Anything, mock.Anything).
+		simRepo.On("UpdateWithPackageInUseGuard", mock.Anything,
+			ukama.SimStatusServiceOff, mock.Anything).
 			Return(errors.New("sim status update failure")).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
@@ -2195,7 +2196,7 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			mock.Anything).Return(nil).Once()
 
 		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOn,
-			mock.Anything, mock.Anything).
+			mock.Anything).
 			Return(errors.New("sim status update failure")).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
@@ -2239,8 +2240,8 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			ReturnArguments.Get(0).(*mocks.AgentAdapter)
 
 		agentAdapter.On("Update", mock.Anything, mock.Anything).Return(nil).Once()
-		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOff,
-			mock.Anything, mock.Anything).
+		simRepo.On("UpdateWithPackageInUseGuard", mock.Anything,
+			ukama.SimStatusServiceOff, mock.Anything).
 			Return(gorm.ErrRecordNotFound).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
@@ -2279,8 +2280,8 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once().
 			ReturnArguments.Get(0).(*sims.Sim)
 
-		simRepo.On("UpdateWithStatusGuard", mock.Anything, ukama.SimStatusServiceOff,
-			mock.Anything, mock.Anything).
+		simRepo.On("UpdateWithPackageInUseGuard", mock.Anything,
+			ukama.SimStatusServiceOff, mock.Anything).
 			Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
@@ -2333,7 +2334,7 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 		simRepo.On("UpdateWithStatusGuard",
 			mock.MatchedBy(func(s *sims.Sim) bool {
 				return s.Status == ukama.SimStatusServiceOff && s.ServiceOffReason == sims.ServiceOffReasonOperator
-			}), ukama.SimStatusServiceOn, mock.Anything, mock.Anything).Return(nil).Once()
+			}), ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]sims.Sim{}, nil).Twice()
@@ -2371,10 +2372,13 @@ func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
 		name          string
 		status        ukama.SimStatus
 		reason        sims.ServiceOffReason
+		packageEnded  bool
+		agentOffErr   error
 		withUpdate    bool
 		newReason     sims.ServiceOffReason
 		updateErr     error
 		recheck       bool
+		recheckErr    error
 		recheckInUse  bool
 		recheckReason sims.ServiceOffReason
 		resume        bool
@@ -2428,29 +2432,80 @@ func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
 			reason: sims.ServiceOffReasonOperator, withUpdate: true,
 			newReason: sims.ServiceOffReasonNoPackage, updateErr: gorm.ErrRecordNotFound,
 			code: codes.FailedPrecondition},
+		{name: "RestoreRecheckDbError", status: ukama.SimStatusServiceOn,
+			reason: sims.ServiceOffReasonOperator, withUpdate: true,
+			newReason: sims.ServiceOffReasonNoPackage, recheck: true, recheckErr: errDb,
+			code: codes.Internal},
+		{name: "RestoreResumeFindsPackageEnded", status: ukama.SimStatusServiceOn,
+			reason: sims.ServiceOffReasonOperator, withUpdate: true,
+			newReason: sims.ServiceOffReasonNoPackage, recheck: true, recheckInUse: true,
+			recheckReason: sims.ServiceOffReasonNoPackage, resume: true,
+			resumeErr: sims.ErrNoPackageInUse, code: codes.OK},
+		{name: "PackageEndedDuringRestoreLiftsPauseOnly",
+			status: ukama.SimStatusServiceOn, reason: sims.ServiceOffReasonOperator,
+			packageEnded: true, withUpdate: true,
+			newReason: sims.ServiceOffReasonNoPackage, recheck: true,
+			recheckReason: sims.ServiceOffReasonNoPackage, code: codes.OK},
+		{name: "PackageEndedDuringRestoreThenPurchaseResumes",
+			status: ukama.SimStatusServiceOn, reason: sims.ServiceOffReasonOperator,
+			packageEnded: true, withUpdate: true,
+			newReason: sims.ServiceOffReasonNoPackage, recheck: true, recheckInUse: true,
+			recheckReason: sims.ServiceOffReasonNoPackage, resume: true, code: codes.OK},
+		{name: "PackageEndedDuringRestoreAgentOffError",
+			status: ukama.SimStatusServiceOn, reason: sims.ServiceOffReasonOperator,
+			packageEnded: true,
+			agentOffErr:  status.Error(codes.Unavailable, "agent unreachable"),
+			code:         codes.Unavailable},
+		{name: "PackageEndedDuringRestoreWithoutPauseRejected",
+			status: ukama.SimStatusServiceOn, reason: sims.ServiceOffReasonNoPackage,
+			packageEnded: true, code: codes.FailedPrecondition},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			simRepo := &mocks.SimRepo{}
 			packageRepo := &mocks.PackageRepo{}
+			agentFactory := &mocks.AgentFactory{}
+			agentAdapter := &mocks.AgentAdapter{}
 			msgbusClient := &cmocks.MsgBusServiceClient{}
 			simId := uuid.NewV4()
 
-			simRepo.On("Get", simId).Return(&sims.Sim{
+			sim := &sims.Sim{
 				Id:               simId,
 				Iccid:            testIccid,
 				Status:           ukama.SimStatusServiceOff,
 				ServiceOffReason: tt.reason,
 				Type:             ukama.SimTypeTest,
-			}, nil).Once()
+			}
+
+			simRepo.On("Get", simId).Return(sim, nil).Once()
+
+			if tt.packageEnded {
+				sim.Package = sims.Package{Id: uuid.NewV4()}
+
+				agentFactory.On("GetAgentAdapter", sim.Type).
+					Return(agentAdapter, true).Once()
+				agentAdapter.On("Update", mock.Anything,
+					mock.MatchedBy(func(r client.AgentRequestData) bool {
+						return r.Iccid == testIccid && r.IsServiceStatusOn
+					})).Return(nil).Once()
+				simRepo.On("UpdateWithPackageInUseGuard",
+					mock.MatchedBy(func(s *sims.Sim) bool {
+						return s.Id == simId && s.Status == ukama.SimStatusServiceOn
+					}), ukama.SimStatusServiceOff, tt.reason).
+					Return(sims.ErrNoPackageInUse).Once()
+				agentAdapter.On("Update", mock.Anything,
+					mock.MatchedBy(func(r client.AgentRequestData) bool {
+						return r.Iccid == testIccid && !r.IsServiceStatusOn
+					})).Return(tt.agentOffErr).Once()
+			}
 
 			if tt.withUpdate {
 				simRepo.On("UpdateWithStatusGuard",
 					mock.MatchedBy(func(s *sims.Sim) bool {
 						return s.Id == simId && s.ServiceOffReason == tt.newReason &&
 							s.Status == ukama.SimStatusUnknown
-					}), ukama.SimStatusServiceOff, tt.reason, mock.Anything).
+					}), ukama.SimStatusServiceOff, tt.reason).
 					Return(tt.updateErr).Once()
 			}
 
@@ -2466,14 +2521,14 @@ func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
 					recheckSim.Package = sims.Package{Id: uuid.NewV4()}
 				}
 
-				simRepo.On("Get", simId).Return(recheckSim, nil).Once()
+				simRepo.On("Get", simId).Return(recheckSim, tt.recheckErr).Once()
 			}
 
 			if tt.resume {
-				simRepo.On("UpdateWithStatusGuard",
+				simRepo.On("UpdateWithPackageInUseGuard",
 					mock.MatchedBy(func(s *sims.Sim) bool {
 						return s.Id == simId && s.Status == ukama.SimStatusServiceOn
-					}), ukama.SimStatusServiceOff, tt.recheckReason, mock.Anything).
+					}), ukama.SimStatusServiceOff, tt.recheckReason).
 					Return(tt.resumeErr).Once()
 			}
 
@@ -2487,7 +2542,8 @@ func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
 			}
 
 			s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-				nil, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil)
+				agentFactory, nil, nil, nil, nil, msgbusClient, "", "", nil, nil,
+				nil, nil)
 
 			resp, err := s.ToggleSimServiceStatus(context.TODO(),
 				&pb.ToggleSimServiceStatusRequest{SimId: simId.String(),
@@ -2502,9 +2558,66 @@ func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
 
 			simRepo.AssertExpectations(t)
 			packageRepo.AssertExpectations(t)
+			agentFactory.AssertExpectations(t)
+			agentAdapter.AssertExpectations(t)
 			msgbusClient.AssertExpectations(t)
 		})
 	}
+}
+
+func TestSimManagerServer_RestoreNeverTurnsOnSimWhosePackageEnded(t *testing.T) {
+	mockSql, gdb := prepareTestDb(t)
+	ukamaDb := ukamaDbMock{GormDb: gdb}
+	agentFactory := &mocks.AgentFactory{}
+	agentAdapter := &mocks.AgentAdapter{}
+	msgbusClient := &cmocks.MsgBusServiceClient{}
+	simId := uuid.NewV4()
+
+	expectSim := func(reason sims.ServiceOffReason, packages *sqlmock.Rows) {
+		mockSql.ExpectQuery(`^SELECT.*sims.*`).WithArgs(simId, sqlmock.AnyArg()).
+			WillReturnRows(sqlmock.NewRows(
+				[]string{"id", "type", "status", "service_off_reason"}).
+				AddRow(simId, ukama.SimTypeTest, ukama.SimStatusServiceOff, reason))
+		mockSql.ExpectQuery(`^SELECT.*packages.*`).WithArgs(simId).
+			WillReturnRows(packages)
+	}
+
+	packageColumns := []string{"id", "sim_id"}
+
+	expectSim(sims.ServiceOffReasonOperator,
+		sqlmock.NewRows(packageColumns).AddRow(uuid.NewV4(), simId))
+
+	mockSql.ExpectBegin()
+	mockSql.ExpectQuery(`^SELECT "id" FROM "packages" WHERE .* FOR UPDATE$`).
+		WithArgs(simId, true, 1).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mockSql.ExpectRollback()
+
+	mockSql.ExpectBegin()
+	mockSql.ExpectQuery(`^UPDATE "sims" SET`).
+		WithArgs(simId, sqlmock.AnyArg(), sims.ServiceOffReasonNoPackage, simId,
+			ukama.SimStatusServiceOff, sims.ServiceOffReasonOperator).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(simId))
+	mockSql.ExpectCommit()
+
+	expectSim(sims.ServiceOffReasonNoPackage, sqlmock.NewRows(packageColumns))
+
+	agentFactory.On("GetAgentAdapter", ukama.SimTypeTest).
+		Return(agentAdapter, true).Once()
+	agentAdapter.On("Update", mock.Anything, mock.Anything).Return(nil).Twice()
+
+	s := server.NewSimManagerServer(OrgName, sims.NewSimRepo(ukamaDb),
+		sims.NewPackageRepo(ukamaDb), agentFactory, nil, nil, nil, nil, msgbusClient,
+		"", "", nil, nil, nil, nil)
+
+	resp, err := s.ToggleSimServiceStatus(context.TODO(),
+		&pb.ToggleSimServiceStatusRequest{SimId: simId.String(),
+			Status: ukama.SimStatusServiceOn.String()})
+
+	assert.NoError(t, err)
+	assert.NotNil(t, resp)
+	assert.NoError(t, mockSql.ExpectationsWereMet())
+	agentAdapter.AssertExpectations(t)
+	msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything, mock.Anything)
 }
 
 func TestSimManagerServer_RemovePackageForSim(t *testing.T) {

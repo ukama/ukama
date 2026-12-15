@@ -222,17 +222,35 @@ func (_m *SimRepo) Update(sim *db.Sim, nestedFunc func(*db.Sim, *gorm.DB) error)
 	return r0
 }
 
-// UpdateWithStatusGuard provides a mock function with given fields: sim, expectedStatus, expectedReason, nestedFunc
-func (_m *SimRepo) UpdateWithStatusGuard(sim *db.Sim, expectedStatus ukama.SimStatus, expectedReason db.ServiceOffReason, nestedFunc func(*db.Sim, *gorm.DB) error) error {
-	ret := _m.Called(sim, expectedStatus, expectedReason, nestedFunc)
+// UpdateWithPackageInUseGuard provides a mock function with given fields: sim, expectedStatus, expectedReason
+func (_m *SimRepo) UpdateWithPackageInUseGuard(sim *db.Sim, expectedStatus ukama.SimStatus, expectedReason db.ServiceOffReason) error {
+	ret := _m.Called(sim, expectedStatus, expectedReason)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateWithPackageInUseGuard")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(*db.Sim, ukama.SimStatus, db.ServiceOffReason) error); ok {
+		r0 = rf(sim, expectedStatus, expectedReason)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// UpdateWithStatusGuard provides a mock function with given fields: sim, expectedStatus, expectedReason
+func (_m *SimRepo) UpdateWithStatusGuard(sim *db.Sim, expectedStatus ukama.SimStatus, expectedReason db.ServiceOffReason) error {
+	ret := _m.Called(sim, expectedStatus, expectedReason)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpdateWithStatusGuard")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(*db.Sim, ukama.SimStatus, db.ServiceOffReason, func(*db.Sim, *gorm.DB) error) error); ok {
-		r0 = rf(sim, expectedStatus, expectedReason, nestedFunc)
+	if rf, ok := ret.Get(0).(func(*db.Sim, ukama.SimStatus, db.ServiceOffReason) error); ok {
+		r0 = rf(sim, expectedStatus, expectedReason)
 	} else {
 		r0 = ret.Error(0)
 	}
