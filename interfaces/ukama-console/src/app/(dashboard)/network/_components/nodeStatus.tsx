@@ -69,6 +69,11 @@ const stateStyle = (s?: string) => {
   );
 };
 
+export const nodeStateLabel = (s?: string): string => stateStyle(s).label;
+
+export const canUpdateInState = (s?: string): boolean =>
+  ['ready', 'operational'].includes((s ?? '').toLowerCase());
+
 export function ConnectivityDot({ connectivity }: { connectivity?: string }) {
   return (
     <span

@@ -51,7 +51,12 @@ import { formatUptime } from '@/lib/format';
 import { formatDate } from '@/lib/parsers';
 import { POLL_LIVE_MS } from '@/lib/polling';
 import { RANGE_SECONDS } from '@/lib/ranges';
-import { ConnectivityDot, StateChip } from './nodeStatus';
+import {
+  ConnectivityDot,
+  StateChip,
+  canUpdateInState,
+  nodeStateLabel,
+} from './nodeStatus';
 
 const TABS = ['Overview', 'Network', 'Resources', 'Radio', 'Software'];
 
@@ -560,6 +565,7 @@ export default function NodeDetailScreen({ nodeId }: { nodeId: string }) {
           error={!!softwareSection?.error}
           nodeId={nodeId}
           connectivity={n.connectivity}
+          state={n.state}
         />
       ) : (
         <div className="detail-grid">
@@ -803,6 +809,7 @@ function NodeApps({
   error,
   nodeId,
   connectivity,
+  state,
 }: {
   apps: {
     name: string;
@@ -814,15 +821,19 @@ function NodeApps({
   error: boolean;
   nodeId: string;
   connectivity?: string | null;
+  state?: string;
 }) {
   const toast = useToast();
   const lock = useNodeOperationStatus(nodeId);
   const offline = (connectivity ?? '').toLowerCase() !== 'online';
+  const stateBlocked = !canUpdateInState(state);
   const updateBlockedReason = offline
     ? "Node is offline — software can't be updated until it reconnects"
     : lock.blocked
       ? `${prettyOpType(lock.blockingOperation?.type)} in progress${byWhom(lock.blockingOperation?.requestedBy)}`
-      : undefined;
+      : stateBlocked
+        ? `Node is ${nodeStateLabel(state)}. Software can be updated once it is Ready or Operational`
+        : undefined;
   const [updatingName, setUpdatingName] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
   const [updateSoftware] = useUpdateSoftwareMutation({
@@ -950,7 +961,10 @@ function NodeApps({
                     size="small"
                     variant="contained"
                     disabled={
-                      updatingName !== null || offline || lock.blocked
+                      updatingName !== null ||
+                      offline ||
+                      lock.blocked ||
+                      stateBlocked
                     }
                     title={updateBlockedReason}
                     onClick={(e) => {
