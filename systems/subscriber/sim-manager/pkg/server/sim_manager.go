@@ -80,6 +80,7 @@ type SimManagerServer struct {
 	nucleusOrgClient          cnuc.OrgClient
 	nucleusUserClient         cnuc.UserClient
 	paymentClient             cpay.PaymentClient
+	allowedActiveSims         uint32
 	pb.UnimplementedSimManagerServiceServer
 }
 
@@ -96,6 +97,7 @@ func NewSimManagerServer(
 	nucleusOrgClient cnuc.OrgClient,
 	nucleusUserClient cnuc.UserClient,
 	paymentClient cpay.PaymentClient,
+	allowedActiveSims uint32,
 ) *SimManagerServer {
 	s := &SimManagerServer{
 		orgName:                   orgName,
@@ -115,6 +117,7 @@ func NewSimManagerServer(
 		nucleusOrgClient:  nucleusOrgClient,
 		nucleusUserClient: nucleusUserClient,
 		paymentClient:     paymentClient,
+		allowedActiveSims: allowedActiveSims,
 	}
 
 	return s
@@ -183,6 +186,26 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 		return nil, status.Errorf(codes.InvalidArgument,
 			"invalid sim type: provided sim type (%s) does not match with package allowed sim type (%s)",
 			simType, pkgInfoSimType)
+	}
+
+	subscriberSims, err := s.simRepo.List("", "", subscriberId.String(), "", ukama.SimTypeUnknown,
+		ukama.SimStatusUnknown, 0, false, 0, false)
+	if err != nil {
+		return nil, grpc.SqlErrorToGrpc(err, "sims")
+	}
+
+	// A sim with service off still holds its slot; only termination frees it.
+	var activeSims uint32
+	for _, subscriberSim := range subscriberSims {
+		if subscriberSim.Status != ukama.SimStatusTerminated {
+			activeSims++
+		}
+	}
+
+	if activeSims >= s.allowedActiveSims {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"cannot allocate sim: subscriber already has %d active sim(s) and the allowed limit is %d",
+			activeSims, s.allowedActiveSims)
 	}
 
 	poolSim := new(simpoolpb.Sim)
