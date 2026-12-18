@@ -2814,6 +2814,46 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 		packageRepo.AssertExpectations(t)
 		packageClient.AssertExpectations(t)
 	})
+
+	t.Run("PackageNotActive", func(t *testing.T) {
+		simRepo := &mocks.SimRepo{}
+		packageRepo := &mocks.PackageRepo{}
+		packageClient := &cmocks.PackageClient{}
+
+		simId := uuid.NewV4()
+		packageId := uuid.NewV4()
+		orgId := uuid.NewV4()
+
+		simRepo.On("Get", simId).Return(&sims.Sim{
+			Id:   simId,
+			Type: ukama.SimTypeTest,
+		}, nil).Once()
+
+		packageClient.On("Get", packageId.String()).Return(&cdplan.PackageInfo{
+			IsActive:   false,
+			Duration:   3600,
+			SimType:    simTypeTest,
+			DataVolume: 10,
+			DataUnit:   "GB",
+		}, nil).Once()
+
+		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil, packageClient,
+			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil)
+
+		resp, err := s.AddPackageForSim(context.TODO(), &pb.AddPackageRequest{
+			SimId:     simId.String(),
+			PackageId: packageId.String(),
+			StartDate: from,
+		})
+
+		assert.Error(t, err)
+		assert.Nil(t, resp)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+
+		simRepo.AssertExpectations(t)
+		packageRepo.AssertExpectations(t)
+		packageClient.AssertExpectations(t)
+	})
 }
 
 func TestSimManagerServer_MarkPackageExpiredForSim(t *testing.T) {

@@ -426,23 +426,63 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 		assert.Error(t, err)
 	})
 
-	t.Run("PackageNotActive", func(t *testing.T) {
-		repo := mocks.SimRepo{}
+	t.Run("PackageRetiredAfterPaymentIsStillAdded", func(t *testing.T) {
+		localMsgbusClient := &cmocks.MsgBusServiceClient{}
+		localMsgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
+
+		simRepo := mocks.SimRepo{}
+		packageRepo := mocks.PackageRepo{}
 		packageClient := &cmocks.PackageClient{}
+		orgClient := &cmocks.OrgClient{}
+		userClient := &cmocks.UserClient{}
+		networkClient := &cmocks.NetworkClient{}
+		subscriberRegistryProvider := &mocks.SubscriberRegistryClientProvider{}
+
 		simId := uuid.NewV4()
 		packageId := uuid.NewV4()
 
-		repo.On("Get", mock.Anything).Return(&sims.Sim{
-			Id: simId,
-			Package: sims.Package{
-				Id: packageId,
-			},
+		simRepo.On("Get", mock.Anything).Return(&sims.Sim{
+			Id:   simId,
+			Type: ukama.SimTypeUkamaData,
 		}, nil)
+
+		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]sims.Package{}, nil)
+
+		packageRepo.On("Add", mock.MatchedBy(func(p *sims.Package) bool {
+			return p.PackageId == packageId && p.SimId == simId
+		}), mock.Anything).Return(nil).Once()
 
 		packageClient.On("Get", mock.Anything).
 			Return(&cdplan.PackageInfo{
-				IsActive: false,
+				Duration:   1,
+				IsActive:   false,
+				SimType:    ukama.SimTypeUkamaData.String(),
+				DataVolume: 10,
+				DataUnit:   "GB",
+				Name:       "Retired Package",
+				Amount:     1,
 			}, nil)
+
+		orgClient.On("Get", mock.Anything).
+			Return(&cnucl.OrgInfo{}, nil)
+
+		userClient.On("GetById", mock.Anything).
+			Return(&cnucl.UserInfo{}, nil)
+
+		subscriberRegistryClient := subscriberRegistryProvider.On("GetClient", mock.Anything).
+			Return(&subregpbmocks.RegistryServiceClient{}, nil).
+			Once().
+			ReturnArguments.Get(0).(*subregpbmocks.RegistryServiceClient)
+
+		subscriberRegistryClient.On("Get", mock.Anything, mock.Anything).
+			Return(&subregpb.GetSubscriberResponse{
+				Subscriber: &cgenukama.Subscriber{},
+			}, nil)
+
+		networkClient.On("Get", mock.Anything).
+			Return(&creg.NetworkInfo{}, nil)
 
 		evt := &epb.Payment{
 			Id:       uuid.NewV4().String(),
@@ -460,10 +500,14 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			Msg:        anyE,
 		}
 
-		s := server.NewSimManagerEventServer(OrgName, orgId, &repo, nil, nil, packageClient, nil, nil, nil, nil, msgbusClient, "")
+		s := server.NewSimManagerEventServer(OrgName, orgId, &simRepo, &packageRepo, nil, packageClient,
+			subscriberRegistryProvider, networkClient, orgClient, userClient, localMsgbusClient, "")
 		_, err = s.EventNotification(context.TODO(), msg)
 
-		assert.Error(t, err)
+		assert.NoError(t, err)
+
+		packageRepo.AssertExpectations(t)
+		localMsgbusClient.AssertExpectations(t)
 	})
 
 	t.Run("FailedToGetPackageClient", func(t *testing.T) {
