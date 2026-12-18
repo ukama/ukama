@@ -35,7 +35,6 @@ type SimRepo interface {
 		expectedReason ServiceOffReason) error
 	UpdateWithPackageInUseGuard(sim *Sim, expectedStatus ukama.SimStatus,
 		expectedReason ServiceOffReason) error
-	Delete(simId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error
 
 	// Deprecated: Use db.SimRepo.List with iccid as filtering param instead.
 	GetByIccid(iccid string) (*Sim, error)
@@ -244,26 +243,6 @@ func lockPackageInUse(sim *Sim, tx *gorm.DB) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrNoPackageInUse
 	}
-
-	return err
-}
-
-func (s *simRepo) Delete(simId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error {
-	err := s.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
-		result := tx.Delete(&Sim{}, simId)
-		if result.Error != nil {
-			return result.Error
-		}
-
-		if nestedFunc != nil {
-			nestErr := nestedFunc(simId, tx)
-			if nestErr != nil {
-				return nestErr
-			}
-		}
-
-		return nil
-	})
 
 	return err
 }

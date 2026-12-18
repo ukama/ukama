@@ -10,6 +10,7 @@ package db_test
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"regexp"
 	"testing"
@@ -153,6 +154,61 @@ func TestSimRepo_Add(t *testing.T) {
 		err := r.Add(&sim, unvalidNestedSimFunc)
 
 		// Assert
+		assert.Error(t, err)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestSimRepo_AddWithPackage(t *testing.T) {
+	newSim := func() *db.Sim {
+		return &db.Sim{
+			Id:           uuid.NewV4(),
+			SubscriberId: uuid.NewV4(),
+			Package: db.Package{
+				Id:               uuid.NewV4(),
+				PackageId:        uuid.NewV4(),
+				IsCurrentlyInUse: true,
+			},
+		}
+	}
+
+	expectPackageInsert := func(mock sqlmock.Sqlmock, sim *db.Sim) *sqlmock.ExpectedExec {
+		args := []driver.Value{sim.Package.Id, sim.Id}
+		for len(args) < 15 {
+			args = append(args, sqlmock.AnyArg())
+		}
+
+		mock.ExpectBegin()
+		mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO "sims"`)).
+			WillReturnResult(sqlmock.NewResult(1, 1))
+
+		return mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO "packages"`)).
+			WithArgs(args...)
+	}
+
+	t.Run("SimAndPackageSavedTogether", func(t *testing.T) {
+		sim := newSim()
+		mock, gdb := prepareDb(t)
+
+		expectPackageInsert(mock, sim).WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectCommit()
+
+		err := db.NewSimRepo(&UkamaDbMock{GormDb: gdb}).Add(sim, nil)
+
+		assert.NoError(t, err)
+		assert.Equal(t, sim.Id, sim.Package.SimId)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("PackageErrorRollsBackSim", func(t *testing.T) {
+		sim := newSim()
+		mock, gdb := prepareDb(t)
+
+		expectPackageInsert(mock, sim).WillReturnError(errors.New("insert failure"))
+		mock.ExpectRollback()
+
+		err := db.NewSimRepo(&UkamaDbMock{GormDb: gdb}).Add(sim, nil)
+
 		assert.Error(t, err)
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
@@ -623,82 +679,6 @@ func TestSimRepo_Update(t *testing.T) {
 
 		// Act
 		err := r.Update(&sim, unvalidNestedSimFunc)
-
-		// Assert
-		assert.Error(t, err)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-}
-
-func TestSimRepo_Delete(t *testing.T) {
-	t.Run("SimFound", func(t *testing.T) {
-		var simId = uuid.NewV4()
-
-		mock, gdb := prepareDb(t)
-
-		mock.ExpectBegin()
-
-		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "sims" SET`)).
-			WithArgs(sqlmock.AnyArg(), simId).
-			WillReturnResult(sqlmock.NewResult(1, 1))
-
-		mock.ExpectCommit()
-
-		r := db.NewSimRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		err := r.Delete(simId, nil)
-
-		// Assert
-		assert.NoError(t, err)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-
-	t.Run("SimDeleteError", func(t *testing.T) {
-		var simId = uuid.NewV4()
-
-		mock, gdb := prepareDb(t)
-
-		mock.ExpectBegin()
-		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "sims" SET`)).
-			WithArgs(sqlmock.AnyArg(), simId).
-			WillReturnError(sql.ErrNoRows)
-
-		r := db.NewSimRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		err := r.Delete(simId,
-			func(uuid.UUID, *gorm.DB) error { return nil })
-
-		// Assert
-		assert.Error(t, err)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-
-	t.Run("SimDeleteNetedFuncError", func(t *testing.T) {
-		var simId = uuid.NewV4()
-
-		mock, gdb := prepareDb(t)
-
-		mock.ExpectBegin()
-		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "sims" SET`)).
-			WithArgs(sqlmock.AnyArg(), simId).
-			WillReturnResult(sqlmock.NewResult(1, 1))
-
-		r := db.NewSimRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		err := r.Delete(simId,
-			func(uuid.UUID, *gorm.DB) error {
-				return errors.
-					New("some error occurred")
-			})
 
 		// Assert
 		assert.Error(t, err)

@@ -162,27 +162,11 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 			"cannot set package to sim: package is no more active within its org")
 	}
 
-	// We validate package duration to make sure it is greater than 0 min and lesser than 1000 years
-	if err := validation.ValidatePackageDuration(packageInfo.Duration); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "Error: %v",
-			fmt.Errorf("invalid package duration: %w", err))
-	}
+	simType := ukama.ParseSimType(strings.ToLower(req.GetSimType()))
 
-	// Unlimited (zero data volume) packages are not supported yet - every
-	// package on a sim is assumed to have a finite, positive data cap.
-	if packageInfo.DataVolume == 0 {
-		return nil, status.Error(codes.InvalidArgument,
-			"cannot allocate sim: unlimited (zero data volume) packages are not supported")
-	}
-
-	strType := strings.ToLower(req.GetSimType())
-	simType := ukama.ParseSimType(strType)
-	pkgInfoSimType := ukama.ParseSimType(packageInfo.SimType)
-
-	if simType != pkgInfoSimType {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"invalid sim type: provided sim type (%s) does not match with package allowed sim type (%s)",
-			simType, pkgInfoSimType)
+	initialData, err := validatePlanForSim(packageInfo, simType)
+	if err != nil {
+		return nil, err
 	}
 
 	poolSim := new(simpoolpb.Sim)
@@ -256,10 +240,24 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 		IsPhysical:    poolSim.IsPhysical,
 		TrafficPolicy: trafficPolicy,
 		SyncStatus:    ukama.StatusTypePending,
+		Package: sims.Package{
+			PackageId:        packageId,
+			InitialData:      initialData,
+			IsCurrentlyInUse: true,
+			DefaultDuration:  packageInfo.Duration,
+			Dlbr:             packageInfo.PackageDetails.Dlbr,
+			Ulbr:             packageInfo.PackageDetails.Ulbr,
+		},
 	}
 
-	err = s.simRepo.Add(sim, func(pckg *sims.Sim, tx *gorm.DB) error {
+	err = s.simRepo.Add(sim, func(sim *sims.Sim, tx *gorm.DB) error {
 		sim.Id = uuid.NewV4()
+
+		sim.Package.Id = uuid.NewV4()
+		sim.Package.StartDate = time.Now().UTC().
+			Add(time.Minute * DefaultMinuteDelayForPackageStartDate)
+		sim.Package.EndDate = validation.CalculateEndDate(sim.Package.StartDate,
+			packageInfo.Duration)
 
 		return nil
 	})
@@ -268,56 +266,6 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 		return nil, status.Errorf(codes.Internal,
 			"failed to allocate sim to subscriber. Error %s", err.Error())
 	}
-
-	// totalData is in bytes and packageInfo.DataVolume depends on pack.DataUnit
-	dataUnit := ukama.ParseDataUnitType(packageInfo.DataUnit)
-	if dataUnit == ukama.DataUnitTypeUnknown {
-		log.Errorf("Invalid data unit type (%s) for data package (%s)", packageInfo.DataUnit, packageInfo.Id)
-
-		return nil, fmt.Errorf("invalid data unit type (%s) for data package (%s)", packageInfo.DataUnit, packageInfo.Id)
-	}
-
-	dataUnitInBytes := ukama.ReturnDataUnitsInBytes(dataUnit)
-	totalData := packageInfo.DataVolume * dataUnitInBytes
-
-	firstPackage := &sims.Package{
-		PackageId:        packageId,
-		InitialData:      totalData,
-		IsCurrentlyInUse: true,
-		DefaultDuration:  packageInfo.Duration,
-		Dlbr:             packageInfo.PackageDetails.Dlbr,
-		Ulbr:             packageInfo.PackageDetails.Ulbr,
-	}
-
-	err = s.packageRepo.Add(firstPackage, func(pckg *sims.Package, tx *gorm.DB) error {
-		firstPackage.Id = uuid.NewV4()
-		firstPackage.SimId = sim.Id
-
-		firstPackage.StartDate = time.Now().UTC().Add(time.Minute * DefaultMinuteDelayForPackageStartDate)
-		firstPackage.EndDate = validation.CalculateEndDate(firstPackage.StartDate, packageInfo.Duration)
-
-		return nil
-	})
-
-	if err != nil {
-		// The sim was already committed in its own transaction above; without
-		// this, a package-add failure here would leave an orphaned sim with
-		// no package attached, since sim and package are not written
-		// atomically.
-		// The easiest fix we can do now: log but don't shadow the original
-		// error if the compensating delete also fails.
-		// TODO: See late if we can make sim and pakage persistance in the same
-		// DB transaction.
-		if delErr := s.simRepo.Delete(sim.Id, nil); delErr != nil {
-			log.Errorf("Failed to roll back sim %s after package add failure. Sim is now orphaned. Error: %v",
-				sim.Id, delErr)
-		}
-
-		return nil, status.Errorf(codes.Internal,
-			"failed to add initial package to newly allocated sim. Error %s", err.Error())
-	}
-
-	sim.Package = *firstPackage
 
 	if s.paymentClient != nil {
 		_, perr := s.paymentClient.Add(cpay.AddPaymentRequest{
@@ -1171,6 +1119,38 @@ func setSimServiceOff(sim *sims.Sim, reason sims.ServiceOffReason, simRepo sims.
 	return nil
 }
 
+func validatePlanForSim(plan *cdplan.PackageInfo, simType ukama.SimType) (uint64, error) {
+	// We validate package duration to make sure it is greater than 0 min and lesser
+	// than 1000 years
+	if err := validation.ValidatePackageDuration(plan.Duration); err != nil {
+		return 0, status.Errorf(codes.InvalidArgument, "Error: %v",
+			fmt.Errorf("invalid package duration: %w", err))
+	}
+
+	// Unlimited (zero data volume) packages are not supported yet - every
+	// package on a sim is assumed to have a finite, positive data cap.
+	if plan.DataVolume == 0 {
+		return 0, status.Error(codes.InvalidArgument,
+			"invalid package data volume: unlimited (zero data volume) packages "+
+				"are not supported")
+	}
+
+	planSimType := ukama.ParseSimType(plan.SimType)
+	if simType != planSimType {
+		return 0, status.Errorf(codes.InvalidArgument,
+			"invalid sim type: sim (%s) and package (%s)'s sim types mismatch",
+			simType, planSimType)
+	}
+
+	dataUnit := ukama.ParseDataUnitType(plan.DataUnit)
+	if dataUnit == ukama.DataUnitTypeUnknown {
+		return 0, status.Errorf(codes.InvalidArgument,
+			"invalid data unit type (%s) for data package (%s)", plan.DataUnit, plan.Id)
+	}
+
+	return plan.DataVolume * ukama.ReturnDataUnitsInBytes(dataUnit), nil
+}
+
 func addPackageForSim(ctx context.Context, simId, packageId, startDate string, allowInactivePackage bool, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
 	packageClient cdplan.PackageClient, orgName, orgId string, metricsPusher MetricsPusher, nucleusOrgClient cnuc.OrgClient,
 	nucleusUserClient cnuc.UserClient, subscriberRegistryService providers.SubscriberRegistryClientProvider, networkClient creg.NetworkClient,
@@ -1205,41 +1185,15 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string, a
 			"cannot set package to sim: data plan package is no more active within its org")
 	}
 
-	// We validate package duration to make sure it is greater than 0 min and lesser than 1000 years
-	if err := validation.ValidatePackageDuration(pkgInfo.Duration); err != nil {
-		return status.Errorf(codes.InvalidArgument, "Error: %v",
-			fmt.Errorf("invalid package duration: %w", err))
+	initialData, err := validatePlanForSim(pkgInfo, sim.Type)
+	if err != nil {
+		return err
 	}
-
-	// Unlimited (zero data volume) packages are not supported yet - every
-	// package on a sim is assumed to have a finite, positive data cap.
-	if pkgInfo.DataVolume == 0 {
-		return status.Error(codes.InvalidArgument,
-			"cannot add package to sim: unlimited (zero data volume) packages are not supported")
-	}
-
-	pkgInfoSimType := ukama.ParseSimType(pkgInfo.SimType)
-	if sim.Type != pkgInfoSimType {
-		return status.Errorf(codes.InvalidArgument,
-			"invalid sim type: sim (%s) and package (%s)'s sim types mismatch",
-			sim.Type, pkgInfoSimType.String())
-	}
-
-	// totalData is in bytes and pkgInfo.DataVolume depends on pack.DataUnit
-	dataUnit := ukama.ParseDataUnitType(pkgInfo.DataUnit)
-	if dataUnit == ukama.DataUnitTypeUnknown {
-		log.Errorf("Invalid data unit type (%s) for data package (%s)", pkgInfo.DataUnit, pkgInfo.Id)
-
-		return fmt.Errorf("invalid data unit type (%s) for data package (%s)", pkgInfo.DataUnit, pkgInfo.Id)
-	}
-
-	dataUnitInBytes := ukama.ReturnDataUnitsInBytes(dataUnit)
-	totalData := pkgInfo.DataVolume * dataUnitInBytes
 
 	pkg := &sims.Package{
 		SimId:            sim.Id,
 		PackageId:        packageUuid,
-		InitialData:      totalData,
+		InitialData:      initialData,
 		IsCurrentlyInUse: false,
 		DefaultDuration:  pkgInfo.Duration,
 		Dlbr:             pkgInfo.PackageDetails.Dlbr,

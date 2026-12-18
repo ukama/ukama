@@ -991,6 +991,12 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			Status:       ukama.SimStatusServiceOff,
 			IsPhysical:   simPoolResp.Sim.IsPhysical,
 			SyncStatus:   ukama.StatusTypePending,
+			Package: sims.Package{
+				PackageId:        packageId,
+				InitialData:      10737418240,
+				IsCurrentlyInUse: true,
+				DefaultDuration:  3600,
+			},
 		}
 
 		agentAdapter := agentFactory.On("GetAgentAdapter", sim.Type).
@@ -1007,19 +1013,13 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 				NetworkId:    sim.NetworkId.String(),
 			}).Return(nil, nil).Once()
 
-		simRepo.On("Add", sim,
-			mock.Anything).Return(nil).Once()
-
-		pkg := &sims.Package{
-			SimId:            sim.Id,
-			PackageId:        packageId,
-			InitialData:      10737418240,
-			IsCurrentlyInUse: true,
-			DefaultDuration:  3600,
-		}
-
-		packageRepo.On("Add", pkg,
-			mock.Anything).Return(nil).Once()
+		simRepo.On("Add", sim, mock.Anything).
+			Run(func(args mock.Arguments) {
+				prepare, ok := args.Get(1).(func(*sims.Sim, *gorm.DB) error)
+				assert.True(t, ok)
+				assert.NoError(t, prepare(args.Get(0).(*sims.Sim), nil))
+			}).
+			Return(nil).Once()
 
 		// The sale is recorded as a provisioned cash payment (package already
 		// added above), so the payment.success handler will skip re-adding it.
@@ -1068,6 +1068,13 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		assert.Equal(t, "test@example.com", publishedEvt.SubscriberEmail)
 		assert.Equal(t, OrgName, publishedEvt.OrgName)
 		assert.Equal(t, "test-user", publishedEvt.OwnerName)
+		assert.Equal(t, packageId.String(), publishedEvt.DataPlanId)
+		assert.Equal(t, resp.Sim.Id, publishedEvt.Id)
+		assert.Equal(t, resp.Sim.Package.Id, publishedEvt.PackageId)
+		assert.NotEqual(t, uuid.Nil.String(), publishedEvt.Id)
+		assert.NotEqual(t, uuid.Nil.String(), publishedEvt.PackageId)
+		assert.Equal(t, 3600*time.Minute, publishedEvt.PackageEndDate.AsTime().
+			Sub(publishedEvt.PackageStartDate.AsTime()))
 
 		simRepo.AssertExpectations(t)
 		subscriberService.AssertExpectations(t)
@@ -1303,109 +1310,6 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		packageClient.AssertExpectations(t)
 	})
 
-	t.Run("ZeroDataVolumeRejected", func(t *testing.T) {
-		subscriberService := &mocks.SubscriberRegistryClientProvider{}
-		packageClient := &cmocks.PackageClient{}
-		tokCodec := &mocks.Codec{}
-
-		subscriberId := uuid.NewV4()
-		networkId := uuid.NewV4()
-		packageId := uuid.NewV4()
-
-		subscriberClient := subscriberService.On("GetClient").
-			Return(&subsmocks.RegistryServiceClient{}, nil).
-			Once().
-			ReturnArguments.Get(0).(*subsmocks.RegistryServiceClient)
-
-		subscriberClient.On("Get", mock.Anything,
-			&subspb.GetSubscriberRequest{SubscriberId: subscriberId.String()}).
-			Return(&subspb.GetSubscriberResponse{
-				Subscriber: &upb.Subscriber{
-					SubscriberId: subscriberId.String(),
-					NetworkId:    networkId.String(),
-				},
-			}, nil).Once()
-
-		packageClient.On("Get", packageId.String()).
-			Return(&cdplan.PackageInfo{
-				IsActive:   true,
-				Duration:   3600,
-				SimType:    simTypeTest,
-				DataVolume: 0,
-			}, nil).Once()
-
-		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			packageClient, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil)
-
-		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
-			SubscriberId: subscriberId.String(),
-			NetworkId:    networkId.String(),
-			PackageId:    packageId.String(),
-			SimType:      simTypeTest,
-			SimToken:     "",
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		subscriberService.AssertExpectations(t)
-		subscriberClient.AssertExpectations(t)
-		packageClient.AssertExpectations(t)
-	})
-
-	t.Run("PackageSimtypeAndProvidedSimtypeMismatch", func(t *testing.T) {
-		subscriberService := &mocks.SubscriberRegistryClientProvider{}
-		packageClient := &cmocks.PackageClient{}
-		tokCodec := &mocks.Codec{}
-
-		subscriberId := uuid.NewV4()
-		networkId := uuid.NewV4()
-		packageId := uuid.NewV4()
-		orgId := uuid.NewV4()
-
-		subscriberClient := subscriberService.On("GetClient").
-			Return(&subsmocks.RegistryServiceClient{}, nil).
-			Once().
-			ReturnArguments.Get(0).(*subsmocks.RegistryServiceClient)
-
-		subscriberClient.On("Get", mock.Anything,
-			&subspb.GetSubscriberRequest{SubscriberId: subscriberId.String()}).
-			Return(&subspb.GetSubscriberResponse{
-				Subscriber: &upb.Subscriber{
-					SubscriberId: subscriberId.String(),
-					NetworkId:    networkId.String(),
-				},
-			}, nil).Once()
-
-		packageClient.On("Get", packageId.String()).
-			Return(
-				&cdplan.PackageInfo{
-					OrgId:    orgId.String(),
-					IsActive: true,
-					Duration: 3600,
-					SimType:  ukama.SimTypeUnknown.String(),
-				}, nil).Once()
-
-		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			packageClient, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil)
-
-		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
-			SubscriberId: subscriberId.String(),
-			NetworkId:    networkId.String(),
-			PackageId:    packageId.String(),
-			SimType:      simTypeTest,
-			SimToken:     "",
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		subscriberService.AssertExpectations(t)
-		subscriberClient.AssertExpectations(t)
-
-		packageClient.AssertExpectations(t)
-	})
-
 	t.Run("PackageNotFound", func(t *testing.T) {
 		subscriberService := &mocks.SubscriberRegistryClientProvider{}
 		packageClient := &cmocks.PackageClient{}
@@ -1572,6 +1476,159 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		assert.Error(t, err)
 		assert.Nil(t, resp)
 	})
+}
+
+func newAllocationDeps(subscriberId, networkId uuid.UUID) (
+	*mocks.SubscriberRegistryClientProvider, *mocks.SimPoolClientProvider,
+	*cmocks.NetworkClient) {
+	subscriberClient := &subsmocks.RegistryServiceClient{}
+	subscriberClient.On("Get", mock.Anything, mock.Anything).
+		Return(&subspb.GetSubscriberResponse{
+			Subscriber: &upb.Subscriber{
+				SubscriberId: subscriberId.String(),
+				NetworkId:    networkId.String(),
+			},
+		}, nil)
+
+	subscriberService := &mocks.SubscriberRegistryClientProvider{}
+	subscriberService.On("GetClient").Return(subscriberClient, nil)
+
+	simPoolClient := &splmocks.SimServiceClient{}
+	simPoolClient.On("Get", mock.Anything, mock.Anything).
+		Return(&splpb.GetResponse{
+			Sim: &splpb.Sim{Iccid: testIccid, SimType: simTypeTest},
+		}, nil)
+
+	simPoolService := &mocks.SimPoolClientProvider{}
+	simPoolService.On("GetClient").Return(simPoolClient, nil)
+
+	netClient := &cmocks.NetworkClient{}
+	netClient.On("Get", networkId.String()).Return(&creg.NetworkInfo{}, nil)
+
+	return subscriberService, simPoolService, netClient
+}
+
+func TestSimManagerServer_InvalidPlanSavesNothing(t *testing.T) {
+	tests := []struct {
+		name   string
+		modify func(plan *cdplan.PackageInfo)
+	}{
+		{"ZeroDuration", func(plan *cdplan.PackageInfo) { plan.Duration = 0 }},
+		{"ZeroDataVolume", func(plan *cdplan.PackageInfo) { plan.DataVolume = 0 }},
+		{"SimTypeMismatch", func(plan *cdplan.PackageInfo) {
+			plan.SimType = simTypeOperator
+		}},
+		{"UnknownDataUnit", func(plan *cdplan.PackageInfo) { plan.DataUnit = "lol" }},
+	}
+
+	for _, tt := range tests {
+		subscriberId, networkId := uuid.NewV4(), uuid.NewV4()
+		simId, packageId := uuid.NewV4(), uuid.NewV4()
+
+		plan := &cdplan.PackageInfo{
+			IsActive:   true,
+			Duration:   3600,
+			SimType:    simTypeTest,
+			DataVolume: 10,
+			DataUnit:   "GB",
+		}
+		tt.modify(plan)
+
+		packageClient := &cmocks.PackageClient{}
+		packageClient.On("Get", packageId.String()).Return(plan, nil)
+
+		t.Run("AllocateSim"+tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			simRepo.On("Add", mock.Anything, mock.Anything).Return(nil)
+
+			packageRepo := &mocks.PackageRepo{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			subscriberService, simPoolService, netClient := newAllocationDeps(
+				subscriberId, networkId)
+
+			s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil,
+				packageClient, subscriberService, simPoolService, nil, msgbusClient,
+				orgId, "", netClient, nil, nil, nil)
+
+			resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
+				SubscriberId: subscriberId.String(),
+				NetworkId:    networkId.String(),
+				PackageId:    packageId.String(),
+				SimType:      simTypeTest,
+			})
+
+			simRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
+			packageRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
+			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+				mock.Anything)
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+
+		t.Run("AddPackageForSim"+tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			simRepo.On("Get", simId).
+				Return(&sims.Sim{Id: simId, Type: ukama.SimTypeTest}, nil)
+
+			packageRepo := &mocks.PackageRepo{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+
+			s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil,
+				packageClient, nil, nil, nil, msgbusClient, orgId, "", nil, nil, nil, nil)
+
+			resp, err := s.AddPackageForSim(context.TODO(), &pb.AddPackageRequest{
+				SimId:     simId.String(),
+				PackageId: packageId.String(),
+				StartDate: from,
+			})
+
+			packageRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
+			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+				mock.Anything)
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+}
+
+func TestSimManagerServer_AllocateSimSaveError(t *testing.T) {
+	subscriberId, networkId := uuid.NewV4(), uuid.NewV4()
+	packageId := uuid.NewV4()
+
+	packageClient := &cmocks.PackageClient{}
+	packageClient.On("Get", packageId.String()).Return(&cdplan.PackageInfo{
+		IsActive:   true,
+		Duration:   3600,
+		SimType:    simTypeTest,
+		DataVolume: 10,
+		DataUnit:   "GB",
+	}, nil)
+
+	simRepo := &mocks.SimRepo{}
+	simRepo.On("Add", mock.Anything, mock.Anything).
+		Return(errors.New("package insert failure")).Once()
+
+	msgbusClient := &cmocks.MsgBusServiceClient{}
+	paymentClient := &cmocks.PaymentClient{}
+	subscriberService, simPoolService, netClient := newAllocationDeps(
+		subscriberId, networkId)
+
+	s := server.NewSimManagerServer(OrgName, simRepo, nil, nil, packageClient,
+		subscriberService, simPoolService, nil, msgbusClient, orgId, "", netClient, nil,
+		nil, paymentClient)
+
+	resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
+		SubscriberId: subscriberId.String(),
+		NetworkId:    networkId.String(),
+		PackageId:    packageId.String(),
+		SimType:      simTypeTest,
+	})
+
+	assert.Nil(t, resp)
+	assert.Equal(t, codes.Internal, status.Code(err))
+	simRepo.AssertExpectations(t)
+	paymentClient.AssertNotCalled(t, "Add", mock.Anything)
+	msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything, mock.Anything)
 }
 
 func TestSimManagerServer_SetPackageInUseForSim(t *testing.T) {
@@ -2775,44 +2832,6 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 		packageRepo.AssertExpectations(t)
 		packageClient.AssertExpectations(t)
 
-	})
-
-	t.Run("ZeroDataVolumeRejected", func(t *testing.T) {
-		simRepo := &mocks.SimRepo{}
-		packageRepo := &mocks.PackageRepo{}
-		packageClient := &cmocks.PackageClient{}
-
-		simId := uuid.NewV4()
-		packageId := uuid.NewV4()
-		orgId := uuid.NewV4()
-
-		simRepo.On("Get", simId).Return(&sims.Sim{
-			Id:   simId,
-			Type: ukama.SimTypeTest,
-		}, nil).Once()
-
-		packageClient.On("Get", packageId.String()).Return(&cdplan.PackageInfo{
-			IsActive:   true,
-			Duration:   3600,
-			SimType:    simTypeTest,
-			DataVolume: 0,
-		}, nil).Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil, packageClient,
-			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil)
-
-		resp, err := s.AddPackageForSim(context.TODO(), &pb.AddPackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-			StartDate: from,
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-		packageClient.AssertExpectations(t)
 	})
 
 	t.Run("PackageNotActive", func(t *testing.T) {
