@@ -637,7 +637,7 @@ func TestUpdateSoftware_OfflineNode(t *testing.T) {
 }
 
 func TestUpdateSoftware_NodeState(t *testing.T) {
-	for _, state := range []string{"Ready", "Operational", "operational"} {
+	for _, state := range []string{"Ready", "Operational", "operational", "Faulty"} {
 		t.Run("allowed_"+state, func(t *testing.T) {
 			sRepo := mocks.NewSoftwareRepo(t)
 			sRepo.On("List", testNodeIdNormalized, ukama.UpdateAvailable, testAppNameForUpdate).
@@ -669,7 +669,6 @@ func TestUpdateSoftware_NodeState(t *testing.T) {
 		{"Initializing", "initializing"},
 		{"Configuring", "configuring"},
 		{"Updating", "updating"},
-		{"Faulty", "faulty"},
 		{"Offboarded", "offboarded"},
 		{"", "unknown"},
 		{"not-a-state", "unknown"},

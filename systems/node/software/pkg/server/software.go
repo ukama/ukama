@@ -428,13 +428,23 @@ func (s *SoftwareServer) updatableNode(nodeID string) (*creg.NodeInfo, error) {
 	}
 
 	state := ukama.ParseNodeState(node.Status.State)
-	if state != ukama.NodeStateReady && state != ukama.NodeStateOperational {
+	if !updatableState(state) {
 		return nil, status.Errorf(codes.FailedPrecondition,
-			"node %s is not available for updates: state is %s, must be %s or %s",
-			nodeID, state, ukama.NodeStateReady, ukama.NodeStateOperational)
+			"node %s is not available for updates: state is %s, must be %s, %s or %s",
+			nodeID, state, ukama.NodeStateReady, ukama.NodeStateOperational,
+			ukama.NodeStateFaulty)
 	}
 
 	return node, nil
+}
+
+func updatableState(state ukama.NodeState) bool {
+	switch state {
+	case ukama.NodeStateReady, ukama.NodeStateOperational, ukama.NodeStateFaulty:
+		return true
+	}
+
+	return false
 }
 
 func (s *SoftwareServer) siteNodeKeys(siteID string) ([]string, error) {
