@@ -150,9 +150,8 @@ func (p *policyController) InitPolicyController() {
 			// regard for the package's own validity. RemoveProfile's actual
 			// effect is deleting the ASR profile entirely, which cascades to
 			// sim-manager terminating the whole sim - not what's wanted for
-			// "sim has been off a while". Left as a detected-but-no-action
-			// violation (still logged) until the correct behavior for this
-			// scenario is decided.
+			// "sim has been off a while". Left as a no-action violation (not
+			// logged) until the correct behavior for this scenario is decided.
 			Action: nil,
 		},
 		{
@@ -299,8 +298,6 @@ func (p *policyController) RunPolicyControl(imsi string, event bool) (error, boo
 }
 
 func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (error, bool) {
-	log.Infof("Running policy control for subscriber %s", pf.Imsi)
-
 	removed := false
 
 	for _, pt := range p.Rules {
@@ -312,7 +309,6 @@ func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (er
 
 				continue
 			}
-			log.Infof("Policy Controller found profile %s has failed to comply policy type %s", pf.Imsi, pt.Name)
 			/* if policy check failed, try the action */
 			if pt.Action != nil {
 				var err error
