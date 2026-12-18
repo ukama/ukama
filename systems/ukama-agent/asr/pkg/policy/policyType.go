@@ -27,6 +27,7 @@ type Rule struct {
 	ID     uint32 `json:"id"`
 	Check  func(pf db.Asr) bool
 	Action func(pc *policyController, pf db.Asr, event bool) (error, bool)
+	Reason ukama.PolicyViolationReason
 }
 
 /* Data Bytes available Policy */
@@ -84,8 +85,6 @@ func RemoveProfile(p *policyController, pf db.Asr, event bool) (error, bool) {
 }
 
 func NotifyDataCapExceeded(p *policyController, pf db.Asr, event bool) (error, bool) {
-	log.Infof("Data cap exceeded for subscriber %s. Notifying sim manager.", pf.Imsi)
-
 	err := p.publishPolicyViolation(pf, ukama.PolicyViolationReasonDataCapExceeded)
 	if err != nil {
 		log.Errorf("Failed to publish data cap exceeded policy violation for subscriber %s: %v", pf.Imsi, err)
@@ -95,8 +94,6 @@ func NotifyDataCapExceeded(p *policyController, pf db.Asr, event bool) (error, b
 }
 
 func NotifyPackageExpired(p *policyController, pf db.Asr, event bool) (error, bool) {
-	log.Infof("Package expired for subscriber %s. Notifying sim manager.", pf.Imsi)
-
 	err := p.publishPolicyViolation(pf, ukama.PolicyViolationReasonPackageExpired)
 	if err != nil {
 		log.Errorf("Failed to publish package expired policy violation for subscriber %s: %v", pf.Imsi, err)

@@ -41,6 +41,7 @@ type policyController struct {
 	OrgName          string
 	OrgId            string
 	reroute          string
+	violations       *violationBackoff
 }
 
 const (
@@ -96,6 +97,7 @@ func NewPolicyController(asrRepo db.AsrRecordRepo, msgB mb.MsgBusServiceClient, 
 		OrgId:            orgId,
 		reroute:          reroute,
 		period:           period,
+		violations:       newViolationBackoff(period),
 	}
 	p.InitPolicyController()
 
@@ -133,6 +135,7 @@ func (p *policyController) InitPolicyController() {
 			ID:     1,
 			Check:  DataCapCheck,
 			Action: NotifyDataCapExceeded,
+			Reason: ukama.PolicyViolationReasonDataCapExceeded,
 		},
 		{
 			Name:  "AllowedServiceTime",
@@ -155,6 +158,7 @@ func (p *policyController) InitPolicyController() {
 			ID:     3,
 			Check:  ValidityCheck,
 			Action: NotifyPackageExpired,
+			Reason: ukama.PolicyViolationReasonPackageExpired,
 		},
 	}
 }
@@ -252,6 +256,10 @@ func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action string, ob
 }
 
 func (p *policyController) publishPolicyViolation(pf db.Asr, reason ukama.PolicyViolationReason) error {
+	if !p.violations.isDue(pf, reason) {
+		return nil
+	}
+
 	log.Infof("Reporting policy violation (%s) for subscriber %s", reason, pf.Imsi)
 
 	e := &epb.PolicyViolation{
@@ -268,7 +276,14 @@ func (p *policyController) publishPolicyViolation(pf db.Asr, reason ukama.Policy
 		Reason: reason.String(),
 	}
 
-	return utils.PublishEvent(p.OrgName, "violation", "policy", e, p.msgbus)
+	err := utils.PublishEvent(p.OrgName, "violation", "policy", e, p.msgbus)
+	if err != nil {
+		return err
+	}
+
+	p.violations.recordReport(pf, reason)
+
+	return nil
 }
 
 func (p *policyController) RunPolicyControl(imsi string, event bool) (error, bool) {
@@ -292,6 +307,8 @@ func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (er
 
 			valid := pt.Check(pf)
 			if valid {
+				p.violations.reset(pf.Imsi, pt.Reason)
+
 				continue
 			}
 			log.Infof("Policy Controller found profile %s has failed to comply policy type %s", pf.Imsi, pt.Name)
@@ -399,6 +416,8 @@ func (p *policyController) doPolicyCheck() error {
 
 		return fmt.Errorf("failed to list profiles: %w", err)
 	}
+
+	p.violations.keepOnly(pf)
 
 	for _, profile := range pf {
 		_, _ = p.runPolicyControlForProfile(profile, true)
