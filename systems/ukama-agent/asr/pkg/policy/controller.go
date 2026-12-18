@@ -41,6 +41,7 @@ type policyController struct {
 	OrgName          string
 	OrgId            string
 	reroute          string
+	violations       *violationBackoff
 }
 
 const (
@@ -83,11 +84,13 @@ type MsgSubscriber struct {
 type Controller interface {
 	InitPolicyController()
 	NewPolicy(in PolicyInput) (*db.Policy, error)
-	SyncProfile(s *SimInfo, as *db.Asr, action string, object string, event bool) error
+	SyncProfile(s *SimInfo, as *db.Asr, action, object string, event bool) error
 	RunPolicyControl(imsi string, event bool) (error, bool)
 }
 
-func NewPolicyController(asrRepo db.AsrRecordRepo, msgB mb.MsgBusServiceClient, orgName string, orgId string, reroute string, period time.Duration, monitor bool) *policyController {
+func NewPolicyController(asrRepo db.AsrRecordRepo, msgB mb.MsgBusServiceClient,
+	orgName, orgId, reroute string, period time.Duration,
+	monitor bool) *policyController {
 	p := &policyController{
 		asrRepo:          asrRepo,
 		msgbus:           msgB,
@@ -96,6 +99,7 @@ func NewPolicyController(asrRepo db.AsrRecordRepo, msgB mb.MsgBusServiceClient, 
 		OrgId:            orgId,
 		reroute:          reroute,
 		period:           period,
+		violations:       newViolationBackoff(period),
 	}
 	p.InitPolicyController()
 
@@ -133,6 +137,7 @@ func (p *policyController) InitPolicyController() {
 			ID:     1,
 			Check:  DataCapCheck,
 			Action: NotifyDataCapExceeded,
+			Reason: ukama.PolicyViolationReasonDataCapExceeded,
 		},
 		{
 			Name:  "AllowedServiceTime",
@@ -145,9 +150,8 @@ func (p *policyController) InitPolicyController() {
 			// regard for the package's own validity. RemoveProfile's actual
 			// effect is deleting the ASR profile entirely, which cascades to
 			// sim-manager terminating the whole sim - not what's wanted for
-			// "sim has been off a while". Left as a detected-but-no-action
-			// violation (still logged) until the correct behavior for this
-			// scenario is decided.
+			// "sim has been off a while". Left as a no-action violation (not
+			// logged) until the correct behavior for this scenario is decided.
 			Action: nil,
 		},
 		{
@@ -155,6 +159,7 @@ func (p *policyController) InitPolicyController() {
 			ID:     3,
 			Check:  ValidityCheck,
 			Action: NotifyPackageExpired,
+			Reason: ukama.PolicyViolationReasonPackageExpired,
 		},
 	}
 }
@@ -195,7 +200,8 @@ func (p *policyController) NewPolicy(in PolicyInput) (*db.Policy, error) {
 	return &policy, nil
 }
 
-func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action string, object string, event bool) error {
+func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action, object string,
+	event bool) error {
 	log.Infof("Syncing profile for subscriber %s based on action %s", as.Imsi, action)
 
 	var httpMethod string
@@ -252,6 +258,10 @@ func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action string, ob
 }
 
 func (p *policyController) publishPolicyViolation(pf db.Asr, reason ukama.PolicyViolationReason) error {
+	if !p.violations.reserve(pf, reason) {
+		return nil
+	}
+
 	log.Infof("Reporting policy violation (%s) for subscriber %s", reason, pf.Imsi)
 
 	e := &epb.PolicyViolation{
@@ -268,7 +278,12 @@ func (p *policyController) publishPolicyViolation(pf db.Asr, reason ukama.Policy
 		Reason: reason.String(),
 	}
 
-	return utils.PublishEvent(p.OrgName, "violation", "policy", e, p.msgbus)
+	err := utils.PublishEvent(p.OrgName, "violation", "policy", e, p.msgbus)
+	if err != nil {
+		p.violations.reset(pf.Imsi, reason)
+	}
+
+	return err
 }
 
 func (p *policyController) RunPolicyControl(imsi string, event bool) (error, bool) {
@@ -283,8 +298,6 @@ func (p *policyController) RunPolicyControl(imsi string, event bool) (error, boo
 }
 
 func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (error, bool) {
-	log.Infof("Running policy control for subscriber %s", pf.Imsi)
-
 	removed := false
 
 	for _, pt := range p.Rules {
@@ -292,9 +305,10 @@ func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (er
 
 			valid := pt.Check(pf)
 			if valid {
+				p.violations.reset(pf.Imsi, pt.Reason)
+
 				continue
 			}
-			log.Infof("Policy Controller found profile %s has failed to comply policy type %s", pf.Imsi, pt.Name)
 			/* if policy check failed, try the action */
 			if pt.Action != nil {
 				var err error
@@ -318,7 +332,8 @@ func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (er
 	return nil, removed
 }
 
-func (p *policyController) syncSubscriberPolicy(method string, imsi string, network string, policy *db.Policy, isServiceOn bool) error {
+func (p *policyController) syncSubscriberPolicy(method, imsi, network string,
+	policy *db.Policy, isServiceOn bool) error {
 	log.Infof("Syncing policy for subscriber %s", imsi)
 
 	route := p.MsgBusRoutingKey.SetObject("policies").SetAction("publish").MustBuild()
@@ -399,6 +414,8 @@ func (p *policyController) doPolicyCheck() error {
 
 		return fmt.Errorf("failed to list profiles: %w", err)
 	}
+
+	p.violations.keepOnly(pf)
 
 	for _, profile := range pf {
 		_, _ = p.runPolicyControlForProfile(profile, true)
