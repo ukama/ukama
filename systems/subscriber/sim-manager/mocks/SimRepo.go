@@ -36,24 +36,6 @@ func (_m *SimRepo) Add(sim *db.Sim, nestedFunc func(*db.Sim, *gorm.DB) error) er
 	return r0
 }
 
-// Delete provides a mock function with given fields: simId, nestedFunc
-func (_m *SimRepo) Delete(simId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error {
-	ret := _m.Called(simId, nestedFunc)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Delete")
-	}
-
-	var r0 error
-	if rf, ok := ret.Get(0).(func(uuid.UUID, func(uuid.UUID, *gorm.DB) error) error); ok {
-		r0 = rf(simId, nestedFunc)
-	} else {
-		r0 = ret.Error(0)
-	}
-
-	return r0
-}
-
 // Get provides a mock function with given fields: simId
 func (_m *SimRepo) Get(simId uuid.UUID) (*db.Sim, error) {
 	ret := _m.Called(simId)
