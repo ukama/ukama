@@ -540,7 +540,6 @@ static int event_supported(const char *event) {
            ulab_streq(event, "software_update_same_version") ||
            ulab_streq(event, "add_package_to_sim") ||
            ulab_streq(event, "topup") ||
-           ulab_streq(event, "remove_package_from_sim") ||
            ulab_streq(event, "set_sim_inactive") ||
            ulab_streq(event, "set_sim_active");
 }
@@ -944,12 +943,6 @@ static int write_one_event(FILE *f, const char *event,
                 "      - type: add_package_to_sim\n"
                 "        ues: all\n"
                 "        package: pkg_002\n");
-        return ULAB_OK;
-    }
-    if (ulab_streq(event, "remove_package_from_sim")) {
-        fprintf(f,
-                "      - type: remove_package_from_sim\n"
-                "        ues: all\n");
         return ULAB_OK;
     }
     if (ulab_streq(event, "set_sim_inactive")) {

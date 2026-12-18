@@ -26,22 +26,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SimManagerService_AllocateSim_FullMethodName              = "/ukama.subscriber.sim_manager.v1.SimManagerService/AllocateSim"
-	SimManagerService_GetSim_FullMethodName                   = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetSim"
-	SimManagerService_ListSims_FullMethodName                 = "/ukama.subscriber.sim_manager.v1.SimManagerService/ListSims"
-	SimManagerService_ToggleSimServiceStatus_FullMethodName   = "/ukama.subscriber.sim_manager.v1.SimManagerService/ToggleSimServiceStatus"
-	SimManagerService_TerminateSim_FullMethodName             = "/ukama.subscriber.sim_manager.v1.SimManagerService/TerminateSim"
-	SimManagerService_GetSimsBySubscriber_FullMethodName      = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetSimsBySubscriber"
-	SimManagerService_GetSimsByNetwork_FullMethodName         = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetSimsByNetwork"
-	SimManagerService_AddPackageForSim_FullMethodName         = "/ukama.subscriber.sim_manager.v1.SimManagerService/AddPackageForSim"
-	SimManagerService_ListPackagesForSim_FullMethodName       = "/ukama.subscriber.sim_manager.v1.SimManagerService/ListPackagesForSim"
-	SimManagerService_SetPackageInUseForSim_FullMethodName    = "/ukama.subscriber.sim_manager.v1.SimManagerService/SetPackageInUseForSim"
-	SimManagerService_UnsetPackageInUseForSim_FullMethodName  = "/ukama.subscriber.sim_manager.v1.SimManagerService/UnsetPackageInUseForSim"
-	SimManagerService_MarkPackageExpiredForSim_FullMethodName = "/ukama.subscriber.sim_manager.v1.SimManagerService/MarkPackageExpiredForSim"
-	SimManagerService_RemovePackageForSim_FullMethodName      = "/ukama.subscriber.sim_manager.v1.SimManagerService/RemovePackageForSim"
-	SimManagerService_GetPackagesForSim_FullMethodName        = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetPackagesForSim"
-	SimManagerService_GenerateSimToken_FullMethodName         = "/ukama.subscriber.sim_manager.v1.SimManagerService/GenerateSimToken"
-	SimManagerService_GetUsages_FullMethodName                = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetUsages"
+	SimManagerService_AllocateSim_FullMethodName            = "/ukama.subscriber.sim_manager.v1.SimManagerService/AllocateSim"
+	SimManagerService_GetSim_FullMethodName                 = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetSim"
+	SimManagerService_ListSims_FullMethodName               = "/ukama.subscriber.sim_manager.v1.SimManagerService/ListSims"
+	SimManagerService_ToggleSimServiceStatus_FullMethodName = "/ukama.subscriber.sim_manager.v1.SimManagerService/ToggleSimServiceStatus"
+	SimManagerService_TerminateSim_FullMethodName           = "/ukama.subscriber.sim_manager.v1.SimManagerService/TerminateSim"
+	SimManagerService_GetSimsBySubscriber_FullMethodName    = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetSimsBySubscriber"
+	SimManagerService_GetSimsByNetwork_FullMethodName       = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetSimsByNetwork"
+	SimManagerService_AddPackageForSim_FullMethodName       = "/ukama.subscriber.sim_manager.v1.SimManagerService/AddPackageForSim"
+	SimManagerService_ListPackagesForSim_FullMethodName     = "/ukama.subscriber.sim_manager.v1.SimManagerService/ListPackagesForSim"
+	SimManagerService_RemovePackageForSim_FullMethodName    = "/ukama.subscriber.sim_manager.v1.SimManagerService/RemovePackageForSim"
+	SimManagerService_GetPackagesForSim_FullMethodName      = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetPackagesForSim"
+	SimManagerService_GenerateSimToken_FullMethodName       = "/ukama.subscriber.sim_manager.v1.SimManagerService/GenerateSimToken"
+	SimManagerService_GetUsages_FullMethodName              = "/ukama.subscriber.sim_manager.v1.SimManagerService/GetUsages"
 )
 
 // SimManagerServiceClient is the client API for SimManagerService service.
@@ -61,9 +58,6 @@ type SimManagerServiceClient interface {
 	// Sim package
 	AddPackageForSim(ctx context.Context, in *AddPackageRequest, opts ...grpc.CallOption) (*PackageResponse, error)
 	ListPackagesForSim(ctx context.Context, in *ListPackagesForSimRequest, opts ...grpc.CallOption) (*ListPackagesForSimResponse, error)
-	SetPackageInUseForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error)
-	UnsetPackageInUseForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error)
-	MarkPackageExpiredForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error)
 	RemovePackageForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error)
 	// Deprecated: Use pkg.server.ListPackagesForSim with simId as filtering param instead.
 	GetPackagesForSim(ctx context.Context, in *GetPackagesForSimRequest, opts ...grpc.CallOption) (*GetPackagesForSimResponse, error)
@@ -171,36 +165,6 @@ func (c *simManagerServiceClient) ListPackagesForSim(ctx context.Context, in *Li
 	return out, nil
 }
 
-func (c *simManagerServiceClient) SetPackageInUseForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(PackageResponse)
-	err := c.cc.Invoke(ctx, SimManagerService_SetPackageInUseForSim_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *simManagerServiceClient) UnsetPackageInUseForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(PackageResponse)
-	err := c.cc.Invoke(ctx, SimManagerService_UnsetPackageInUseForSim_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *simManagerServiceClient) MarkPackageExpiredForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(PackageResponse)
-	err := c.cc.Invoke(ctx, SimManagerService_MarkPackageExpiredForSim_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *simManagerServiceClient) RemovePackageForSim(ctx context.Context, in *PackageRequest, opts ...grpc.CallOption) (*PackageResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PackageResponse)
@@ -258,9 +222,6 @@ type SimManagerServiceServer interface {
 	// Sim package
 	AddPackageForSim(context.Context, *AddPackageRequest) (*PackageResponse, error)
 	ListPackagesForSim(context.Context, *ListPackagesForSimRequest) (*ListPackagesForSimResponse, error)
-	SetPackageInUseForSim(context.Context, *PackageRequest) (*PackageResponse, error)
-	UnsetPackageInUseForSim(context.Context, *PackageRequest) (*PackageResponse, error)
-	MarkPackageExpiredForSim(context.Context, *PackageRequest) (*PackageResponse, error)
 	RemovePackageForSim(context.Context, *PackageRequest) (*PackageResponse, error)
 	// Deprecated: Use pkg.server.ListPackagesForSim with simId as filtering param instead.
 	GetPackagesForSim(context.Context, *GetPackagesForSimRequest) (*GetPackagesForSimResponse, error)
@@ -304,15 +265,6 @@ func (UnimplementedSimManagerServiceServer) AddPackageForSim(context.Context, *A
 }
 func (UnimplementedSimManagerServiceServer) ListPackagesForSim(context.Context, *ListPackagesForSimRequest) (*ListPackagesForSimResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPackagesForSim not implemented")
-}
-func (UnimplementedSimManagerServiceServer) SetPackageInUseForSim(context.Context, *PackageRequest) (*PackageResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method SetPackageInUseForSim not implemented")
-}
-func (UnimplementedSimManagerServiceServer) UnsetPackageInUseForSim(context.Context, *PackageRequest) (*PackageResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method UnsetPackageInUseForSim not implemented")
-}
-func (UnimplementedSimManagerServiceServer) MarkPackageExpiredForSim(context.Context, *PackageRequest) (*PackageResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method MarkPackageExpiredForSim not implemented")
 }
 func (UnimplementedSimManagerServiceServer) RemovePackageForSim(context.Context, *PackageRequest) (*PackageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemovePackageForSim not implemented")
@@ -509,60 +461,6 @@ func _SimManagerService_ListPackagesForSim_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
-func _SimManagerService_SetPackageInUseForSim_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PackageRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SimManagerServiceServer).SetPackageInUseForSim(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SimManagerService_SetPackageInUseForSim_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SimManagerServiceServer).SetPackageInUseForSim(ctx, req.(*PackageRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _SimManagerService_UnsetPackageInUseForSim_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PackageRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SimManagerServiceServer).UnsetPackageInUseForSim(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SimManagerService_UnsetPackageInUseForSim_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SimManagerServiceServer).UnsetPackageInUseForSim(ctx, req.(*PackageRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _SimManagerService_MarkPackageExpiredForSim_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(PackageRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SimManagerServiceServer).MarkPackageExpiredForSim(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: SimManagerService_MarkPackageExpiredForSim_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SimManagerServiceServer).MarkPackageExpiredForSim(ctx, req.(*PackageRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _SimManagerService_RemovePackageForSim_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PackageRequest)
 	if err := dec(in); err != nil {
@@ -677,18 +575,6 @@ var SimManagerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPackagesForSim",
 			Handler:    _SimManagerService_ListPackagesForSim_Handler,
-		},
-		{
-			MethodName: "SetPackageInUseForSim",
-			Handler:    _SimManagerService_SetPackageInUseForSim_Handler,
-		},
-		{
-			MethodName: "UnsetPackageInUseForSim",
-			Handler:    _SimManagerService_UnsetPackageInUseForSim_Handler,
-		},
-		{
-			MethodName: "MarkPackageExpiredForSim",
-			Handler:    _SimManagerService_MarkPackageExpiredForSim_Handler,
 		},
 		{
 			MethodName: "RemovePackageForSim",

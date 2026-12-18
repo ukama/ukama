@@ -139,10 +139,6 @@ type AllocateSimReq struct {
 	TrafficPolicy uint32 `json:"traffic_policy"`
 }
 
-type SetPackageInUseForSimReq struct {
-	SimId     string `example:"{{SimUUID}}" path:"sim_id" validate:"required"`
-	PackageId string `example:"{{PackageUUID}}" path:"package_id" validate:"required"`
-}
 type SimReq struct {
 	SimId string `example:"{{SimUUID}}" form:"sim_id" json:"sim_id" path:"sim_id" binding:"required" validate:"required"`
 }

@@ -659,27 +659,6 @@ func TestRouter_SimManager(t *testing.T) {
 		csm.AssertExpectations(t)
 	})
 
-	t.Run("setPackageInUseForSim", func(t *testing.T) {
-
-		w := httptest.NewRecorder()
-		req, err := http.NewRequest("PATCH", "/v1/sim/"+sim.Id+"/package/"+sim.Package.Id,
-			nil)
-		assert.NoError(t, err)
-
-		preq := &smPb.PackageRequest{
-			SimId:     sim.Id,
-			PackageId: sim.Package.Id,
-		}
-
-		csm.On("SetPackageInUseForSim", mock.Anything, preq).Return(&smPb.PackageResponse{}, nil)
-
-		r.ServeHTTP(w, req)
-
-		// assert
-		assert.Equal(t, http.StatusOK, w.Code)
-		csm.AssertExpectations(t)
-	})
-
 	t.Run("removePkgForSim", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("DELETE", "/v1/sim/"+sim.Id+"/package/"+sim.Package.Id,

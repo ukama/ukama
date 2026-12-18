@@ -9,6 +9,8 @@
 package db
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -17,6 +19,8 @@ import (
 
 	log "github.com/sirupsen/logrus"
 )
+
+var ErrPackageInUse = errors.New("package is currently in use")
 
 type PackageRepo interface {
 	Add(pkg *Package, nestedFunc func(*Package, *gorm.DB) error) error
@@ -188,9 +192,19 @@ func (p *packageRepo) Update(packageIds []uuid.UUID, pkg *Package, nestedFunc fu
 
 func (p *packageRepo) Delete(packageId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error {
 	err := p.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
-		result := tx.Where("id=?", packageId).Delete(&Package{})
+		result := tx.Where("id = ? AND is_currently_in_use = ?", packageId, false).
+			Delete(&Package{})
 		if result.Error != nil {
 			return result.Error
+		}
+
+		if result.RowsAffected == 0 {
+			err := tx.Select("id").Take(&Package{}, "id = ?", packageId).Error
+			if err != nil {
+				return err
+			}
+
+			return ErrPackageInUse
 		}
 
 		if nestedFunc != nil {

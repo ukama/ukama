@@ -87,11 +87,16 @@ case "$MODE" in
             "http://${MEDIA_IP}:${HTTP_PORT}/"
         ;;
     iperf)
+        IPERF=(iperf3)
+        if [[ -n "${IPERF_TIMEOUT_SEC:-}" ]]; then
+            IPERF=(timeout "$IPERF_TIMEOUT_SEC" iperf3)
+        fi
+
         if [[ -n "$MB" ]]; then
-            podman exec "ue-${IMSI}" iperf3 --forceflush -c "$MEDIA_IP" \
+            podman exec "ue-${IMSI}" "${IPERF[@]}" --forceflush -c "$MEDIA_IP" \
                 -p "$IPERF_PORT" -n "${MB}M"
         else
-            podman exec "ue-${IMSI}" iperf3 --forceflush -c "$MEDIA_IP" \
+            podman exec "ue-${IMSI}" "${IPERF[@]}" --forceflush -c "$MEDIA_IP" \
                 -p "$IPERF_PORT" -t "${IPERF_TIME:-10}"
         fi
         ;;

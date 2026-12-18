@@ -27,11 +27,3 @@ actions:
     blocked_from: [deactivated, released]
     checks: [backend_count, list_contains]
     priority: p1
-  - name: remove_package
-    event: remove_package_from_sim
-    from: [active]
-    to: inactive
-    blocked_from: [deactivated, released]
-    checks: [backend_count, list_contains, status_equals]
-    runtime: traffic_blocked
-    priority: p1

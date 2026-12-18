@@ -197,19 +197,6 @@ class SimApi extends BaseRESTDataSource {
     );
   };
 
-  unsetPackageInUseForSim = async (
-    baseURL: string,
-    req: RemovePackageFormSimInputDto
-  ): Promise<RemovePackageFromSimResDto> => {
-    this.baseURL = baseURL;
-    this.logger.debug(
-      `UnsetPackageInUseForSim [PATCH]: ${baseURL}/${VERSION}/${SIM}/${req.simId}/package/${req.packageId}/inuse`
-    );
-    return this.patch(
-      `/${VERSION}/${SIM}/${req.simId}/package/${req.packageId}/inuse`
-    ).then(res => res);
-  };
-
   deleteSim = async (
     baseURL: string,
     req: DeleteSimInputDto

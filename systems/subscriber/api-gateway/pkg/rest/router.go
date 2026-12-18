@@ -77,8 +77,6 @@ type simManager interface {
 	TerminateSim(simId string) (*simMangPb.TerminateSimResponse, error)
 	ListPackagesForSim(simId, dataPlanId, fromStartDate, toStartDate, fromEndDate,
 		toEndDate string, isCurrentlyInUse, isExpired, sort bool, count uint32) (*simMangPb.ListPackagesForSimResponse, error)
-	SetPackageInUseForSim(req *simMangPb.PackageRequest) (*simMangPb.PackageResponse, error)
-	UnsetPackageInUseForSim(req *simMangPb.PackageRequest) (*simMangPb.PackageResponse, error)
 	GetUsages(iccid, simType, cdrType, from, to, region string) (*simMangPb.UsageResponse, error)
 	GetPackagesForSim(simId string) (*simMangPb.GetPackagesForSimResponse, error)
 	GetSimToken(iccid string) (*simMangPb.SimTokenResponse, error)
@@ -207,8 +205,6 @@ func (r *Router) init(f func(*gin.Context, string) error) {
 		sim.DELETE(simIdKey, formatDoc("Terminate a given SIM", ""), tonic.Handler(r.terminateSim, http.StatusOK))
 		sim.GET(simIdKey+"/package", formatDoc("Get packages for a given SIM", ""), tonic.Handler(r.listPackagesForSim, http.StatusOK))
 		sim.POST(simIdKey+"/package", formatDoc("Add a new package to the given SIM", ""), tonic.Handler(r.addPackageForSim, http.StatusCreated))
-		sim.PATCH(simIdKey+"/package/:package_id", formatDoc("Set in-use package for a given SIM", ""), tonic.Handler(r.setPackageInUseForSim, http.StatusOK))
-		sim.PATCH(simIdKey+"/package/:package_id/inuse", formatDoc("remove in-use package for a given SIM", ""), tonic.Handler(r.unsetPackageInUseForSim, http.StatusOK))
 		sim.DELETE(simIdKey+"/package/:package_id", formatDoc("Delete a package from a given SIM", ""), tonic.Handler(r.removePkgForSim, http.StatusOK))
 
 		// Deprecated: Use GET /v1/sim with subscriberId as query param instead.
@@ -410,14 +406,6 @@ func (r *Router) postPkgForSim(c *gin.Context, req *PostPkgToSimReq) error {
 	return nil
 }
 
-func (r *Router) unsetPackageInUseForSim(c *gin.Context, req *RemovePkgFromSimReq) (*simMangPb.PackageResponse, error) {
-	payload := simMangPb.PackageRequest{
-		SimId:     req.SimId,
-		PackageId: req.PackageId,
-	}
-	return r.clients.sm.UnsetPackageInUseForSim(&payload)
-}
-
 func (r *Router) listPackagesForSim(c *gin.Context, req *ListPackagesForSimReq) (*simMangPb.ListPackagesForSimResponse, error) {
 	return r.clients.sm.ListPackagesForSim(req.SimId, req.DataPlanId, req.FromStartDate, req.ToStartDate, req.FromEndDate,
 		req.ToEndDate, req.IsCurrentlyInUse, req.IsExpired, req.Sort, req.Count)
@@ -426,15 +414,6 @@ func (r *Router) listPackagesForSim(c *gin.Context, req *ListPackagesForSimReq) 
 // Deprecated: Use pkg.rest.Router.listPackagesForSim instead.
 func (r *Router) getPackagesForSim(c *gin.Context, req *SimReq) (*simMangPb.GetPackagesForSimResponse, error) {
 	return r.clients.sm.GetPackagesForSim(req.SimId)
-}
-
-func (r *Router) setPackageInUseForSim(c *gin.Context, req *SetPackageInUseForSimReq) (*simMangPb.PackageResponse, error) {
-	payload := simMangPb.PackageRequest{
-		SimId:     req.SimId,
-		PackageId: req.PackageId,
-	}
-
-	return r.clients.sm.SetPackageInUseForSim(&payload)
 }
 
 func (r *Router) removePkgForSim(c *gin.Context, req *RemovePkgFromSimReq) (*simMangPb.PackageResponse, error) {

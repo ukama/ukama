@@ -9,13 +9,6 @@ actions:
     blocked_from: [archived, deactivated]
     checks: [backend_count, list_contains]
     priority: p1
-  - name: remove_from_sim
-    event: remove_package_from_sim
-    from: [active]
-    to: active
-    blocked_from: [draft]
-    checks: [backend_count, list_contains]
-    priority: p1
   - name: read
     event: check
     from: [active]

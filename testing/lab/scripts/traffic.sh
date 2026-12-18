@@ -79,6 +79,7 @@ podman exec "$UE_CONTAINER" ip route get "$MEDIA_IP" || true
 echo "traffic ue=$UE_KEY imsi=$IMSI mb=$AMOUNT_MB media=$MEDIA_IP"
 if timeout -k 5s "${ATTEMPT_TIMEOUT_SEC}s" \
     env MEDIA_IP="$MEDIA_IP" HTTP_PORT=8080 IPERF_PORT=5201 \
+    IPERF_TIMEOUT_SEC="$ATTEMPT_TIMEOUT_SEC" \
     "$UE_DIR/scripts/traffic-ue.sh" --imsi "$IMSI" --mode iperf \
     --mb "$AMOUNT_MB"; then
     :
