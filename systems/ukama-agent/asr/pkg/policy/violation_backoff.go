@@ -43,24 +43,20 @@ func newViolationBackoff(checkPeriod time.Duration) *violationBackoff {
 	}
 }
 
-func (b *violationBackoff) isDue(pf db.Asr, reason ukama.PolicyViolationReason) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	last, ok := b.reports[violationKey{pf.Imsi, reason}]
-
-	return !ok || last.simPackageId != pf.SimPackageId || !time.Now().Before(last.nextAt)
-}
-
-func (b *violationBackoff) recordReport(pf db.Asr, reason ukama.PolicyViolationReason) {
+func (b *violationBackoff) reserve(pf db.Asr, reason ukama.PolicyViolationReason) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	key := violationKey{pf.Imsi, reason}
+	now := time.Now()
 	delay := b.checkPeriod
 
 	last, ok := b.reports[key]
 	if ok && last.simPackageId == pf.SimPackageId {
+		if now.Before(last.nextAt) {
+			return false
+		}
+
 		delay = min(last.delay*2, maxViolationRetryDelay)
 	}
 
@@ -69,8 +65,10 @@ func (b *violationBackoff) recordReport(pf db.Asr, reason ukama.PolicyViolationR
 	b.reports[key] = violationReport{
 		simPackageId: pf.SimPackageId,
 		delay:        delay,
-		nextAt:       time.Now().Add(delay - tickTolerance),
+		nextAt:       now.Add(delay - tickTolerance),
 	}
+
+	return true
 }
 
 func (b *violationBackoff) reset(imsi string, reason ukama.PolicyViolationReason) {

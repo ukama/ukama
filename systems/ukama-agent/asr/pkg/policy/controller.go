@@ -84,11 +84,13 @@ type MsgSubscriber struct {
 type Controller interface {
 	InitPolicyController()
 	NewPolicy(in PolicyInput) (*db.Policy, error)
-	SyncProfile(s *SimInfo, as *db.Asr, action string, object string, event bool) error
+	SyncProfile(s *SimInfo, as *db.Asr, action, object string, event bool) error
 	RunPolicyControl(imsi string, event bool) (error, bool)
 }
 
-func NewPolicyController(asrRepo db.AsrRecordRepo, msgB mb.MsgBusServiceClient, orgName string, orgId string, reroute string, period time.Duration, monitor bool) *policyController {
+func NewPolicyController(asrRepo db.AsrRecordRepo, msgB mb.MsgBusServiceClient,
+	orgName, orgId, reroute string, period time.Duration,
+	monitor bool) *policyController {
 	p := &policyController{
 		asrRepo:          asrRepo,
 		msgbus:           msgB,
@@ -199,7 +201,8 @@ func (p *policyController) NewPolicy(in PolicyInput) (*db.Policy, error) {
 	return &policy, nil
 }
 
-func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action string, object string, event bool) error {
+func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action, object string,
+	event bool) error {
 	log.Infof("Syncing profile for subscriber %s based on action %s", as.Imsi, action)
 
 	var httpMethod string
@@ -256,7 +259,7 @@ func (p *policyController) SyncProfile(s *SimInfo, as *db.Asr, action string, ob
 }
 
 func (p *policyController) publishPolicyViolation(pf db.Asr, reason ukama.PolicyViolationReason) error {
-	if !p.violations.isDue(pf, reason) {
+	if !p.violations.reserve(pf, reason) {
 		return nil
 	}
 
@@ -278,12 +281,10 @@ func (p *policyController) publishPolicyViolation(pf db.Asr, reason ukama.Policy
 
 	err := utils.PublishEvent(p.OrgName, "violation", "policy", e, p.msgbus)
 	if err != nil {
-		return err
+		p.violations.reset(pf.Imsi, reason)
 	}
 
-	p.violations.recordReport(pf, reason)
-
-	return nil
+	return err
 }
 
 func (p *policyController) RunPolicyControl(imsi string, event bool) (error, bool) {
@@ -335,7 +336,8 @@ func (p *policyController) runPolicyControlForProfile(pf db.Asr, event bool) (er
 	return nil, removed
 }
 
-func (p *policyController) syncSubscriberPolicy(method string, imsi string, network string, policy *db.Policy, isServiceOn bool) error {
+func (p *policyController) syncSubscriberPolicy(method, imsi, network string,
+	policy *db.Policy, isServiceOn bool) error {
 	log.Infof("Syncing policy for subscriber %s", imsi)
 
 	route := p.MsgBusRoutingKey.SetObject("policies").SetAction("publish").MustBuild()

@@ -10,6 +10,7 @@ package policy_test
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -175,4 +176,34 @@ func TestController_ViolationReports(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestController_SimultaneousChecksReportOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const callers = 20
+
+		profile := newProfile(uuid.NewV4(), true, false)
+
+		asrRepo := &mocks.AsrRecordRepo{}
+		asrRepo.On("GetByImsi", Imsi).Return(&profile, nil)
+
+		mbC := &cmocks.MsgBusServiceClient{}
+		mbC.On("PublishRequest", violationRoute, mock.Anything).After(time.Second).
+			Return(nil)
+
+		pc := ip.NewPolicyController(asrRepo, mbC, OrgName, OrgId, Reroute, checkPeriod,
+			false)
+
+		var wg sync.WaitGroup
+		for range callers {
+			wg.Go(func() {
+				err, _ := pc.RunPolicyControl(Imsi, true)
+				assert.NoError(t, err)
+			})
+		}
+
+		wg.Wait()
+
+		mbC.AssertNumberOfCalls(t, "PublishRequest", 1)
+	})
 }
