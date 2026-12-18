@@ -503,18 +503,20 @@ func resultEvent(op *db.Operation, audit db.OperationAudit) (string,
 	switch op.Status {
 	case db.OperationSuccess:
 		return "completed", &epb.OperationCompletedEvent{OperationId: id,
-			FencingToken: token, ResourceKey: key, CompletedAt: at, Actor: audit.Actor}
+			FencingToken: token, ResourceKey: key, CompletedAt: at, Actor: audit.Actor,
+			Type: op.Type}
 	case db.OperationFailed:
 		return "failed", &epb.OperationFailedEvent{OperationId: id, FencingToken: token,
-			ResourceKey: key, Reason: op.Error, FailedAt: at, Actor: audit.Actor}
+			ResourceKey: key, Reason: op.Error, FailedAt: at, Actor: audit.Actor,
+			Type: op.Type}
 	case db.OperationTimeout:
 		return "timeout", &epb.OperationTimedOutEvent{OperationId: id,
 			FencingToken: token, ResourceKey: key, Reason: op.Error, TimedOutAt: at,
-			Actor: audit.Actor}
+			Actor: audit.Actor, Type: op.Type}
 	case db.OperationCancelled:
 		return "cancelled", &epb.OperationCancelledEvent{OperationId: id,
 			FencingToken: token, ResourceKey: key, Reason: op.Error, CancelledAt: at,
-			Actor: audit.Actor}
+			Actor: audit.Actor, Type: op.Type}
 	}
 	return "", nil
 }

@@ -1569,6 +1569,7 @@ func TestResultPublisher(t *testing.T) {
 			assert.Equal(t, []string{msgbus.PrepareRoute(orgName,
 				tc.route)}, bus.routes)
 			tc.check(t, bus.msgs[0])
+			assert.Equal(t, o.Type, bus.msgs[0].(interface{ GetType() string }).GetType())
 		})
 	}
 

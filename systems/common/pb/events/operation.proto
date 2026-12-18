@@ -20,6 +20,7 @@ message OperationCompletedEvent {
   string resourceKey = 3;
   google.protobuf.Timestamp completedAt = 4;
   string actor = 5;
+  string type = 6;
 }
 
 message OperationFailedEvent {
@@ -29,6 +30,7 @@ message OperationFailedEvent {
   string reason = 4;
   google.protobuf.Timestamp failedAt = 5;
   string actor = 6;
+  string type = 7;
 }
 
 message OperationTimedOutEvent {
@@ -38,6 +40,7 @@ message OperationTimedOutEvent {
   string reason = 4;
   google.protobuf.Timestamp timedOutAt = 5;
   string actor = 6;
+  string type = 7;
 }
 
 message OperationCancelledEvent {
@@ -47,6 +50,7 @@ message OperationCancelledEvent {
   string reason = 4;
   google.protobuf.Timestamp cancelledAt = 5;
   string actor = 6;
+  string type = 7;
 }
 
 message IntentSatisfiedEvent {

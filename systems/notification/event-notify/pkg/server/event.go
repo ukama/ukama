@@ -24,6 +24,7 @@ import (
 	notif "github.com/ukama/ukama/systems/common/notification"
 	cpb "github.com/ukama/ukama/systems/common/pb/events"
 	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
+	copr "github.com/ukama/ukama/systems/common/rest/client/operation"
 	csub "github.com/ukama/ukama/systems/common/rest/client/subscriber"
 )
 
@@ -437,6 +438,36 @@ func (es *EventToNotifyEventServer) EventNotification(ctx context.Context,
 			return nil, err
 		}
 		return handleEventOperationCancelled(es, msg, &c)
+
+	case msgbus.PrepareRoute(es.orgName,
+		evt.EventRoutingKey[evt.EventSoftwareReleasePromoted]):
+		c := evt.EventToEventConfig[evt.EventSoftwareReleasePromoted]
+		msg, err := cpb.UnmarshalProtoEvent[epb.SoftwareReleasePromotedEvent](e.Msg)
+		if err != nil {
+			log.Errorf("Failed to unmarshal %s event: %v", c.Name, err)
+			return nil, err
+		}
+		return handleEventSoftwareReleasePromoted(es, msg, &c)
+
+	case msgbus.PrepareRoute(es.orgName,
+		evt.EventRoutingKey[evt.EventSoftwareUpdateCompleted]):
+		c := evt.EventToEventConfig[evt.EventSoftwareUpdateCompleted]
+		msg, err := cpb.UnmarshalProtoEvent[epb.SoftwareUpdateResultEvent](e.Msg)
+		if err != nil {
+			log.Errorf("Failed to unmarshal %s event: %v", c.Name, err)
+			return nil, err
+		}
+		return handleEventSoftwareUpdateResult(es, msg, &c)
+
+	case msgbus.PrepareRoute(es.orgName,
+		evt.EventRoutingKey[evt.EventSoftwareUpdateFailed]):
+		c := evt.EventToEventConfig[evt.EventSoftwareUpdateFailed]
+		msg, err := cpb.UnmarshalProtoEvent[epb.SoftwareUpdateResultEvent](e.Msg)
+		if err != nil {
+			log.Errorf("Failed to unmarshal %s event: %v", c.Name, err)
+			return nil, err
+		}
+		return handleEventSoftwareUpdateResult(es, msg, &c)
 
 	case msgbus.PrepareRoute(es.orgName, evt.EventRoutingKey[evt.EventInvoiceGenerate]):
 		c := evt.EventToEventConfig[evt.EventInvoiceGenerate]
@@ -930,6 +961,9 @@ func handleEventPaymentSuccess(es *EventToNotifyEventServer, msg *epb.Payment,
 
 func handleEventOperationCompleted(es *EventToNotifyEventServer,
 	msg *epb.OperationCompletedEvent, c *evt.EventConfig) (*epb.EventResponse, error) {
+	if hasOwnNotification(msg.Type) {
+		return &epb.EventResponse{}, nil
+	}
 	jmsg, err := json.Marshal(msg)
 	if err != nil {
 		log.Errorf("Failed to marshal message for %s to JSON. Error %+v", c.Name, err)
@@ -940,6 +974,9 @@ func handleEventOperationCompleted(es *EventToNotifyEventServer,
 
 func handleEventOperationFailed(es *EventToNotifyEventServer,
 	msg *epb.OperationFailedEvent, c *evt.EventConfig) (*epb.EventResponse, error) {
+	if hasOwnNotification(msg.Type) {
+		return &epb.EventResponse{}, nil
+	}
 	jmsg, err := json.Marshal(msg)
 	if err != nil {
 		log.Errorf("Failed to marshal message for %s to JSON. Error %+v", c.Name, err)
@@ -950,6 +987,9 @@ func handleEventOperationFailed(es *EventToNotifyEventServer,
 
 func handleEventOperationTimedOut(es *EventToNotifyEventServer,
 	msg *epb.OperationTimedOutEvent, c *evt.EventConfig) (*epb.EventResponse, error) {
+	if hasOwnNotification(msg.Type) {
+		return &epb.EventResponse{}, nil
+	}
 	jmsg, err := json.Marshal(msg)
 	if err != nil {
 		log.Errorf("Failed to marshal message for %s to JSON. Error %+v", c.Name, err)
@@ -960,12 +1000,75 @@ func handleEventOperationTimedOut(es *EventToNotifyEventServer,
 
 func handleEventOperationCancelled(es *EventToNotifyEventServer,
 	msg *epb.OperationCancelledEvent, c *evt.EventConfig) (*epb.EventResponse, error) {
+	if hasOwnNotification(msg.Type) {
+		return &epb.EventResponse{}, nil
+	}
 	jmsg, err := json.Marshal(msg)
 	if err != nil {
 		log.Errorf("Failed to marshal message for %s to JSON. Error %+v", c.Name, err)
 		return nil, err
 	}
 	return es.processEvent(c, es.orgId, "", "", "", "", jmsg, msg.OperationId)
+}
+
+// Software updates report their result through the software update events.
+func hasOwnNotification(operationType string) bool {
+	return operationType == copr.TypeUpdateSoftware
+}
+
+func nodeIdSuffix(nodeId string) string {
+	if len(nodeId) > 6 {
+		return nodeId[len(nodeId)-6:]
+	}
+	return nodeId
+}
+
+func handleEventSoftwareReleasePromoted(es *EventToNotifyEventServer,
+	msg *epb.SoftwareReleasePromotedEvent, c *evt.EventConfig) (*epb.EventResponse,
+	error) {
+	if msg.NodeCount == 0 {
+		log.Infof("No node needs %s %s, skipping notification", msg.Name, msg.Version)
+		return &epb.EventResponse{}, nil
+	}
+
+	jmsg, err := json.Marshal(msg)
+	if err != nil {
+		log.Errorf("Failed to marshal message for %s to JSON. Error %+v", c.Name, err)
+		return nil, err
+	}
+
+	nodes := "nodes"
+	if msg.NodeCount == 1 {
+		nodes = "node"
+	}
+
+	dynamicConfig := *c
+	dynamicConfig.Title = fmt.Sprintf("%s %s is available", msg.Name, msg.Version)
+	dynamicConfig.Description = fmt.Sprintf("Update available for %d %s", msg.NodeCount,
+		nodes)
+
+	return es.processEvent(&dynamicConfig, es.orgId, "", "", "", "", jmsg, msg.Name)
+}
+
+func handleEventSoftwareUpdateResult(es *EventToNotifyEventServer,
+	msg *epb.SoftwareUpdateResultEvent, c *evt.EventConfig) (*epb.EventResponse, error) {
+	jmsg, err := json.Marshal(msg)
+	if err != nil {
+		log.Errorf("Failed to marshal message for %s to JSON. Error %+v", c.Name, err)
+		return nil, err
+	}
+
+	dynamicConfig := *c
+	if c.Key == evt.EventSoftwareUpdateFailed {
+		dynamicConfig.Title = fmt.Sprintf("Node %s: %s update failed",
+			nodeIdSuffix(msg.NodeId), msg.Name)
+	} else {
+		dynamicConfig.Title = fmt.Sprintf("Node %s: %s updated to %s",
+			nodeIdSuffix(msg.NodeId), msg.Name, msg.Version)
+	}
+
+	return es.processEvent(&dynamicConfig, es.orgId, "", msg.NodeId, "", "", jmsg,
+		msg.NodeId)
 }
 
 func handleEventPaymentFailed(es *EventToNotifyEventServer, msg *epb.Payment,

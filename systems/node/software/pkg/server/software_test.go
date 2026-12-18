@@ -59,6 +59,10 @@ const (
 	testStarterPath      = "/starter/v1/update"
 	testSoftwareRoute    = "request.cloud.local.test-org.node.software.nodefeeder.publish"
 	testTarget           = "test-org...uk-sa2156-hnode-a1-xxxx"
+
+	testReleasePromotedRoute = "event.cloud.local.testorg.node.software.release.promoted"
+	testUpdateCompletedRoute = "event.cloud.local.testorg.node.software.update.completed"
+	testUpdateFailedRoute    = "event.cloud.local.testorg.node.software.update.failed"
 )
 
 const errMsgDB = "db error"
@@ -961,6 +965,8 @@ func TestSoftwarePromotionDuringUpdate(t *testing.T) {
 	sRepo := mocks.NewSoftwareRepo(t)
 	// SetDesiredForApp skips UpdateInProgress rows in SQL, so this row is not touched.
 	sRepo.On("SetDesiredForApp", sw.AppName, next).Return(int64(0), nil).Once()
+	sRepo.On("List", "", ukama.UpdateAvailable, sw.AppName).
+		Return([]*db.Software{}, nil).Once()
 	sRepo.On("Get", sw.Id).Return(*sw, nil).Once()
 	var saved db.Software
 	sRepo.On("Update", mock.Anything).Run(func(args mock.Arguments) {
@@ -975,8 +981,14 @@ func TestSoftwarePromotionDuringUpdate(t *testing.T) {
 	releases.On("GetDesired", sw.AppName, "app").
 		Return(&db.AppDesiredRelease{DesiredVersion: next}, nil).Once()
 
-	s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t),
-		mbmocks.NewMsgBusServiceClient(t))
+	msgBus := mbmocks.NewMsgBusServiceClient(t)
+	msgBus.On("PublishRequest", testReleasePromotedRoute, mock.Anything).Return(nil).Once()
+	msgBus.On("PublishRequest", testUpdateCompletedRoute,
+		mock.MatchedBy(func(e *epb.SoftwareUpdateResultEvent) bool {
+			return e.NodeId == sw.NodeId && e.Name == sw.AppName && e.Version == target
+		})).Return(nil).Once()
+
+	s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t), msgBus)
 	s.releaseRepo = releases
 	s.healthClient = softwareStatusHealthProvider{client: &softwareStatusHealth{
 		app: &healthpb.App{Name: sw.AppName, Version: target, Status: "Active"},
@@ -1124,4 +1136,100 @@ func TestPersistSoftwareStatusStopsWhenRecordDeleted(t *testing.T) {
 	assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, "",
 		ukama.UpdateFailed, "update result"))
 	sRepo.AssertNotCalled(t, "Update", mock.Anything)
+}
+
+func TestPromoteReleasePublishesPendingNodes(t *testing.T) {
+	const next = "1.2.4-accdefgh"
+
+	newServer := func(t *testing.T, sRepo *mocks.SoftwareRepo,
+		msgBus *mbmocks.MsgBusServiceClient) *SoftwareServer {
+		sRepo.On("SetDesiredForApp", testAppNameForUpdate, next).Return(int64(3), nil).Once()
+		releases := mocks.NewReleaseRepo(t)
+		releases.On("Upsert", mock.Anything).Return(nil).Once()
+		releases.On("SetDesired", mock.Anything).Return(nil).Once()
+		s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t), msgBus)
+		s.releaseRepo = releases
+		return s
+	}
+	promote := func(s *SoftwareServer) error {
+		_, err := s.PromoteRelease(context.Background(),
+			&pb.PromoteReleaseRequest{Name: testAppNameForUpdate, Version: next})
+		return err
+	}
+
+	t.Run("CountsEachNodeOnce", func(t *testing.T) {
+		sRepo := mocks.NewSoftwareRepo(t)
+		sRepo.On("List", "", ukama.UpdateAvailable, testAppNameForUpdate).
+			Return([]*db.Software{{NodeId: "node-a"}, {NodeId: "node-b"},
+				{NodeId: "node-a"}}, nil).Once()
+		msgBus := mbmocks.NewMsgBusServiceClient(t)
+		msgBus.On("PublishRequest", testReleasePromotedRoute,
+			mock.MatchedBy(func(e *epb.SoftwareReleasePromotedEvent) bool {
+				return e.Name == testAppNameForUpdate && e.Type == "app" &&
+					e.Version == next && e.NodeCount == 2
+			})).Return(nil).Once()
+
+		require.NoError(t, promote(newServer(t, sRepo, msgBus)))
+	})
+
+	t.Run("PublishFailureKeepsPromotion", func(t *testing.T) {
+		sRepo := mocks.NewSoftwareRepo(t)
+		sRepo.On("List", "", ukama.UpdateAvailable, testAppNameForUpdate).
+			Return([]*db.Software{{NodeId: "node-a"}}, nil).Once()
+		msgBus := mbmocks.NewMsgBusServiceClient(t)
+		msgBus.On("PublishRequest", testReleasePromotedRoute, mock.Anything).
+			Return(errors.New("bus down")).Once()
+
+		require.NoError(t, promote(newServer(t, sRepo, msgBus)))
+	})
+
+	t.Run("CountFailureSkipsEvent", func(t *testing.T) {
+		sRepo := mocks.NewSoftwareRepo(t)
+		sRepo.On("List", "", ukama.UpdateAvailable, testAppNameForUpdate).
+			Return(nil, errors.New(errMsgDB)).Once()
+
+		require.NoError(t, promote(newServer(t, sRepo, mbmocks.NewMsgBusServiceClient(t))))
+	})
+}
+
+func TestPersistSoftwareStatusPublishesResult(t *testing.T) {
+	const target = "1.2.3-accdefgh"
+	for name, tc := range map[string]struct {
+		outcome ukama.SoftwareStatusType
+		route   string
+	}{
+		"Completed": {ukama.UpToDate, testUpdateCompletedRoute},
+		"Failed":    {ukama.UpdateFailed, testUpdateFailedRoute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sw := dbSoftwareFixture()
+			sw.DesiredVersion = target
+			sw.Status = ukama.UpdateInProgress
+			sRepo := mocks.NewSoftwareRepo(t)
+			sRepo.On("Get", sw.Id).Return(*sw, nil).Once()
+			sRepo.On("Update", mock.Anything).Return(nil).Once()
+			msgBus := mbmocks.NewMsgBusServiceClient(t)
+			msgBus.On("PublishRequest", tc.route,
+				mock.MatchedBy(func(e *epb.SoftwareUpdateResultEvent) bool {
+					return e.NodeId == sw.NodeId && e.Name == sw.AppName && e.Version == target
+				})).Return(errors.New("bus down")).Once()
+			s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t), msgBus)
+
+			// A lost event must not make the watcher repeat the status write.
+			assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, target,
+				tc.outcome, "update result"))
+		})
+	}
+
+	t.Run("SaveFailurePublishesNothing", func(t *testing.T) {
+		sw := dbSoftwareFixture()
+		sRepo := mocks.NewSoftwareRepo(t)
+		sRepo.On("Get", sw.Id).Return(*sw, nil).Once()
+		sRepo.On("Update", mock.Anything).Return(errors.New(errMsgDB)).Once()
+		s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t),
+			mbmocks.NewMsgBusServiceClient(t))
+
+		assert.False(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, target,
+			ukama.UpdateFailed, "update result"))
+	})
 }

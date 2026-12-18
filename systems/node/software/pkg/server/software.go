@@ -36,6 +36,7 @@ import (
 	"github.com/ukama/ukama/systems/node/software/providers"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"gorm.io/gorm"
 )
 
@@ -213,12 +214,57 @@ func (s *SoftwareServer) PromoteRelease(ctx context.Context,
 	}
 
 	s.recomputeDesiredForApp(req.Name, req.Version)
+	s.publishReleasePromoted(req.Name, rtype, req.Version)
 
 	return &pb.PromoteReleaseResponse{
 		Message:        "Release promoted",
 		Name:           req.Name,
 		DesiredVersion: req.Version,
 	}, nil
+}
+
+func (s *SoftwareServer) publishReleasePromoted(name, rtype, version string) {
+	pending, err := s.sRepo.List("", ukama.SoftwareStatusType(ukama.UpdateAvailable), name)
+	if err != nil {
+		log.Errorf("promote: count nodes pending %s=%s: %v", name, version, err)
+		return
+	}
+	nodes := make(map[string]struct{}, len(pending))
+	for _, sw := range pending {
+		nodes[sw.NodeId] = struct{}{}
+	}
+
+	s.publishEvent("release", "promoted", &epb.SoftwareReleasePromotedEvent{
+		Name:      name,
+		Type:      rtype,
+		Version:   version,
+		NodeCount: uint32(len(nodes)),
+	})
+}
+
+func (s *SoftwareServer) publishUpdateResult(nodeID, appName, version string,
+	newStatus ukama.SoftwareStatusType) {
+	action := "completed"
+	if newStatus == ukama.SoftwareStatusType(ukama.UpdateFailed) {
+		action = "failed"
+	}
+
+	s.publishEvent("update", action, &epb.SoftwareUpdateResultEvent{
+		NodeId:  nodeID,
+		Name:    appName,
+		Version: version,
+	})
+}
+
+// A lost event costs one notification, so it never fails the caller.
+func (s *SoftwareServer) publishEvent(object, action string, msg protoreflect.ProtoMessage) {
+	if s.msgbus == nil {
+		return
+	}
+	route := s.nodeFeederRoutingKey.SetObject(object).SetAction(action).MustBuild()
+	if err := s.msgbus.PublishRequest(route, msg); err != nil {
+		log.Errorf("failed to publish %s: %v", route, err)
+	}
 }
 
 func (s *SoftwareServer) GetReleaseCatalog(ctx context.Context,
@@ -518,18 +564,18 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 		return nil, status.Errorf(codes.Internal, "failed to marshal update request: %v", err)
 	}
 
-	op, err := s.acquireAndRegister("UpdateSoftware", "node:"+nId.String(),
+	op, err := s.acquireAndRegister(copr.TypeUpdateSoftware, "node:"+nId.String(),
 		node.Site.SiteId, "app."+req.Name+"="+req.Tag)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.markRunning(op, "UpdateSoftware"); err != nil {
-		s.failOperation(op, "UpdateSoftware", fmt.Sprintf("mark running failed: %v", err))
+	if err := s.markRunning(op, copr.TypeUpdateSoftware); err != nil {
+		s.failOperation(op, copr.TypeUpdateSoftware, fmt.Sprintf("mark running failed: %v", err))
 		return nil, status.Errorf(markRunningCode(err), "mark running: %v", err)
 	}
 	if err := s.publishMessage(target, "POST", path, nId.String(), data); err != nil {
 		log.Errorf("Failed to publish update message: %v", err)
-		s.failOperation(op, "UpdateSoftware", fmt.Sprintf("publish failed: %v", err))
+		s.failOperation(op, copr.TypeUpdateSoftware, fmt.Sprintf("publish failed: %v", err))
 		return nil, status.Errorf(codes.Internal, "failed to publish update message: %v", err)
 	}
 
@@ -631,7 +677,8 @@ watch:
 		if time.Now().After(expiry) {
 			log.Warnf("watchSoftwareUpdate: deadline reached for record=%s node=%s app=%s, "+
 				"marking update failed", recordID, nodeID, appName)
-			if !s.persistSoftwareStatus(recordID, nodeID, appName, "", ukama.UpdateFailed,
+			if !s.persistSoftwareStatus(recordID, nodeID, appName, desiredVersion,
+				ukama.UpdateFailed,
 				fmt.Sprintf("Update timed out waiting for version %s", desiredVersion)) {
 				continue
 			}
@@ -646,7 +693,7 @@ watch:
 // persistSoftwareStatus fetches the software record by its primary key and writes the
 // new status and a changelog entry directly, avoiding an extra List query.
 func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appName,
-	confirmedVersion string, newStatus ukama.SoftwareStatusType, changeLog string) bool {
+	version string, newStatus ukama.SoftwareStatusType, changeLog string) bool {
 	sw, err := s.sRepo.Get(recordID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// The node was deleted mid-update; retrying would never succeed.
@@ -675,7 +722,7 @@ func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appNa
 	sw.Status = newStatus
 	sw.ChangeLogs = append(sw.ChangeLogs, changeLog)
 	if newStatus == ukama.UpToDate {
-		sw.CurrentVersion = confirmedVersion
+		sw.CurrentVersion = version
 		if validation.IsVersionMismatch(sw.CurrentVersion, sw.DesiredVersion) {
 			sw.Status = ukama.UpdateAvailable
 		}
@@ -688,6 +735,8 @@ func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appNa
 			"app=%s: %v", sw.Status, nodeID, appName, err)
 		return false
 	}
+	s.publishUpdateResult(nodeID, appName, version, newStatus)
+
 	return true
 }
 

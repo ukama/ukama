@@ -77,6 +77,9 @@ const (
 	EventOperationCancelled
 	EventIntentSatisfied
 	EventIntentExpired
+	EventSoftwareReleasePromoted
+	EventSoftwareUpdateCompleted
+	EventSoftwareUpdateFailed
 )
 
 var EventRoutingKey = [...]string{
@@ -135,6 +138,10 @@ var EventRoutingKey = [...]string{
 	EventIntentSatisfied:     "event.cloud.global.{{ .Org}}.node.operationmonitor.intent.satisfied",
 	EventIntentExpired:       "event.cloud.global.{{ .Org}}.node.operationmonitor.intent.expired",
 	EventSiteDelete:          "event.cloud.local.{{ .Org}}.registry.site.site.delete",
+
+	EventSoftwareReleasePromoted: "event.cloud.local.{{ .Org}}.node.software.release.promoted",
+	EventSoftwareUpdateCompleted: "event.cloud.local.{{ .Org}}.node.software.update.completed",
+	EventSoftwareUpdateFailed:    "event.cloud.local.{{ .Org}}.node.software.update.failed",
 }
 
 var EventToEventConfig = map[EventId]EventConfig{
@@ -561,5 +568,29 @@ var EventToEventConfig = map[EventId]EventConfig{
 		Description: "Site Deleted",
 		Scope:       notif.SCOPE_SITE,
 		Type:        TypeDefault,
+	},
+	EventSoftwareReleasePromoted: {
+		Key:         EventSoftwareReleasePromoted,
+		Name:        "EventSoftwareReleasePromoted",
+		Title:       "Software Update Available",
+		Description: "A new software release is available",
+		Scope:       notif.SCOPE_ORG,
+		Type:        notif.TYPE_INFO,
+	},
+	EventSoftwareUpdateCompleted: {
+		Key:         EventSoftwareUpdateCompleted,
+		Name:        "EventSoftwareUpdateCompleted",
+		Title:       "Software Updated",
+		Description: "Software update completed",
+		Scope:       notif.SCOPE_NODE,
+		Type:        notif.TYPE_INFO,
+	},
+	EventSoftwareUpdateFailed: {
+		Key:         EventSoftwareUpdateFailed,
+		Name:        "EventSoftwareUpdateFailed",
+		Title:       "Software Update Failed",
+		Description: "The node stays on its current version",
+		Scope:       notif.SCOPE_NODE,
+		Type:        notif.TYPE_ERROR,
 	},
 }
