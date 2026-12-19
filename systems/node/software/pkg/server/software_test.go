@@ -71,6 +71,8 @@ var (
 	alreadyUpToDateMsg = "Software is already up to date"
 )
 
+var onlineOperational = creg.NodeStatusInfo{Connectivity: "Online", State: "Operational"}
+
 var testCreateAppReq = &pb.CreateAppRequest{Name: testAppName, Space: testAppSpace,
 	Notes: testAppNotes, MetricsKeys: testMetricsKeys}
 
@@ -80,7 +82,7 @@ func newTestServer(sRepo *mocks.SoftwareRepo, appRepo *mocks.AppRepo,
 	nodeRepo *mocks.NodeRepo, msgBus *mbmocks.MsgBusServiceClient) *SoftwareServer {
 	nodeClient := &mbmocks.NodeClient{}
 	nodeClient.On("Get", mock.Anything).
-		Return(&creg.NodeInfo{Status: creg.NodeStatusInfo{Connectivity: "Online"}}, nil).Maybe()
+		Return(&creg.NodeInfo{Status: onlineOperational}, nil).Maybe()
 
 	s := NewSoftwareServer(testOrgName, sRepo, appRepo, nodeRepo, nil, nil, nil, msgBus,
 		false, []string{testNodeGwIP},
@@ -634,6 +636,67 @@ func TestUpdateSoftware_OfflineNode(t *testing.T) {
 	})
 }
 
+func TestUpdateSoftware_NodeState(t *testing.T) {
+	for _, state := range []string{"Ready", "Operational", "operational", "Faulty"} {
+		t.Run("allowed_"+state, func(t *testing.T) {
+			sRepo := mocks.NewSoftwareRepo(t)
+			sRepo.On("List", testNodeIdNormalized, ukama.UpdateAvailable, testAppNameForUpdate).
+				Return([]*db.Software{dbSoftwareFixture()}, nil).Once()
+			sRepo.On("Update", mock.Anything).Return(nil).Once()
+
+			msgBus := mbmocks.NewMsgBusServiceClient(t)
+			msgBus.On("PublishRequest", matchSoftwareRoute(), matchStarterUpdateMessage(t)).
+				Return(nil).Once()
+
+			nodeClient := &mbmocks.NodeClient{}
+			nodeClient.On("Get", testNodeIdNormalized).Return(&creg.NodeInfo{
+				Status: creg.NodeStatusInfo{Connectivity: "Online", State: state},
+			}, nil).Once()
+
+			s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t), msgBus)
+			s.nodeClient = nodeClient
+
+			resp, err := s.UpdateSoftware(context.Background(), &pb.UpdateSoftwareRequest{
+				NodeId: testNodeId, Name: testAppNameForUpdate, Tag: testTagVersion})
+
+			require.NoError(t, err)
+			assert.Equal(t, successUpdateMsg, resp.Message)
+		})
+	}
+
+	rejected := []struct{ state, reported string }{
+		{"Unknown", "unknown"},
+		{"Initializing", "initializing"},
+		{"Configuring", "configuring"},
+		{"Updating", "updating"},
+		{"Offboarded", "offboarded"},
+		{"", "unknown"},
+		{"not-a-state", "unknown"},
+	}
+	for _, tc := range rejected {
+		t.Run("rejected_"+tc.state, func(t *testing.T) {
+			nodeClient := &mbmocks.NodeClient{}
+			nodeClient.On("Get", testNodeIdNormalized).Return(&creg.NodeInfo{
+				Status: creg.NodeStatusInfo{Connectivity: "Online", State: tc.state},
+			}, nil).Once()
+
+			opMgr := &mbmocks.ManagerClient{}
+
+			s := NewSoftwareServer(testOrgName, mocks.NewSoftwareRepo(t), mocks.NewAppRepo(t),
+				mocks.NewNodeRepo(t), nil, nil, nil, mbmocks.NewMsgBusServiceClient(t), false,
+				[]string{testNodeGwIP}, opMgr, nil, 0, 0, nodeClient)
+
+			resp, err := s.UpdateSoftware(context.Background(), &pb.UpdateSoftwareRequest{
+				NodeId: testNodeId, Name: testAppNameForUpdate, Tag: testTagVersion})
+
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+			assert.Contains(t, status.Convert(err).Message(), "state is "+tc.reported+",")
+			opMgr.AssertNotCalled(t, "Start", mock.Anything)
+		})
+	}
+}
+
 func TestSoftwareServer_failOperation(t *testing.T) {
 	op := &copr.OperationInfo{Id: "op-update", FencingToken: 7}
 
@@ -704,7 +767,7 @@ func TestUpdateSoftware_RegistersTargetVersionRule(t *testing.T) {
 
 	nodeClient := &mbmocks.NodeClient{}
 	nodeClient.On("Get", mock.Anything).
-		Return(&creg.NodeInfo{Status: creg.NodeStatusInfo{Connectivity: "Online"}}, nil)
+		Return(&creg.NodeInfo{Status: onlineOperational}, nil)
 
 	op := &copr.OperationInfo{Id: uuid.NewV4().String(), FencingToken: 7}
 	opMgr := &mbmocks.ManagerClient{}
@@ -761,7 +824,7 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 	f.repo.On("List", testNodeIdNormalized, ukama.UpdateAvailable, testAppNameForUpdate).
 		Return([]*db.Software{dbSoftwareFixture()}, nil).Once()
 	f.nodes.On("Get", testNodeIdNormalized).Return(&creg.NodeInfo{
-		Status: creg.NodeStatusInfo{Connectivity: "Online"},
+		Status: onlineOperational,
 		Site:   creg.NodeSiteInfo{SiteId: updateSiteID},
 	}, nil).Once()
 	return f

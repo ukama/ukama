@@ -413,7 +413,7 @@ func (s *SoftwareServer) GetSoftwareList(ctx context.Context,
 	return &pb.GetSoftwareListResponse{Software: softwarePb}, nil
 }
 
-func (s *SoftwareServer) onlineNode(nodeID string) (*creg.NodeInfo, error) {
+func (s *SoftwareServer) updatableNode(nodeID string) (*creg.NodeInfo, error) {
 	node, err := s.nodeClient.Get(nodeID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to resolve node %s: %v",
@@ -427,7 +427,24 @@ func (s *SoftwareServer) onlineNode(nodeID string) (*creg.NodeInfo, error) {
 			nodeID, node.Status.Connectivity)
 	}
 
+	state := ukama.ParseNodeState(node.Status.State)
+	if !updatableState(state) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"node %s is not available for updates: state is %s, must be %s, %s or %s",
+			nodeID, state, ukama.NodeStateReady, ukama.NodeStateOperational,
+			ukama.NodeStateFaulty)
+	}
+
 	return node, nil
+}
+
+func updatableState(state ukama.NodeState) bool {
+	switch state {
+	case ukama.NodeStateReady, ukama.NodeStateOperational, ukama.NodeStateFaulty:
+		return true
+	}
+
+	return false
 }
 
 func (s *SoftwareServer) siteNodeKeys(siteID string) ([]string, error) {
@@ -460,7 +477,7 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 		return nil, status.Errorf(codes.InvalidArgument, "invalid node id: %s", err.Error())
 	}
 
-	node, err := s.onlineNode(nId.String())
+	node, err := s.updatableNode(nId.String())
 	if err != nil {
 		return nil, err
 	}
