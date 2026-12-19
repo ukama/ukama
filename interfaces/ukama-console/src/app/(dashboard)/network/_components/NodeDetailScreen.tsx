@@ -832,7 +832,7 @@ function NodeApps({
     : lock.blocked
       ? `${prettyOpType(lock.blockingOperation?.type)} in progress${byWhom(lock.blockingOperation?.requestedBy)}`
       : stateBlocked
-        ? `Node is ${nodeStateLabel(state)}. Software can be updated once it is Ready or Operational`
+        ? `Node is ${nodeStateLabel(state)}. Software can be updated once it is Ready, Operational or Faulty`
         : undefined;
   const [updatingName, setUpdatingName] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
