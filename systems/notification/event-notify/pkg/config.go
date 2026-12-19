@@ -90,6 +90,9 @@ func NewConfig(name string) *Config {
 				evt.EventRoutingKey[evt.EventOperationFailed],
 				evt.EventRoutingKey[evt.EventOperationTimedOut],
 				evt.EventRoutingKey[evt.EventOperationCancelled],
+				evt.EventRoutingKey[evt.EventSoftwareReleasePromoted],
+				evt.EventRoutingKey[evt.EventSoftwareUpdateCompleted],
+				evt.EventRoutingKey[evt.EventSoftwareUpdateFailed],
 			}},
 	}
 }

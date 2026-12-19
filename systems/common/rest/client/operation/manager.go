@@ -62,6 +62,8 @@ const (
 	StatusCancelled = "CANCELLED"
 )
 
+const TypeUpdateSoftware = "UpdateSoftware"
+
 type OperationInfo struct {
 	Id             string    `json:"id"`
 	GroupId        string    `json:"group_id,omitempty"`

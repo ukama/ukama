@@ -27,7 +27,9 @@ import (
 
 	evt "github.com/ukama/ukama/systems/common/events"
 	cmocks "github.com/ukama/ukama/systems/common/mocks"
+	notif "github.com/ukama/ukama/systems/common/notification"
 	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
+	copr "github.com/ukama/ukama/systems/common/rest/client/operation"
 )
 
 const (
@@ -2166,4 +2168,102 @@ func TestEventNotification_operationResultsBadPayload(t *testing.T) {
 				mock.Anything)
 		})
 	}
+}
+
+func TestEventNotification_softwareUpdateOperationResults(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key evt.EventId
+		msg proto.Message
+	}{
+		"Completed": {evt.EventOperationCompleted,
+			&epb.OperationCompletedEvent{OperationId: "op-1", Type: copr.TypeUpdateSoftware}},
+		"Failed": {evt.EventOperationFailed,
+			&epb.OperationFailedEvent{OperationId: "op-1", Type: copr.TypeUpdateSoftware}},
+		"TimedOut": {evt.EventOperationTimedOut,
+			&epb.OperationTimedOutEvent{OperationId: "op-1", Type: copr.TypeUpdateSoftware}},
+		"Cancelled": {evt.EventOperationCancelled,
+			&epb.OperationCancelledEvent{OperationId: "op-1", Type: copr.TypeUpdateSoftware}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eventServer, nRepo, _, _, _, _, _ := createTestEventServer()
+
+			response, err := eventServer.EventNotification(context.Background(),
+				createTestEvent(msgbus.PrepareRoute(testOrgName, evt.EventRoutingKey[tc.key]),
+					tc.msg))
+
+			assert.NoError(t, err)
+			assert.NotNil(t, response)
+			nRepo.AssertNotCalled(t, "AddWithEvent", mock.Anything, mock.Anything,
+				mock.Anything)
+		})
+	}
+}
+
+func TestEventNotification_softwareEvents(t *testing.T) {
+	const nodeId = "uk-sa2450-tnode-v0-a1b2c3"
+
+	for name, tc := range map[string]struct {
+		key         evt.EventId
+		msg         proto.Message
+		title       string
+		description string
+		nType       notif.NotificationType
+		nodeId      string
+	}{
+		"ReleasePromoted": {evt.EventSoftwareReleasePromoted,
+			&epb.SoftwareReleasePromotedEvent{Name: "meshd", Type: "app", Version: "1.2.3",
+				NodeCount: 12},
+			"meshd 1.2.3 is available", "Update available for 12 nodes", notif.TYPE_INFO, ""},
+		"ReleasePromotedOneNode": {evt.EventSoftwareReleasePromoted,
+			&epb.SoftwareReleasePromotedEvent{Name: "meshd", Type: "app", Version: "1.2.3",
+				NodeCount: 1},
+			"meshd 1.2.3 is available", "Update available for 1 node", notif.TYPE_INFO, ""},
+		"UpdateCompleted": {evt.EventSoftwareUpdateCompleted,
+			&epb.SoftwareUpdateResultEvent{NodeId: nodeId, Name: "meshd", Version: "1.2.3"},
+			"Node a1b2c3: meshd updated to 1.2.3", "Software update completed",
+			notif.TYPE_INFO, nodeId},
+		"UpdateFailed": {evt.EventSoftwareUpdateFailed,
+			&epb.SoftwareUpdateResultEvent{NodeId: nodeId, Name: "meshd", Version: "1.2.3"},
+			"Node a1b2c3: meshd update failed", "The node stays on its current version",
+			notif.TYPE_ERROR, nodeId},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eventServer, nRepo, uRepo, emRepo, _, _, unRepo := createTestEventServer()
+			c := evt.EventToEventConfig[tc.key]
+			nRepo.On("AddWithEvent", mock.MatchedBy(func(event *db.EventMsg) bool {
+				return event.Key == c.Name
+			}), mock.MatchedBy(func(n *db.Notification) bool {
+				return n.Title == tc.title && n.Description == tc.description &&
+					n.Type == tc.nType && n.NodeId == tc.nodeId &&
+					n.Scope == notif.NotificationScope(c.Scope)
+			}), mock.Anything).Return(nil)
+			uRepo.On("GetUserWithRoles", mock.AnythingOfType("string"),
+				mock.AnythingOfType("[]roles.RoleType")).
+				Return([]*db.Users{{Id: uuid.NewV4(), Role: roles.TYPE_OWNER}}, nil)
+
+			response, err := eventServer.EventNotification(context.Background(),
+				createTestEvent(msgbus.PrepareRoute(testOrgName, evt.EventRoutingKey[tc.key]),
+					tc.msg))
+
+			assert.NoError(t, err)
+			assert.NotNil(t, response)
+			emRepo.AssertExpectations(t)
+			nRepo.AssertExpectations(t)
+			uRepo.AssertExpectations(t)
+			unRepo.AssertExpectations(t)
+		})
+	}
+}
+
+func TestEventNotification_softwareReleaseNoPendingNode(t *testing.T) {
+	eventServer, nRepo, _, _, _, _, _ := createTestEventServer()
+
+	response, err := eventServer.EventNotification(context.Background(),
+		createTestEvent(msgbus.PrepareRoute(testOrgName,
+			evt.EventRoutingKey[evt.EventSoftwareReleasePromoted]),
+			&epb.SoftwareReleasePromotedEvent{Name: "meshd", Type: "app", Version: "1.2.3"}))
+
+	assert.NoError(t, err)
+	assert.NotNil(t, response)
+	nRepo.AssertNotCalled(t, "AddWithEvent", mock.Anything, mock.Anything, mock.Anything)
 }
