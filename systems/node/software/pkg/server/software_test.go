@@ -1060,7 +1060,7 @@ func TestPersistSoftwareStatusUsesConfirmedVersion(t *testing.T) {
 			s := &SoftwareServer{sRepo: sRepo, releaseRepo: releases}
 
 			require.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, tc.confirmed,
-				tc.outcome, "update result"))
+				target, tc.outcome, "update result"))
 			assert.Equal(t, tc.wantCurrent, saved.CurrentVersion)
 			assert.Equal(t, tc.wantDesired, saved.DesiredVersion)
 			assert.Equal(t, tc.wantStatus, saved.Status)
@@ -1133,7 +1133,7 @@ func TestPersistSoftwareStatusStopsWhenRecordDeleted(t *testing.T) {
 	sRepo.On("Get", sw.Id).Return(db.Software{}, gorm.ErrRecordNotFound).Once()
 	s := &SoftwareServer{sRepo: sRepo}
 
-	assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, "",
+	assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, "", "",
 		ukama.UpdateFailed, "update result"))
 	sRepo.AssertNotCalled(t, "Update", mock.Anything)
 }
@@ -1195,11 +1195,12 @@ func TestPromoteReleasePublishesPendingNodes(t *testing.T) {
 func TestPersistSoftwareStatusPublishesResult(t *testing.T) {
 	const target = "1.2.3-accdefgh"
 	for name, tc := range map[string]struct {
-		outcome ukama.SoftwareStatusType
-		route   string
+		confirmed string
+		outcome   ukama.SoftwareStatusType
+		route     string
 	}{
-		"Completed": {ukama.UpToDate, testUpdateCompletedRoute},
-		"Failed":    {ukama.UpdateFailed, testUpdateFailedRoute},
+		"Completed": {target, ukama.UpToDate, testUpdateCompletedRoute},
+		"Failed":    {"", ukama.UpdateFailed, testUpdateFailedRoute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sw := dbSoftwareFixture()
@@ -1216,10 +1217,22 @@ func TestPersistSoftwareStatusPublishesResult(t *testing.T) {
 			s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t), msgBus)
 
 			// A lost event must not make the watcher repeat the status write.
-			assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, target,
-				tc.outcome, "update result"))
+			assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, tc.confirmed,
+				target, tc.outcome, "update result"))
 		})
 	}
+
+	t.Run("NonTerminalStatusPublishesNothing", func(t *testing.T) {
+		sw := dbSoftwareFixture()
+		sRepo := mocks.NewSoftwareRepo(t)
+		sRepo.On("Get", sw.Id).Return(*sw, nil).Once()
+		sRepo.On("Update", mock.Anything).Return(nil).Once()
+		s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t),
+			mbmocks.NewMsgBusServiceClient(t))
+
+		assert.True(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, "", target,
+			ukama.UpdateInProgress, "update result"))
+	})
 
 	t.Run("SaveFailurePublishesNothing", func(t *testing.T) {
 		sw := dbSoftwareFixture()
@@ -1229,7 +1242,7 @@ func TestPersistSoftwareStatusPublishesResult(t *testing.T) {
 		s := newTestServer(sRepo, mocks.NewAppRepo(t), mocks.NewNodeRepo(t),
 			mbmocks.NewMsgBusServiceClient(t))
 
-		assert.False(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, target,
+		assert.False(t, s.persistSoftwareStatus(sw.Id, sw.NodeId, sw.AppName, "", target,
 			ukama.UpdateFailed, "update result"))
 	})
 }

@@ -244,9 +244,14 @@ func (s *SoftwareServer) publishReleasePromoted(name, rtype, version string) {
 
 func (s *SoftwareServer) publishUpdateResult(nodeID, appName, version string,
 	newStatus ukama.SoftwareStatusType) {
-	action := "completed"
-	if newStatus == ukama.SoftwareStatusType(ukama.UpdateFailed) {
+	var action string
+	switch newStatus {
+	case ukama.UpToDate:
+		action = "completed"
+	case ukama.UpdateFailed:
 		action = "failed"
+	default:
+		return
 	}
 
 	s.publishEvent("update", action, &epb.SoftwareUpdateResultEvent{
@@ -662,7 +667,7 @@ watch:
 						log.Infof("watchSoftwareUpdate: record=%s node=%s app=%s reached target version %s",
 							recordID, nodeID, appName, desiredVersion)
 						if !s.persistSoftwareStatus(recordID, nodeID, appName,
-							app.GetVersion(), ukama.UpToDate,
+							app.GetVersion(), desiredVersion, ukama.UpToDate,
 							fmt.Sprintf("Software successfully updated to version %s",
 								app.GetVersion())) {
 							continue watch
@@ -677,7 +682,7 @@ watch:
 		if time.Now().After(expiry) {
 			log.Warnf("watchSoftwareUpdate: deadline reached for record=%s node=%s app=%s, "+
 				"marking update failed", recordID, nodeID, appName)
-			if !s.persistSoftwareStatus(recordID, nodeID, appName, desiredVersion,
+			if !s.persistSoftwareStatus(recordID, nodeID, appName, "", desiredVersion,
 				ukama.UpdateFailed,
 				fmt.Sprintf("Update timed out waiting for version %s", desiredVersion)) {
 				continue
@@ -693,7 +698,8 @@ watch:
 // persistSoftwareStatus fetches the software record by its primary key and writes the
 // new status and a changelog entry directly, avoiding an extra List query.
 func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appName,
-	version string, newStatus ukama.SoftwareStatusType, changeLog string) bool {
+	confirmedVersion, targetVersion string, newStatus ukama.SoftwareStatusType,
+	changeLog string) bool {
 	sw, err := s.sRepo.Get(recordID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// The node was deleted mid-update; retrying would never succeed.
@@ -722,7 +728,7 @@ func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appNa
 	sw.Status = newStatus
 	sw.ChangeLogs = append(sw.ChangeLogs, changeLog)
 	if newStatus == ukama.UpToDate {
-		sw.CurrentVersion = version
+		sw.CurrentVersion = confirmedVersion
 		if validation.IsVersionMismatch(sw.CurrentVersion, sw.DesiredVersion) {
 			sw.Status = ukama.UpdateAvailable
 		}
@@ -735,7 +741,7 @@ func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appNa
 			"app=%s: %v", sw.Status, nodeID, appName, err)
 		return false
 	}
-	s.publishUpdateResult(nodeID, appName, version, newStatus)
+	s.publishUpdateResult(nodeID, appName, targetVersion, newStatus)
 
 	return true
 }
