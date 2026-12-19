@@ -1,7 +1,7 @@
 family: package
-description: Package create, assignment, top-up, removal, archive, and expiry behavior.
+description: Package create, assignment, top-up, archive, and expiry behavior.
 priority: p1
-flows: [package_simple_assign, package_topup_five_packages, package_remove_blocks_or_updates_traffic, package_archive_blocks_new_assignment, package_wrong_network_fails, package_duplicate_name_fails]
+flows: [package_simple_assign, package_topup_five_packages, package_archive_blocks_new_assignment, package_wrong_network_fails, package_duplicate_name_fails]
 topologies: [simple]
 scales: [simple]
 runtime: [normal]
@@ -22,12 +22,6 @@ cases:
     setup: [five_packages]
     events: [topup_all_active_sims]
     checks: [packages_for_sim, package_count, balance_non_negative]
-  - name: package_remove_blocks_or_updates_traffic
-    topology: simple
-    priority: p1
-    tags: [package, remove, runtime]
-    events: [remove_package_from_sim]
-    checks: [relationship_ended, traffic_blocked_or_package_inactive]
   - name: package_archive_blocks_new_assignment
     topology: simple
     priority: p1

@@ -1941,7 +1941,6 @@ type Mutation {
   deleteSimFromPool(simId: String!): CBooleanResponse!
   removePackageForSim(data: RemovePackageFormSimInputDto!): RemovePackageFromSimResDto!
   toggleSimServiceStatus(data: ToggleSimServiceStatusInputDto!): SimStatusResDto!
-  unsetPackageInUseForSim(data: RemovePackageFormSimInputDto!): RemovePackageFromSimResDto!
   uploadSims(data: UploadSimsInputDto!): UploadSimsResDto!
   addSite(data: AddSiteInputDto!): SiteDto!
   deleteSite(id: String!): CBooleanResponse!

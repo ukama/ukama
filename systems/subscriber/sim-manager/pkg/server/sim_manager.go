@@ -731,17 +731,17 @@ func (s *SimManagerServer) RemovePackageForSim(ctx context.Context, req *pb.Pack
 
 	}
 
-	if pckg.IsCurrentlyInUse {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"cannot remove currently in-use package (%s) from sim. Set package as not currently in-use first", pckg.Id)
-	}
-
 	sim, err := getSim(req.SimId, s.simRepo)
 	if err != nil {
 		return nil, err
 	}
 
 	err = s.packageRepo.Delete(packageId, nil)
+	if errors.Is(err, sims.ErrPackageInUse) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"cannot remove package (%s) from sim: %v", pckg.Id, err)
+	}
+
 	if err != nil {
 		return nil, grpc.SqlErrorToGrpc(err, "package")
 	}
@@ -759,30 +759,6 @@ func (s *SimManagerServer) RemovePackageForSim(ctx context.Context, req *pb.Pack
 	err = publishEventMessage(route, evtMsg, s.msgbus)
 	if err != nil {
 		log.Errorf(eventPublishErrorMsg, evtMsg, route, err)
-	}
-
-	return &pb.PackageResponse{}, nil
-}
-
-func (s *SimManagerServer) SetPackageInUseForSim(ctx context.Context, req *pb.PackageRequest) (*pb.PackageResponse, error) {
-	if err := setPackageInUseForSim(ctx, req.SimId, req.PackageId, s.simRepo, s.packageRepo, s.agentFactory, s.msgbus, s.baseRoutingKey); err != nil {
-		return nil, err
-	}
-
-	return &pb.PackageResponse{}, nil
-}
-
-func (s *SimManagerServer) UnsetPackageInUseForSim(ctx context.Context, req *pb.PackageRequest) (*pb.PackageResponse, error) {
-	if err := unsetPackageInuseForSim(req.SimId, req.PackageId, s.packageRepo); err != nil {
-		return nil, err
-	}
-
-	return &pb.PackageResponse{}, nil
-}
-
-func (s *SimManagerServer) MarkPackageExpiredForSim(ctx context.Context, req *pb.PackageRequest) (*pb.PackageResponse, error) {
-	if err := markPackageExpiredForSim(req.SimId, req.PackageId, s.simRepo, s.packageRepo, s.msgbus, s.baseRoutingKey); err != nil {
-		return nil, err
 	}
 
 	return &pb.PackageResponse{}, nil
@@ -1427,55 +1403,6 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string, s
 	err = publishEventMessage(route, evtMsg, msgbus)
 	if err != nil {
 		log.Errorf(eventPublishErrorMsg, evtMsg, route, err)
-	}
-
-	return nil
-}
-
-func unsetPackageInuseForSim(reqSimId, reqPackageId string, packageRepo sims.PackageRepo) error {
-	log.Infof("Unsetting package %v as in-use for sim: %v", reqPackageId, reqSimId)
-
-	packageId, err := uuid.FromString(reqPackageId)
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument,
-			"invalid format of package uuid. Error %s", err.Error())
-	}
-
-	pckg, err := packageRepo.Get(packageId)
-	if err != nil {
-		return grpc.SqlErrorToGrpc(err, "package")
-	}
-
-	if pckg.SimId.String() != reqSimId {
-		return status.Errorf(codes.InvalidArgument,
-			"simId packageId mismatch: package %s does not belong to the provided sim %s",
-			reqPackageId, reqSimId)
-	}
-
-	if !pckg.IsCurrentlyInUse {
-		return status.Errorf(codes.FailedPrecondition,
-			"cannot set not in-use package (%s) as not in-use", pckg.Id)
-	}
-
-	if pckg.IsExpired {
-		return status.Errorf(codes.FailedPrecondition,
-			"package (%s) has already been marked as expired", pckg.Id)
-	}
-
-	inUsePackageToUnset := &sims.Package{
-		IsCurrentlyInUse: false,
-		// UsedDataAtExpiry; // Get the final volume from ASR,
-	}
-
-	err = packageRepo.Update([]uuid.UUID{pckg.Id}, inUsePackageToUnset, func(pckg *sims.Package, tx *gorm.DB) error {
-		inUsePackageToUnset.EndDate = time.Now().UTC()
-
-		return nil
-	})
-
-	if err != nil {
-		return status.Errorf(codes.Internal,
-			"failed to unset in-use package as . Error %s", err.Error())
 	}
 
 	return nil

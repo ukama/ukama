@@ -746,7 +746,6 @@ export type Mutation = {
   toggleRFStatus: CBooleanResponse;
   toggleService: CBooleanResponse;
   toggleSimServiceStatus: SimStatusResDto;
-  unsetPackageInUseForSim: RemovePackageFromSimResDto;
   updateFirstVisit: UserFirstVisitResDto;
   updateInvitation: UpdateInvitationResDto;
   updateMember: CBooleanResponse;
@@ -939,11 +938,6 @@ export type MutationToggleServiceArgs = {
 
 export type MutationToggleSimServiceStatusArgs = {
   data: ToggleSimServiceStatusInputDto;
-};
-
-
-export type MutationUnsetPackageInUseForSimArgs = {
-  data: RemovePackageFormSimInputDto;
 };
 
 
