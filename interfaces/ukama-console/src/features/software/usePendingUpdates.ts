@@ -35,6 +35,7 @@ export function usePendingUpdates(skip = false, pending = false) {
       data: { name: '', nodeId: '', status: SoftwareStatusEnum.Unknown },
     },
     skip,
+    fetchPolicy: 'cache-and-network',
     ...visiblePoll(POLL_OVERVIEW_MS),
   });
   const { data, loading } = heldQuery(result, pending);

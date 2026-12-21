@@ -22,6 +22,8 @@ query TopBarAlerts($networkId: String!) {
         type
         isRead
         createdAt
+        eventKey
+        resourceId
       }
     }
   }

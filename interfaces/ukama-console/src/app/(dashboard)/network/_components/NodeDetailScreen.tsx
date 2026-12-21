@@ -11,9 +11,10 @@
  * Node detail — per-type tabs, left KPI rail, node product imagery and the
  * "Turn node off" power menu (node-site-detail.jsx NodeDetail).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
+import { useApolloClient } from '@apollo/client';
 import Button from '@mui/material/Button';
 import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
@@ -804,6 +805,8 @@ function AppResourceDialog({
   );
 }
 
+const UPDATE_POLL_MS = 10_000;
+
 function NodeApps({
   apps,
   error,
@@ -829,6 +832,25 @@ function NodeApps({
   const elapsed = useElapsed(
     op?.type.toLowerCase() === 'updatesoftware' ? op.startedAt : undefined,
   );
+  const client = useApolloClient();
+  const updateRunning = apps.some((a) => a.status === 'update_in_progress');
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (!updateRunning) {
+      if (wasRunning.current) {
+        client.refetchQueries({ include: ['TopBarAlerts'] });
+      }
+      wasRunning.current = false;
+      return;
+    }
+    wasRunning.current = true;
+    const id = setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        client.refetchQueries({ include: ['NodeDetail'] });
+      }
+    }, UPDATE_POLL_MS);
+    return () => clearInterval(id);
+  }, [updateRunning, client]);
   const offline = (connectivity ?? '').toLowerCase() !== 'online';
   const stateBlocked = !canUpdateInState(state);
   const updateBlockedReason = offline
