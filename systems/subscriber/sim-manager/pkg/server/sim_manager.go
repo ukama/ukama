@@ -80,7 +80,7 @@ type SimManagerServer struct {
 	nucleusOrgClient          cnuc.OrgClient
 	nucleusUserClient         cnuc.UserClient
 	paymentClient             cpay.PaymentClient
-	allowedActiveSims         uint32
+	maxSimsPerSubscriber      uint32
 	pb.UnimplementedSimManagerServiceServer
 }
 
@@ -97,7 +97,7 @@ func NewSimManagerServer(
 	nucleusOrgClient cnuc.OrgClient,
 	nucleusUserClient cnuc.UserClient,
 	paymentClient cpay.PaymentClient,
-	allowedActiveSims uint32,
+	maxSimsPerSubscriber uint32,
 ) *SimManagerServer {
 	s := &SimManagerServer{
 		orgName:                   orgName,
@@ -117,7 +117,8 @@ func NewSimManagerServer(
 		nucleusOrgClient:  nucleusOrgClient,
 		nucleusUserClient: nucleusUserClient,
 		paymentClient:     paymentClient,
-		allowedActiveSims: allowedActiveSims,
+
+		maxSimsPerSubscriber: maxSimsPerSubscriber,
 	}
 
 	return s
@@ -179,17 +180,15 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 	}
 
 	// A sim with service off still holds its slot; only termination frees it.
-	var activeSims uint32
+	var heldSims uint32
 	for _, subscriberSim := range subscriberSims {
 		if subscriberSim.Status != ukama.SimStatusTerminated {
-			activeSims++
+			heldSims++
 		}
 	}
 
-	if activeSims >= s.allowedActiveSims {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"cannot allocate sim: subscriber already has %d active sim(s) and the allowed limit is %d",
-			activeSims, s.allowedActiveSims)
+	if heldSims >= s.maxSimsPerSubscriber {
+		return nil, subscriberSimLimitError(s.maxSimsPerSubscriber)
 	}
 
 	poolSim := new(simpoolpb.Sim)
@@ -273,7 +272,7 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 		},
 	}
 
-	err = s.simRepo.Add(sim, func(sim *sims.Sim, tx *gorm.DB) error {
+	err = s.simRepo.AddWithSubscriberLimit(sim, s.maxSimsPerSubscriber, func(sim *sims.Sim, tx *gorm.DB) error {
 		sim.Id = uuid.NewV4()
 
 		sim.Package.Id = uuid.NewV4()
@@ -284,6 +283,10 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 
 		return nil
 	})
+
+	if errors.Is(err, sims.ErrSubscriberSimLimitReached) {
+		return nil, subscriberSimLimitError(s.maxSimsPerSubscriber)
+	}
 
 	if err != nil {
 		return nil, status.Errorf(codes.Internal,
@@ -1140,6 +1143,11 @@ func setSimServiceOff(sim *sims.Sim, reason sims.ServiceOffReason, simRepo sims.
 	log.Infof("Sim %s turned off successfully", sim.Id)
 
 	return nil
+}
+
+func subscriberSimLimitError(limit uint32) error {
+	return status.Errorf(codes.FailedPrecondition,
+		"cannot allocate sim: subscriber already holds the maximum of %d sim(s)", limit)
 }
 
 func validatePlanForSim(plan *cdplan.PackageInfo, simType ukama.SimType) (uint64, error) {

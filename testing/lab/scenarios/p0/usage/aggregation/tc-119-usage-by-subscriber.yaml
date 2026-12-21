@@ -1,6 +1,6 @@
 version: 1
 name: p0-usage-by-subscriber
-description: Allocate SIMs to one subscriber, generate four megabytes on each, and verify the subscriber total equals the sum of its SIMs' iccid-scoped DATA_USAGE rows (subscriber is not a KPI dimension; usage is per SIM).
+description: Give two subscribers one SIM each, generate four megabytes on each, and verify one subscriber's total equals its own SIM's iccid-scoped DATA_USAGE rows without the other subscriber's usage (subscriber is not a KPI dimension; usage is per SIM).
 seed: 4519
 suite: p0
 priority: p0
@@ -16,7 +16,6 @@ world:
     amplifier: 1
     controller: 1
   ues_per_site: 2
-  sims_per_subscriber: 2
 packages:
   - ref: usage_plan
     name: Subscriber Aggregate Usage Plan

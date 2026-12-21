@@ -42,7 +42,8 @@ type Config struct {
 	OrgId             string
 	OrgName           string
 	Http              HttpServices
-	AllowedActiveSims uint32 `default:"1"`
+
+	MaxSimsPerSubscriber uint32 `default:"1"`
 }
 
 type HttpServices struct {

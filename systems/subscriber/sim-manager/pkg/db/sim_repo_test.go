@@ -214,6 +214,75 @@ func TestSimRepo_AddWithPackage(t *testing.T) {
 	})
 }
 
+func TestSimRepo_AddWithSubscriberLimit(t *testing.T) {
+	const limit = uint32(1)
+
+	lockQuery := regexp.QuoteMeta(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`)
+	countQuery := `^SELECT count\(\*\) FROM "sims" WHERE \(subscriber_id = \$1 AND ` +
+		`status <> \$2\) AND "sims"."deleted_at" IS NULL`
+
+	expectSlotCheck := func(mock sqlmock.Sqlmock, sim *db.Sim, heldSims int) {
+		mock.ExpectBegin()
+		mock.ExpectExec(lockQuery).WithArgs(sim.SubscriberId.String()).
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery(countQuery).
+			WithArgs(sim.SubscriberId.String(), ukama.SimStatusTerminated).
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(heldSims))
+	}
+
+	t.Run("BelowLimitSavesSim", func(t *testing.T) {
+		sim := &db.Sim{Id: uuid.NewV4(), SubscriberId: uuid.NewV4()}
+		mock, gdb := prepareDb(t)
+
+		expectSlotCheck(mock, sim, 0)
+		mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO "sims"`)).
+			WillReturnResult(sqlmock.NewResult(1, 1))
+		mock.ExpectCommit()
+
+		nestedCalled := false
+		err := db.NewSimRepo(&UkamaDbMock{GormDb: gdb}).AddWithSubscriberLimit(sim, limit,
+			func(*db.Sim, *gorm.DB) error {
+				nestedCalled = true
+				return nil
+			})
+
+		assert.NoError(t, err)
+		assert.True(t, nestedCalled)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("LimitReachedSavesNothing", func(t *testing.T) {
+		sim := &db.Sim{Id: uuid.NewV4(), SubscriberId: uuid.NewV4()}
+		mock, gdb := prepareDb(t)
+
+		expectSlotCheck(mock, sim, 1)
+		mock.ExpectRollback()
+
+		err := db.NewSimRepo(&UkamaDbMock{GormDb: gdb}).AddWithSubscriberLimit(sim, limit,
+			unvalidNestedSimFunc)
+
+		assert.True(t, errors.Is(err, db.ErrSubscriberSimLimitReached))
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("LockErrorSavesNothing", func(t *testing.T) {
+		sim := &db.Sim{Id: uuid.NewV4(), SubscriberId: uuid.NewV4()}
+		mock, gdb := prepareDb(t)
+
+		mock.ExpectBegin()
+		mock.ExpectExec(lockQuery).WithArgs(sim.SubscriberId.String()).
+			WillReturnError(errors.New("lock failure"))
+		mock.ExpectRollback()
+
+		err := db.NewSimRepo(&UkamaDbMock{GormDb: gdb}).AddWithSubscriberLimit(sim, limit,
+			nil)
+
+		assert.Error(t, err)
+		assert.False(t, errors.Is(err, db.ErrSubscriberSimLimitReached))
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
 func TestSimRepo_Get(t *testing.T) {
 	t.Run("SimFound", func(t *testing.T) {
 		var (
