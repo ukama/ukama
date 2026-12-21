@@ -460,10 +460,6 @@ int bff_get_performance_report_row(bff_client_t *c,
                                    int *found,
                                    ulab_error_t *err);
 
-int bff_clear_sim_packages(bff_client_t *c,
-                           const ue_t *ue,
-                           ulab_error_t *err);
-
 int bff_toggle_sim_status(bff_client_t *c,
                           const ue_t *ue,
                           const char *status,

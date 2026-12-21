@@ -342,36 +342,6 @@ func (_m *simManager) RemovePackageForSim(req *gen.PackageRequest) (*gen.Package
 	return r0, r1
 }
 
-// SetPackageInUseForSim provides a mock function with given fields: req
-func (_m *simManager) SetPackageInUseForSim(req *gen.PackageRequest) (*gen.PackageResponse, error) {
-	ret := _m.Called(req)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SetPackageInUseForSim")
-	}
-
-	var r0 *gen.PackageResponse
-	var r1 error
-	if rf, ok := ret.Get(0).(func(*gen.PackageRequest) (*gen.PackageResponse, error)); ok {
-		return rf(req)
-	}
-	if rf, ok := ret.Get(0).(func(*gen.PackageRequest) *gen.PackageResponse); ok {
-		r0 = rf(req)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*gen.PackageResponse)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(*gen.PackageRequest) error); ok {
-		r1 = rf(req)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // TerminateSim provides a mock function with given fields: simId
 func (_m *simManager) TerminateSim(simId string) (*gen.TerminateSimResponse, error) {
 	ret := _m.Called(simId)
@@ -425,36 +395,6 @@ func (_m *simManager) ToggleSimServiceStatus(simId string, status string) (*gen.
 
 	if rf, ok := ret.Get(1).(func(string, string) error); ok {
 		r1 = rf(simId, status)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// UnsetPackageInUseForSim provides a mock function with given fields: req
-func (_m *simManager) UnsetPackageInUseForSim(req *gen.PackageRequest) (*gen.PackageResponse, error) {
-	ret := _m.Called(req)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UnsetPackageInUseForSim")
-	}
-
-	var r0 *gen.PackageResponse
-	var r1 error
-	if rf, ok := ret.Get(0).(func(*gen.PackageRequest) (*gen.PackageResponse, error)); ok {
-		return rf(req)
-	}
-	if rf, ok := ret.Get(0).(func(*gen.PackageRequest) *gen.PackageResponse); ok {
-		r0 = rf(req)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*gen.PackageResponse)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(*gen.PackageRequest) error); ok {
-		r1 = rf(req)
 	} else {
 		r1 = ret.Error(1)
 	}

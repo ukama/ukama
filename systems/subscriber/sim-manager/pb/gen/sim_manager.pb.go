@@ -1744,7 +1744,7 @@ const file_sim_manager_proto_rawDesc = "" +
 	"\x12deactivationsCount\x18\x0f \x01(\x04R\x12deactivationsCount\x12=\n" +
 	"\vallocatedAt\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\fallocated_at\x12\x1f\n" +
 	"\n" +
-	"syncStatus\x18\x11 \x01(\tR\vsync_status2\xf7\x0f\n" +
+	"syncStatus\x18\x11 \x01(\tR\vsync_status2\xfe\f\n" +
 	"\x11SimManagerService\x12p\n" +
 	"\vAllocateSim\x123.ukama.subscriber.sim_manager.v1.AllocateSimRequest\x1a,.ukama.subscriber.sim_manager.v1.SimResponse\x12c\n" +
 	"\x06GetSim\x12+.ukama.subscriber.sim_manager.v1.SimRequest\x1a,.ukama.subscriber.sim_manager.v1.SimResponse\x12o\n" +
@@ -1754,10 +1754,7 @@ const file_sim_manager_proto_rawDesc = "" +
 	"\x13GetSimsBySubscriber\x12;.ukama.subscriber.sim_manager.v1.GetSimsBySubscriberRequest\x1a<.ukama.subscriber.sim_manager.v1.GetSimsBySubscriberResponse\x12\x87\x01\n" +
 	"\x10GetSimsByNetwork\x128.ukama.subscriber.sim_manager.v1.GetSimsByNetworkRequest\x1a9.ukama.subscriber.sim_manager.v1.GetSimsByNetworkResponse\x12x\n" +
 	"\x10AddPackageForSim\x122.ukama.subscriber.sim_manager.v1.AddPackageRequest\x1a0.ukama.subscriber.sim_manager.v1.PackageResponse\x12\x8d\x01\n" +
-	"\x12ListPackagesForSim\x12:.ukama.subscriber.sim_manager.v1.ListPackagesForSimRequest\x1a;.ukama.subscriber.sim_manager.v1.ListPackagesForSimResponse\x12z\n" +
-	"\x15SetPackageInUseForSim\x12/.ukama.subscriber.sim_manager.v1.PackageRequest\x1a0.ukama.subscriber.sim_manager.v1.PackageResponse\x12|\n" +
-	"\x17UnsetPackageInUseForSim\x12/.ukama.subscriber.sim_manager.v1.PackageRequest\x1a0.ukama.subscriber.sim_manager.v1.PackageResponse\x12}\n" +
-	"\x18MarkPackageExpiredForSim\x12/.ukama.subscriber.sim_manager.v1.PackageRequest\x1a0.ukama.subscriber.sim_manager.v1.PackageResponse\x12x\n" +
+	"\x12ListPackagesForSim\x12:.ukama.subscriber.sim_manager.v1.ListPackagesForSimRequest\x1a;.ukama.subscriber.sim_manager.v1.ListPackagesForSimResponse\x12x\n" +
 	"\x13RemovePackageForSim\x12/.ukama.subscriber.sim_manager.v1.PackageRequest\x1a0.ukama.subscriber.sim_manager.v1.PackageResponse\x12\x8a\x01\n" +
 	"\x11GetPackagesForSim\x129.ukama.subscriber.sim_manager.v1.GetPackagesForSimRequest\x1a:.ukama.subscriber.sim_manager.v1.GetPackagesForSimResponse\x12w\n" +
 	"\x10GenerateSimToken\x120.ukama.subscriber.sim_manager.v1.SimTokenRequest\x1a1.ukama.subscriber.sim_manager.v1.SimTokenResponse\x12j\n" +
@@ -1827,31 +1824,25 @@ var file_sim_manager_proto_depIdxs = []int32{
 	7,  // 18: ukama.subscriber.sim_manager.v1.SimManagerService.GetSimsByNetwork:input_type -> ukama.subscriber.sim_manager.v1.GetSimsByNetworkRequest
 	14, // 19: ukama.subscriber.sim_manager.v1.SimManagerService.AddPackageForSim:input_type -> ukama.subscriber.sim_manager.v1.AddPackageRequest
 	15, // 20: ukama.subscriber.sim_manager.v1.SimManagerService.ListPackagesForSim:input_type -> ukama.subscriber.sim_manager.v1.ListPackagesForSimRequest
-	19, // 21: ukama.subscriber.sim_manager.v1.SimManagerService.SetPackageInUseForSim:input_type -> ukama.subscriber.sim_manager.v1.PackageRequest
-	19, // 22: ukama.subscriber.sim_manager.v1.SimManagerService.UnsetPackageInUseForSim:input_type -> ukama.subscriber.sim_manager.v1.PackageRequest
-	19, // 23: ukama.subscriber.sim_manager.v1.SimManagerService.MarkPackageExpiredForSim:input_type -> ukama.subscriber.sim_manager.v1.PackageRequest
-	19, // 24: ukama.subscriber.sim_manager.v1.SimManagerService.RemovePackageForSim:input_type -> ukama.subscriber.sim_manager.v1.PackageRequest
-	17, // 25: ukama.subscriber.sim_manager.v1.SimManagerService.GetPackagesForSim:input_type -> ukama.subscriber.sim_manager.v1.GetPackagesForSimRequest
-	12, // 26: ukama.subscriber.sim_manager.v1.SimManagerService.GenerateSimToken:input_type -> ukama.subscriber.sim_manager.v1.SimTokenRequest
-	21, // 27: ukama.subscriber.sim_manager.v1.SimManagerService.GetUsages:input_type -> ukama.subscriber.sim_manager.v1.UsageRequest
-	1,  // 28: ukama.subscriber.sim_manager.v1.SimManagerService.AllocateSim:output_type -> ukama.subscriber.sim_manager.v1.SimResponse
-	1,  // 29: ukama.subscriber.sim_manager.v1.SimManagerService.GetSim:output_type -> ukama.subscriber.sim_manager.v1.SimResponse
-	4,  // 30: ukama.subscriber.sim_manager.v1.SimManagerService.ListSims:output_type -> ukama.subscriber.sim_manager.v1.ListSimsResponse
-	10, // 31: ukama.subscriber.sim_manager.v1.SimManagerService.ToggleSimServiceStatus:output_type -> ukama.subscriber.sim_manager.v1.ToggleSimServiceStatusResponse
-	11, // 32: ukama.subscriber.sim_manager.v1.SimManagerService.TerminateSim:output_type -> ukama.subscriber.sim_manager.v1.TerminateSimResponse
-	6,  // 33: ukama.subscriber.sim_manager.v1.SimManagerService.GetSimsBySubscriber:output_type -> ukama.subscriber.sim_manager.v1.GetSimsBySubscriberResponse
-	8,  // 34: ukama.subscriber.sim_manager.v1.SimManagerService.GetSimsByNetwork:output_type -> ukama.subscriber.sim_manager.v1.GetSimsByNetworkResponse
-	20, // 35: ukama.subscriber.sim_manager.v1.SimManagerService.AddPackageForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
-	16, // 36: ukama.subscriber.sim_manager.v1.SimManagerService.ListPackagesForSim:output_type -> ukama.subscriber.sim_manager.v1.ListPackagesForSimResponse
-	20, // 37: ukama.subscriber.sim_manager.v1.SimManagerService.SetPackageInUseForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
-	20, // 38: ukama.subscriber.sim_manager.v1.SimManagerService.UnsetPackageInUseForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
-	20, // 39: ukama.subscriber.sim_manager.v1.SimManagerService.MarkPackageExpiredForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
-	20, // 40: ukama.subscriber.sim_manager.v1.SimManagerService.RemovePackageForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
-	18, // 41: ukama.subscriber.sim_manager.v1.SimManagerService.GetPackagesForSim:output_type -> ukama.subscriber.sim_manager.v1.GetPackagesForSimResponse
-	13, // 42: ukama.subscriber.sim_manager.v1.SimManagerService.GenerateSimToken:output_type -> ukama.subscriber.sim_manager.v1.SimTokenResponse
-	22, // 43: ukama.subscriber.sim_manager.v1.SimManagerService.GetUsages:output_type -> ukama.subscriber.sim_manager.v1.UsageResponse
-	28, // [28:44] is the sub-list for method output_type
-	12, // [12:28] is the sub-list for method input_type
+	19, // 21: ukama.subscriber.sim_manager.v1.SimManagerService.RemovePackageForSim:input_type -> ukama.subscriber.sim_manager.v1.PackageRequest
+	17, // 22: ukama.subscriber.sim_manager.v1.SimManagerService.GetPackagesForSim:input_type -> ukama.subscriber.sim_manager.v1.GetPackagesForSimRequest
+	12, // 23: ukama.subscriber.sim_manager.v1.SimManagerService.GenerateSimToken:input_type -> ukama.subscriber.sim_manager.v1.SimTokenRequest
+	21, // 24: ukama.subscriber.sim_manager.v1.SimManagerService.GetUsages:input_type -> ukama.subscriber.sim_manager.v1.UsageRequest
+	1,  // 25: ukama.subscriber.sim_manager.v1.SimManagerService.AllocateSim:output_type -> ukama.subscriber.sim_manager.v1.SimResponse
+	1,  // 26: ukama.subscriber.sim_manager.v1.SimManagerService.GetSim:output_type -> ukama.subscriber.sim_manager.v1.SimResponse
+	4,  // 27: ukama.subscriber.sim_manager.v1.SimManagerService.ListSims:output_type -> ukama.subscriber.sim_manager.v1.ListSimsResponse
+	10, // 28: ukama.subscriber.sim_manager.v1.SimManagerService.ToggleSimServiceStatus:output_type -> ukama.subscriber.sim_manager.v1.ToggleSimServiceStatusResponse
+	11, // 29: ukama.subscriber.sim_manager.v1.SimManagerService.TerminateSim:output_type -> ukama.subscriber.sim_manager.v1.TerminateSimResponse
+	6,  // 30: ukama.subscriber.sim_manager.v1.SimManagerService.GetSimsBySubscriber:output_type -> ukama.subscriber.sim_manager.v1.GetSimsBySubscriberResponse
+	8,  // 31: ukama.subscriber.sim_manager.v1.SimManagerService.GetSimsByNetwork:output_type -> ukama.subscriber.sim_manager.v1.GetSimsByNetworkResponse
+	20, // 32: ukama.subscriber.sim_manager.v1.SimManagerService.AddPackageForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
+	16, // 33: ukama.subscriber.sim_manager.v1.SimManagerService.ListPackagesForSim:output_type -> ukama.subscriber.sim_manager.v1.ListPackagesForSimResponse
+	20, // 34: ukama.subscriber.sim_manager.v1.SimManagerService.RemovePackageForSim:output_type -> ukama.subscriber.sim_manager.v1.PackageResponse
+	18, // 35: ukama.subscriber.sim_manager.v1.SimManagerService.GetPackagesForSim:output_type -> ukama.subscriber.sim_manager.v1.GetPackagesForSimResponse
+	13, // 36: ukama.subscriber.sim_manager.v1.SimManagerService.GenerateSimToken:output_type -> ukama.subscriber.sim_manager.v1.SimTokenResponse
+	22, // 37: ukama.subscriber.sim_manager.v1.SimManagerService.GetUsages:output_type -> ukama.subscriber.sim_manager.v1.UsageResponse
+	25, // [25:38] is the sub-list for method output_type
+	12, // [12:25] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
