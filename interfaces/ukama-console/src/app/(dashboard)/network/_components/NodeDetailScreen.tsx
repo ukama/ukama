@@ -663,7 +663,7 @@ const SOFTWARE_STATUS_META: Record<
   unknown: { label: 'Status unknown', color: 'var(--uk-ink-3)' },
 };
 
-const softwareStatusMeta = (status: string) =>
+export const softwareStatusMeta = (status: string) =>
   SOFTWARE_STATUS_META[status as SoftwareStatus] ??
   SOFTWARE_STATUS_META.unknown;
 
@@ -825,6 +825,10 @@ function NodeApps({
 }) {
   const toast = useToast();
   const lock = useNodeOperationStatus(nodeId);
+  const op = lock.operation;
+  const elapsed = useElapsed(
+    op?.type.toLowerCase() === 'updatesoftware' ? op.startedAt : undefined,
+  );
   const offline = (connectivity ?? '').toLowerCase() !== 'online';
   const stateBlocked = !canUpdateInState(state);
   const updateBlockedReason = offline
@@ -836,6 +840,13 @@ function NodeApps({
         : undefined;
   const [updatingName, setUpdatingName] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
+  const [confirmApp, setConfirmApp] = useState<{
+    name: string;
+    current: string;
+    target: string;
+  } | null>(null);
+  const updateDisabled =
+    updatingName !== null || offline || lock.blocked || stateBlocked;
   const [updateSoftware] = useUpdateSoftwareMutation({
     refetchQueries: ['NodeDetail'],
     awaitRefetchQueries: true,
@@ -850,6 +861,7 @@ function NodeApps({
       toast(`Couldn't update ${name}`);
     } finally {
       setUpdatingName(null);
+      lock.refetch(); // the lock holds the update's start time
     }
   };
 
@@ -953,23 +965,24 @@ function NodeApps({
                     color: inProgress ? 'var(--uk-ac-dark)' : meta.color,
                   }}
                 >
-                  {inProgress ? 'Updating…' : meta.label}
+                  {inProgress
+                    ? `Updating…${elapsed ? ` (${elapsed})` : ''}`
+                    : meta.label}
                   {showTarget ? ` → ${app.desiredVersion}` : ''}
                 </span>
                 {canUpdate && (
                   <Button
                     size="small"
                     variant="contained"
-                    disabled={
-                      updatingName !== null ||
-                      offline ||
-                      lock.blocked ||
-                      stateBlocked
-                    }
+                    disabled={updateDisabled}
                     title={updateBlockedReason}
                     onClick={(e) => {
                       e.stopPropagation(); // don't open the resource dialog
-                      runUpdate(app.name, app.desiredVersion);
+                      setConfirmApp({
+                        name: app.name,
+                        current: app.currentVersion,
+                        target: app.desiredVersion,
+                      });
                     }}
                   >
                     {app.status === 'update_failed'
@@ -988,6 +1001,44 @@ function NodeApps({
           appName={selectedApp}
           onClose={() => setSelectedApp(null)}
         />
+      )}
+      {confirmApp && (
+        <AppModal
+          title={`Update ${confirmApp.name}`}
+          width={440}
+          onClose={() => setConfirmApp(null)}
+          footer={
+            <>
+              <Button
+                color="inherit"
+                sx={{ color: 'var(--uk-ink-3)' }}
+                onClick={() => setConfirmApp(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                disabled={updateDisabled}
+                title={updateBlockedReason}
+                onClick={() => {
+                  setConfirmApp(null);
+                  runUpdate(confirmApp.name, confirmApp.target);
+                }}
+              >
+                Update now
+              </Button>
+            </>
+          }
+        >
+          <div
+            style={{ fontSize: 14, color: 'var(--uk-ink-2)', lineHeight: 1.55 }}
+          >
+            This will update{' '}
+            <b style={{ color: 'var(--uk-ink)' }}>{confirmApp.name}</b> on this
+            node from {confirmApp.current || '—'} to {confirmApp.target}. The
+            app is down while it updates.
+          </div>
+        </AppModal>
       )}
     </SectionCard>
   );

@@ -88,7 +88,7 @@ type GetReleaseCatalogRequest struct {
 }
 
 type ListSoftwareRequest struct {
-	NodeId  string `json:"node_id" form:"node_id" query:"node_id" binding:"required"`
+	NodeId  string `json:"node_id" form:"node_id" query:"node_id"`
 	AppName string `json:"app_name" form:"app_name" query:"app_name" binding:"required"`
 	Status  string `json:"status" form:"status" query:"status" binding:"required" validate:"eq=unknown|eq=update_available|eq=up_to_date|eq=update_in_progress|eq=update_failed"`
 }

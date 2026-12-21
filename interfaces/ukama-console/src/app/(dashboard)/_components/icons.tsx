@@ -42,6 +42,7 @@ import SettingsRounded from '@mui/icons-material/SettingsRounded';
 import SimCardRounded from '@mui/icons-material/SimCardRounded';
 import SupportAgentRounded from '@mui/icons-material/SupportAgentRounded';
 import SyncRounded from '@mui/icons-material/SyncRounded';
+import SystemUpdateAltRounded from '@mui/icons-material/SystemUpdateAltRounded';
 import WarningRounded from '@mui/icons-material/WarningRounded';
 
 const REGISTRY: Record<string, React.ComponentType<SvgIconProps>> = {
@@ -74,6 +75,7 @@ const REGISTRY: Record<string, React.ComponentType<SvgIconProps>> = {
   monitor_heart: MonitorHeartRounded,
   network_check: NetworkCheckRounded,
   sync: SyncRounded,
+  system_update_alt: SystemUpdateAltRounded,
   error: ErrorRounded,
   warning: WarningRounded,
   info: InfoRounded,
