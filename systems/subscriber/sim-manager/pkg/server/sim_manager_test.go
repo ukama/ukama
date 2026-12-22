@@ -2647,10 +2647,11 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 
 		simRepo.On("Get", simId).
 			Return(&sims.Sim{Id: simId,
-				Iccid:      testIccid,
-				Status:     ukama.SimStatusServiceOff,
-				Type:       ukama.SimTypeTest,
-				IsPhysical: false,
+				Iccid:            testIccid,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Type:             ukama.SimTypeTest,
+				IsPhysical:       false,
 			}, nil).
 			Once()
 
@@ -2695,6 +2696,46 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 		agentFactory.AssertExpectations(t)
 	})
 
+	notTerminable := []struct {
+		name   string
+		status ukama.SimStatus
+		reason sims.ServiceOffReason
+	}{
+		{"ServiceOn", ukama.SimStatusServiceOn, sims.ServiceOffReasonUnknown},
+		{"ServiceOffNoPackage", ukama.SimStatusServiceOff,
+			sims.ServiceOffReasonNoPackage},
+		{"ServiceOffUnknownReason", ukama.SimStatusServiceOff,
+			sims.ServiceOffReasonUnknown},
+		{"AlreadyTerminated", ukama.SimStatusTerminated, sims.ServiceOffReasonOperator},
+	}
+
+	for _, tc := range notTerminable {
+		t.Run(tc.name, func(t *testing.T) {
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			simRepo := &mocks.SimRepo{}
+
+			simId := uuid.NewV4()
+
+			simRepo.On("Get", simId).
+				Return(&sims.Sim{Id: simId, Iccid: testIccid, Status: tc.status,
+					ServiceOffReason: tc.reason, Type: ukama.SimTypeUkamaData}, nil).
+				Once()
+
+			s := server.NewSimManagerServer(OrgName, simRepo, nil, nil,
+				nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil)
+
+			resp, err := s.TerminateSim(context.TODO(), &pb.SimRequest{
+				SimId: simId.String(),
+			})
+
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+			assert.Nil(t, resp)
+
+			simRepo.AssertExpectations(t)
+			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+				mock.Anything)
+		})
+	}
 }
 
 func TestSimManagerServer_GenerateSimToken(t *testing.T) {
