@@ -18,7 +18,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/ukama/ukama/systems/common/config"
 
@@ -160,22 +162,13 @@ func Test_FullFlow(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("SetPackageInUseForSim", func(t *testing.T) {
-		_, err := c.SetPackageInUseForSim(ctx, &pb.PackageRequest{
-			SimId:     simResp.Sim.Id,
-			PackageId: pkgResp.Packages[0].Id,
-		})
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("RemovePackageForSim", func(t *testing.T) {
+	t.Run("RemovePackageInUseIsRefused", func(t *testing.T) {
 		_, err := c.RemovePackageForSim(ctx, &pb.PackageRequest{
 			SimId:     simResp.Sim.Id,
 			PackageId: pkgResp.Packages[0].Id,
 		})
 
-		assert.NoError(t, err)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 
 	t.Run("ToggleSimStatus", func(t *testing.T) {

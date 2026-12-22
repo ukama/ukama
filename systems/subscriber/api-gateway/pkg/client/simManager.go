@@ -132,20 +132,6 @@ func (sm *SimManager) RemovePackageForSim(req *pb.PackageRequest) (*pb.PackageRe
 	return sm.client.RemovePackageForSim(ctx, req)
 }
 
-func (sm *SimManager) SetPackageInUseForSim(req *pb.PackageRequest) (*pb.PackageResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), sm.timeout)
-	defer cancel()
-
-	return sm.client.SetPackageInUseForSim(ctx, req)
-}
-
-func (sm *SimManager) UnsetPackageInUseForSim(req *pb.PackageRequest) (*pb.PackageResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), sm.timeout)
-	defer cancel()
-
-	return sm.client.UnsetPackageInUseForSim(ctx, req)
-}
-
 func (sm *SimManager) TerminateSim(simId string) (*pb.TerminateSimResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sm.timeout)
 	defer cancel()

@@ -382,6 +382,13 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key strin
 		log.Errorf("Error while pushing metrics on sim terminate operation: %s", err.Error())
 	}
 
+	err = pushActiveSimsCountMetric(sim.NetworkId.String(), es.simRepo, es.orgId,
+		es.metricsPusher)
+	if err != nil {
+		log.Errorf("Error while pushing metrics on sim terminate operation: %s",
+			err.Error())
+	}
+
 	return nil
 }
 

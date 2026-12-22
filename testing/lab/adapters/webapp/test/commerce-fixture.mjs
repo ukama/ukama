@@ -177,7 +177,7 @@ export const commerceFixture = (mode, extension = {}) => provisioningFixture(mod
     const extra=extension.graphql?.(body,db);if(extra)return extra;
     if(body.operationName==='isPackageNameAvailable')return {data:{isPackageNameAvailable:{name:body.variables.name,isAvailable:!db.plans.some(p=>p.name===body.variables.name)}}};
     if(body.operationName==='SimPoolOverview')return {data:{simPoolView:{sims:{error:null}}}};
-    const op=/\b(fixtureEntitlement|updatePackage|addPackage|deletePackage|addSubscriber|deleteSubscriber|allocateSim|addPayment|toggleSimServiceStatus|uploadSims|getPackagesForSim|unsetPackageInUseForSim|removePackageForSim|deleteSim)\s*\(/.exec(body.query)?.[1];if(!op)return;
+    const op=/\b(fixtureEntitlement|updatePackage|addPackage|deletePackage|addSubscriber|deleteSubscriber|allocateSim|addPayment|toggleSimServiceStatus|uploadSims|getPackagesForSim|deleteSim)\s*\(/.exec(body.query)?.[1];if(!op)return;
     const data=body.variables?.data||{},id=/\w+(?:Id|_id):\s*"([^"]+)"/.exec(body.query)?.[1];let value;
     db.operations.push({op,data,id});
     if(op==='fixtureEntitlement'){db.entitlements.push({sim:data.sim,packageId:data.itemId,active:false});value={ok:true};}

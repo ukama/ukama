@@ -78,7 +78,6 @@ Supported events:
 - `create_invalid_package`
 - `wait_package_boundary`
 - `set_package_active`
-- `remove_package_from_sim`
 - `toggle_sim_status` (`set_sim_status` remains an alias)
 - `wait_sim_status`
 - `toggle_service`
@@ -358,9 +357,6 @@ without a real EPC policy-evidence interface. See [Hardware configuration](hardw
 BFF lifecycle events:
 
 ```yaml
-- type: remove_package_from_sim
-  ues: all
-
 - type: add_package_to_sim
   ues: all
   package: daily_1gb

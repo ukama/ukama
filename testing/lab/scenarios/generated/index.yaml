@@ -145,12 +145,6 @@ generated_scenarios:
     topology: medium
     status: wip
     priority: p1
-  - file: package/package_remove_blocks_or_updates_traffic.yaml
-    family: package
-    case: package_remove_blocks_or_updates_traffic
-    topology: simple
-    status: wip
-    priority: p1
   - file: package/package_archive_blocks_new_assignment.yaml
     family: package
     case: package_archive_blocks_new_assignment

@@ -1790,275 +1790,6 @@ func TestSimManagerServer_AllocateSimSaveError(t *testing.T) {
 	}
 }
 
-func TestSimManagerServer_SetPackageInUseForSim(t *testing.T) {
-	t.Run("SimAndPackageFound", func(t *testing.T) {
-		msgbusClient := &cmocks.MsgBusServiceClient{}
-		packageRepo := &mocks.PackageRepo{}
-		simRepo := &mocks.SimRepo{}
-		agentFactory := &mocks.AgentFactory{}
-
-		packageId := uuid.NewV4()
-		dataPlanId := uuid.NewV4()
-		simId := uuid.NewV4()
-
-		simd := &sims.Sim{Id: simId,
-			IsPhysical: false,
-			Status:     ukama.SimStatusServiceOn,
-			Type:       ukama.SimTypeTest,
-		}
-
-		simRepo.On("Get", simId).
-			Return(simd, nil).
-			Once()
-
-		packageRepo.On("Get", packageId).Return(
-			&sims.Package{Id: packageId,
-				SimId:            simId,
-				PackageId:        dataPlanId,
-				DefaultDuration:  1,
-				EndDate:          time.Now().UTC().AddDate(0, 1, 0), // next month
-				IsCurrentlyInUse: false,
-				InitialData:      1024000000,
-				Dlbr:             15000,
-				Ulbr:             2000,
-			}, nil).Once()
-
-		packageRepo.On("Update",
-			[]uuid.UUID{packageId},
-			mock.MatchedBy(func(p *sims.Package) bool {
-				return p.IsCurrentlyInUse && !p.StartDate.IsZero() && !p.EndDate.IsZero() && p.EndDate.After(p.StartDate)
-			}),
-			mock.Anything).Return(nil).Once()
-
-		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
-
-		agentAdapter := agentFactory.On("GetAgentAdapter", simd.Type).
-			Return(&mocks.AgentAdapter{}, true).
-			Once().
-			ReturnArguments.Get(0).(*mocks.AgentAdapter)
-
-		agentAdapter.On("UpdatePackage", mock.Anything,
-			mock.MatchedBy(func(a client.AgentRequestData) bool {
-				return a.Iccid == simd.Iccid &&
-					a.PackageId == dataPlanId.String() &&
-					a.SimPackageId == packageId.String() &&
-					a.TotalData == 1024000000 &&
-					a.Dlbr == 15000 &&
-					a.Ulbr == 2000 &&
-					a.StartTime > 0 &&
-					a.EndTime > a.StartTime
-			})).Return(nil).Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			agentFactory, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-		})
-
-		assert.NoError(t, err)
-		assert.NotNil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-		msgbusClient.AssertExpectations(t)
-		agentAdapter.AssertExpectations(t)
-	})
-
-	t.Run("SimIdNotValid", func(t *testing.T) {
-		simRepo := &mocks.SimRepo{}
-		tokCodec := &mocks.Codec{}
-
-		simId := uuid.NewV4()
-		packageId := uuid.NewV4()
-
-		simRepo.On("Get", mock.Anything).
-			Return(nil, errors.New("sim not found")).
-			Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-	})
-
-	t.Run("SimInUsePackageStillExists", func(t *testing.T) {
-		packageRepo := &mocks.PackageRepo{}
-		simRepo := &mocks.SimRepo{}
-
-		packageId := uuid.NewV4()
-		simId := uuid.NewV4()
-
-		simRepo.On("Get", simId).
-			Return(&sims.Sim{
-				Id:         simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOn,
-				Package: sims.Package{
-					Id: packageId,
-				},
-			}, nil).
-			Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-	})
-
-	t.Run("PackageIdNotValid", func(t *testing.T) {
-		packageRepo := &mocks.PackageRepo{}
-		simRepo := &mocks.SimRepo{}
-
-		simId := uuid.NewV4()
-
-		simRepo.On("Get", simId).
-			Return(&sims.Sim{
-				Id:         simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOn,
-			}, nil).
-			Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: "lol",
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-	})
-
-	t.Run("PackageFetchFailure", func(t *testing.T) {
-		packageRepo := &mocks.PackageRepo{}
-		simRepo := &mocks.SimRepo{}
-
-		packageId := uuid.NewV4()
-		simId := uuid.NewV4()
-
-		simRepo.On("Get", simId).
-			Return(&sims.Sim{
-				Id:         simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOn,
-			}, nil).
-			Once()
-
-		packageRepo.On("Get", packageId).Return(nil, errors.New("fail to get package Info")).Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-	})
-
-	t.Run("SimIdAndPackageSimIdMismatch", func(t *testing.T) {
-		packageRepo := &mocks.PackageRepo{}
-		simRepo := &mocks.SimRepo{}
-
-		packageId := uuid.NewV4()
-		simId := uuid.NewV4()
-
-		simRepo.On("Get", simId).
-			Return(&sims.Sim{Id: simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOn,
-			}, nil).
-			Once()
-
-		packageRepo.On("Get", packageId).Return(
-			&sims.Package{Id: packageId,
-				SimId:            uuid.NewV4(),
-				EndDate:          time.Now().UTC().AddDate(0, 1, 0), // next month
-				IsCurrentlyInUse: false,
-			}, nil).Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-	})
-
-	t.Run("PackageAlreadyExpired", func(t *testing.T) {
-		packageRepo := &mocks.PackageRepo{}
-		simRepo := &mocks.SimRepo{}
-
-		packageId := uuid.NewV4()
-		simId := uuid.NewV4()
-
-		simRepo.On("Get", simId).
-			Return(&sims.Sim{Id: simId,
-				IsPhysical: false,
-				Status:     ukama.SimStatusServiceOn,
-			}, nil).
-			Once()
-
-		packageRepo.On("Get", packageId).Return(
-			&sims.Package{Id: packageId,
-				SimId:            simId,
-				EndDate:          time.Now().UTC().AddDate(0, -1, 0), // one month ago
-				IsCurrentlyInUse: false,
-				IsExpired:        true,
-			}, nil).Once()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.SetPackageInUseForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: packageId.String(),
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-	})
-}
-
 func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 	t.Run("InvalidSimServiceStatus", func(t *testing.T) {
 		simRepo := &mocks.SimRepo{}
@@ -2914,6 +2645,37 @@ func TestSimManagerServer_RemovePackageForSim(t *testing.T) {
 		packageRepo.AssertExpectations(t)
 	})
 
+	t.Run("PackageInUse", func(t *testing.T) {
+		packageRepo := &mocks.PackageRepo{}
+		simRepo := &mocks.SimRepo{}
+		msgbusClient := &cmocks.MsgBusServiceClient{}
+
+		packageId := uuid.NewV4()
+		simId := uuid.NewV4()
+
+		packageRepo.On("Get", packageId).
+			Return(&sims.Package{Id: packageId, SimId: simId}, nil).Once()
+
+		simRepo.On("Get", simId).Return(&sims.Sim{Id: simId}, nil).Once()
+
+		packageRepo.On("Delete", packageId, mock.Anything).
+			Return(sims.ErrPackageInUse).Once()
+
+		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
+			nil, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+
+		resp, err := s.RemovePackageForSim(context.TODO(), &pb.PackageRequest{
+			PackageId: packageId.String(),
+			SimId:     simId.String(),
+		})
+
+		assert.Nil(t, resp)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+
+		packageRepo.AssertExpectations(t)
+		msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything, mock.Anything)
+	})
+
 	t.Run("PackageUUIDInvalid", func(t *testing.T) {
 		packageRepo := &mocks.PackageRepo{}
 
@@ -3034,32 +2796,6 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 	})
 }
 
-func TestSimManagerServer_MarkPackageExpiredForSim(t *testing.T) {
-	t.Run("PackageIdNotValid", func(t *testing.T) {
-		simRepo := &mocks.SimRepo{}
-		packageRepo := &mocks.PackageRepo{}
-		packageClient := &cmocks.PackageClient{}
-
-		simId := uuid.NewV4()
-		orgId := uuid.NewV4()
-
-		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil, packageClient,
-			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil, maxSimsPerSubscriber)
-
-		resp, err := s.MarkPackageExpiredForSim(context.TODO(), &pb.PackageRequest{
-			SimId:     simId.String(),
-			PackageId: "lol",
-		})
-
-		assert.Error(t, err)
-		assert.Nil(t, resp)
-
-		simRepo.AssertExpectations(t)
-		packageRepo.AssertExpectations(t)
-		packageClient.AssertExpectations(t)
-	})
-}
-
 func TestSimManagerServer_TerminateSim(t *testing.T) {
 	t.Run("SimFound", func(t *testing.T) {
 		msgbusClient := &cmocks.MsgBusServiceClient{}
@@ -3070,10 +2806,11 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 
 		simRepo.On("Get", simId).
 			Return(&sims.Sim{Id: simId,
-				Iccid:      testIccid,
-				Status:     ukama.SimStatusServiceOff,
-				Type:       ukama.SimTypeTest,
-				IsPhysical: false,
+				Iccid:            testIccid,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: sims.ServiceOffReasonOperator,
+				Type:             ukama.SimTypeTest,
+				IsPhysical:       false,
 			}, nil).
 			Once()
 
@@ -3118,6 +2855,46 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 		agentFactory.AssertExpectations(t)
 	})
 
+	notTerminable := []struct {
+		name   string
+		status ukama.SimStatus
+		reason sims.ServiceOffReason
+	}{
+		{"ServiceOn", ukama.SimStatusServiceOn, sims.ServiceOffReasonUnknown},
+		{"ServiceOffNoPackage", ukama.SimStatusServiceOff,
+			sims.ServiceOffReasonNoPackage},
+		{"ServiceOffUnknownReason", ukama.SimStatusServiceOff,
+			sims.ServiceOffReasonUnknown},
+		{"AlreadyTerminated", ukama.SimStatusTerminated, sims.ServiceOffReasonOperator},
+	}
+
+	for _, tc := range notTerminable {
+		t.Run(tc.name, func(t *testing.T) {
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			simRepo := &mocks.SimRepo{}
+
+			simId := uuid.NewV4()
+
+			simRepo.On("Get", simId).
+				Return(&sims.Sim{Id: simId, Iccid: testIccid, Status: tc.status,
+					ServiceOffReason: tc.reason, Type: ukama.SimTypeUkamaData}, nil).
+				Once()
+
+			s := server.NewSimManagerServer(OrgName, simRepo, nil, nil,
+				nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+
+			resp, err := s.TerminateSim(context.TODO(), &pb.SimRequest{
+				SimId: simId.String(),
+			})
+
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+			assert.Nil(t, resp)
+
+			simRepo.AssertExpectations(t)
+			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+				mock.Anything)
+		})
+	}
 }
 
 func TestSimManagerServer_GenerateSimToken(t *testing.T) {

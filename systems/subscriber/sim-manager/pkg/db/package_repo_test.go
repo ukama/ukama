@@ -470,7 +470,7 @@ func TestPackageRepo_Delete(t *testing.T) {
 		mock.ExpectBegin()
 
 		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "packages" SET`)).
-			WithArgs(sqlmock.AnyArg(), packageId).
+			WithArgs(sqlmock.AnyArg(), packageId, false).
 			WillReturnResult(sqlmock.NewResult(1, 1))
 
 		mock.ExpectCommit()
@@ -495,7 +495,7 @@ func TestPackageRepo_Delete(t *testing.T) {
 		mock.ExpectBegin()
 
 		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "packages" SET`)).
-			WithArgs(sqlmock.AnyArg(), packageId).
+			WithArgs(sqlmock.AnyArg(), packageId, false).
 			WillReturnError(sql.ErrNoRows)
 
 		r := db.NewPackageRepo(&UkamaDbMock{
@@ -518,7 +518,7 @@ func TestPackageRepo_Delete(t *testing.T) {
 
 		mock.ExpectBegin()
 		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "packages" SET`)).
-			WithArgs(sqlmock.AnyArg(), packageId).
+			WithArgs(sqlmock.AnyArg(), packageId, false).
 			WillReturnResult(sqlmock.NewResult(1, 1))
 
 		r := db.NewPackageRepo(&UkamaDbMock{
@@ -536,4 +536,38 @@ func TestPackageRepo_Delete(t *testing.T) {
 		assert.Error(t, err)
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
+
+	for _, tt := range []struct {
+		name  string
+		found *sqlmock.Rows
+		want  error
+	}{
+		{"PackageInUse", sqlmock.NewRows([]string{"id"}).AddRow(uuid.NewV4()),
+			db.ErrPackageInUse},
+		{"PackageNotFound", sqlmock.NewRows([]string{"id"}), gorm.ErrRecordNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			packageId := uuid.NewV4()
+
+			mock, gdb := prepareDb(t)
+
+			mock.ExpectBegin()
+			mock.ExpectExec(regexp.QuoteMeta(`UPDATE "packages" SET`)).
+				WithArgs(sqlmock.AnyArg(), packageId, false).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+			mock.ExpectQuery(`SELECT "id" FROM "packages"`).
+				WithArgs(packageId, 1).
+				WillReturnRows(tt.found)
+			mock.ExpectRollback()
+
+			r := db.NewPackageRepo(&UkamaDbMock{
+				GormDb: gdb,
+			})
+
+			err := r.Delete(packageId, nil)
+
+			assert.True(t, errors.Is(err, tt.want))
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }

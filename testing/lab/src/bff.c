@@ -5844,29 +5844,6 @@ static int bff_cleanup_call(bff_client_t *c,
     }
 
     if (bff_call(c, op, query, "{}", &root, &err)) {
-        if ((ulab_streq(op, "unsetPackageInUseForSim") ||
-             ulab_streq(op, "removePackageForSim")) &&
-            strstr(err.msg, "package record not found") != NULL) {
-            if (c != NULL && c->logf != NULL) {
-                fprintf(c->logf,
-                        "cleanup ignore: %s: package record not found\n",
-                        op);
-                fflush(c->logf);
-            }
-            return ULAB_OK;
-        }
-
-        if (ulab_streq(op, "unsetPackageInUseForSim") &&
-            strstr(err.msg, "cannot set not in-use package") != NULL) {
-            if (c != NULL && c->logf != NULL) {
-                fprintf(c->logf,
-                        "cleanup ignore: %s: package already not in use\n",
-                        op);
-                fflush(c->logf);
-            }
-            return ULAB_OK;
-        }
-
         if (ulab_streq(op, "toggleSimServiceStatus") &&
             strstr(err.msg, "is invalid for turning off") != NULL) {
             if (c != NULL && c->logf != NULL) {
@@ -5900,117 +5877,6 @@ static int bff_cleanup_call(bff_client_t *c,
     return ULAB_OK;
 }
 
-static const char *cleanup_package_for_ue(const world_t *w,
-                                          const ue_t *ue) {
-    size_t i;
-
-    if (ue->sim_package_id[0] != '\0') {
-        return ue->sim_package_id;
-    }
-
-    for (i = 0; i < w->package_count; i++) {
-        if (ulab_streq(w->packages[i].ref, ue->package_ref) &&
-            w->packages[i].bff_id[0] != '\0') {
-            return w->packages[i].bff_id;
-        }
-    }
-
-    return NULL;
-}
-
-
-static int cleanup_sim_packages_from_bff(bff_client_t *c,
-                                         const ue_t *ue,
-                                         int *failures) {
-    char vars[ULAB_MAX_QUERY];
-    char query[ULAB_MAX_QUERY];
-    char package_record_ids[32][ULAB_MAX_ID];
-    int package_in_use[32];
-    json_t *root;
-    json_t *obj;
-    json_t *arr;
-    json_t *it;
-    json_t *pid;
-    json_t *inuse;
-    ulab_error_t qerr;
-    size_t i;
-    size_t count;
-    int n;
-
-    root = NULL;
-    count = 0;
-    memset(&qerr, 0, sizeof(qerr));
-
-    if (ue == NULL || ue->bff_id[0] == '\0') {
-        return ULAB_OK;
-    }
-
-    snprintf(vars, sizeof(vars), "{\"data\":{\"sim_id\":\"%s\"}}",
-             ue->bff_id);
-
-    if (bff_call(c, "getPackagesForSim", BFF_GET_SIM_PACKAGES, vars,
-        &root, &qerr)) {
-        if (c != NULL && c->logf != NULL) {
-            fprintf(c->logf,
-                    "cleanup warning: getPackagesForSim failed for sim %s: %s\n",
-                    ue->bff_id, qerr.msg);
-            fflush(c->logf);
-        }
-        return ULAB_ERR;
-    }
-
-    obj = dig(root, "data", "getPackagesForSim");
-    arr = obj ? json_object_get(obj, "packages") : NULL;
-    if (arr != NULL && json_is_array(arr)) {
-        for (i = 0; i < json_array_size(arr) && count < 32; i++) {
-            it = json_array_get(arr, i);
-            pid = it ? json_object_get(it, "id") : NULL;
-            if (pid == NULL || !json_is_string(pid) ||
-                json_string_value(pid) == NULL ||
-                json_string_value(pid)[0] == '\0') {
-                pid = it ? json_object_get(it, "package_id") : NULL;
-            }
-            if (pid != NULL && json_is_string(pid) &&
-                json_string_value(pid) != NULL &&
-                json_string_value(pid)[0] != '\0') {
-                ulab_copy(package_record_ids[count],
-                          sizeof(package_record_ids[count]),
-                          json_string_value(pid));
-                inuse = it ? json_object_get(it, "is_currently_in_use") : NULL;
-                package_in_use[count] = inuse != NULL && json_is_true(inuse);
-                count++;
-            }
-        }
-    }
-
-    json_decref(root);
-
-    for (i = 0; i < count; i++) {
-
-        if (package_in_use[i]) {
-            n = snprintf(query, sizeof(query),
-                         "mutation { unsetPackageInUseForSim(data: {"
-                         "packageId: \"%s\", simId: \"%s\"}) { packageId } }",
-                         package_record_ids[i], ue->bff_id);
-            if (n >= 0 && (size_t)n < sizeof(query) &&
-                bff_cleanup_call(c, "unsetPackageInUseForSim", query)) {
-                (*failures)++;
-            }
-        }
-
-        n = snprintf(query, sizeof(query),
-                     "mutation { removePackageForSim(data: {"
-                     "packageId: \"%s\", simId: \"%s\"}) { packageId } }",
-                     package_record_ids[i], ue->bff_id);
-        if (n >= 0 && (size_t)n < sizeof(query) &&
-            bff_cleanup_call(c, "removePackageForSim", query)) {
-            (*failures)++;
-        }
-    }
-
-    return ULAB_OK;
-}
-
 static int cleanup_should_delete_pool_sim(void) {
     const char *v;
 
@@ -6022,7 +5888,6 @@ int bff_cleanup_world(bff_client_t *c,
                       const world_t *w,
                       ulab_error_t *err) {
     char query[ULAB_MAX_QUERY];
-    const char *pkg_id;
     size_t i;
     int failures;
     int n;
@@ -6038,29 +5903,6 @@ int bff_cleanup_world(bff_client_t *c,
 
         if (ue->bff_id[0] == '\0') {
             continue;
-        }
-
-        if (cleanup_sim_packages_from_bff(c, ue, &failures)) {
-            pkg_id = cleanup_package_for_ue(w, ue);
-            if (pkg_id != NULL && pkg_id[0] != '\0') {
-                n = snprintf(query, sizeof(query),
-                             "mutation { unsetPackageInUseForSim(data: {"
-                             "packageId: \"%s\", simId: \"%s\"}) { packageId } }",
-                             pkg_id, ue->bff_id);
-                if (n >= 0 && (size_t)n < sizeof(query) &&
-                    bff_cleanup_call(c, "unsetPackageInUseForSim", query)) {
-                    failures++;
-                }
-
-                n = snprintf(query, sizeof(query),
-                             "mutation { removePackageForSim(data: {"
-                             "packageId: \"%s\", simId: \"%s\"}) { packageId } }",
-                             pkg_id, ue->bff_id);
-                if (n >= 0 && (size_t)n < sizeof(query) &&
-                    bff_cleanup_call(c, "removePackageForSim", query)) {
-                    failures++;
-                }
-            }
         }
 
         n = snprintf(query, sizeof(query),
@@ -6228,12 +6070,6 @@ int bff_cleanup_resource(bff_client_t *c, const char *kind, const char *id,
         op = "deleteSubscriber";
         snprintf(query, sizeof(query), "mutation { deleteSubscriber(subscriberId: \"%s\") { success } }", id);
     } else if (!strcmp(kind, "sim")) {
-        ue_t ue;
-        int failures = 0;
-        memset(&ue, 0, sizeof(ue)); ulab_copy(ue.bff_id, sizeof(ue.bff_id), id);
-        if (cleanup_sim_packages_from_bff(c, &ue, &failures) || failures) {
-            snprintf(err->msg, sizeof(err->msg), "cannot remove owned SIM packages during teardown"); return ULAB_ERR;
-        }
         snprintf(query, sizeof(query), "mutation { toggleSimServiceStatus(data: {sim_id: \"%s\", status: \"service_off\"}) { success } }", id);
         if (bff_call(c, "toggleSimServiceStatus", query, "{}", &root, err)) return ULAB_ERR;
         ok = json_is_true(json_object_get(json_object_get(json_object_get(root, "data"), "toggleSimServiceStatus"), "success"));
