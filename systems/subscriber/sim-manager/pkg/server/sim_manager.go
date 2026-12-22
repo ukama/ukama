@@ -576,6 +576,18 @@ func (s *SimManagerServer) TerminateSim(ctx context.Context, req *pb.SimRequest)
 		return nil, err
 	}
 
+	if sim.Status == ukama.SimStatusTerminated {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"sim %s is already terminated", sim.Id)
+	}
+
+	if sim.Status != ukama.SimStatusServiceOff ||
+		sim.ServiceOffReason != sims.ServiceOffReasonOperator {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"cannot terminate sim %s: turn the sim service off before terminating it",
+			sim.Id)
+	}
+
 	evtMsg := &epb.EventSimTermination{
 		Id:           sim.Id.String(),
 		SubscriberId: sim.SubscriberId.String(),

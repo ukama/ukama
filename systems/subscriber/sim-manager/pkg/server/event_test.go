@@ -1051,6 +1051,56 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileDeleteEvent(t *testing.
 		assert.NoError(t, err)
 	})
 
+	t.Run("SimCountsRefreshed", func(t *testing.T) {
+		msgbusClient := &cmocks.MsgBusServiceClient{}
+		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil)
+
+		simRepo := mocks.SimRepo{}
+		packageRepo := mocks.PackageRepo{}
+
+		simId := uuid.NewV4()
+		networkId := uuid.NewV4()
+
+		simRepo.On("List", testIccid, "", "", "", ukama.SimTypeUnknown,
+			ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
+			Return([]sims.Sim{{Id: simId, NetworkId: networkId, Iccid: testIccid,
+				Status: ukama.SimStatusServiceOn, Type: ukama.SimTypeUkamaData}}, nil).
+			Once()
+
+		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything).
+			Return([]sims.Package{{Id: uuid.NewV4(), SimId: simId,
+				IsCurrentlyInUse: true}}, nil)
+
+		packageRepo.On("Update", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+		simRepo.On("Update", &sims.Sim{Id: simId, Status: ukama.SimStatusTerminated},
+			mock.Anything).Return(nil).Once()
+
+		for _, st := range []ukama.SimStatus{ukama.SimStatusTerminated,
+			ukama.SimStatusServiceOff, ukama.SimStatusServiceOn} {
+			simRepo.On("List", "", "", "", networkId.String(), ukama.SimTypeUnknown, st,
+				uint32(0), false, uint32(0), false).
+				Return([]sims.Sim{}, nil).
+				Once()
+		}
+
+		anyE, err := anypb.New(&epb.AsrProfileDeleted{
+			Subscriber: &epb.Subscriber{Iccid: testIccid}})
+		assert.NoError(t, err)
+
+		s := server.NewSimManagerEventServer(OrgName, orgId, &simRepo, &packageRepo, nil,
+			nil, nil, nil, nil, nil, msgbusClient, "")
+		_, err = s.EventNotification(context.TODO(), &epb.Event{
+			RoutingKey: routingKey,
+			Msg:        anyE,
+		})
+
+		assert.NoError(t, err)
+		simRepo.AssertExpectations(t)
+	})
+
 	t.Run("NextPackagesListError", func(t *testing.T) {
 		msgbusClient := &cmocks.MsgBusServiceClient{}
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
