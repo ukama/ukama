@@ -36,6 +36,24 @@ func (_m *SimRepo) Add(sim *db.Sim, nestedFunc func(*db.Sim, *gorm.DB) error) er
 	return r0
 }
 
+// AddWithSubscriberLimit provides a mock function with given fields: sim, limit, nestedFunc
+func (_m *SimRepo) AddWithSubscriberLimit(sim *db.Sim, limit uint32, nestedFunc func(*db.Sim, *gorm.DB) error) error {
+	ret := _m.Called(sim, limit, nestedFunc)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddWithSubscriberLimit")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(*db.Sim, uint32, func(*db.Sim, *gorm.DB) error) error); ok {
+		r0 = rf(sim, limit, nestedFunc)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // Get provides a mock function with given fields: simId
 func (_m *SimRepo) Get(simId uuid.UUID) (*db.Sim, error) {
 	ret := _m.Called(simId)

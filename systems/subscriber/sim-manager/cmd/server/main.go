@@ -85,6 +85,11 @@ func initConfig() {
 		pkg.ServiceName, serviceConfig.DB, serviceConfig.Service, serviceConfig.MsgClient)
 
 	pkg.IsDebugMode = serviceConfig.DebugMode
+
+	if serviceConfig.MaxSimsPerSubscriber == 0 {
+		log.Fatalf("Invalid config: MaxSimsPerSubscriber must be at least 1, " +
+			"a zero limit rejects every sim allocation.")
+	}
 }
 
 func initDb() sql.Db {
@@ -165,6 +170,7 @@ func runGrpcServer(gormDB sql.Db) {
 		nucleusOrgClient,
 		nucleusUserClient,
 		paymentClient,
+		serviceConfig.MaxSimsPerSubscriber,
 	)
 
 	simManagerEventServer := server.NewSimManagerEventServer(serviceConfig.OrgName,

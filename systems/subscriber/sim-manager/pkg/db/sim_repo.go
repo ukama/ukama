@@ -22,9 +22,14 @@ import (
 )
 
 var ErrNoPackageInUse = errors.New("sim has no package in use")
+var ErrSubscriberSimLimitReached = errors.New("subscriber sim limit reached")
 
 type SimRepo interface {
 	Add(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error
+
+	// This one keeps concurrent allocations for one subscriber within the limit.
+	AddWithSubscriberLimit(sim *Sim, limit uint32, nestedFunc func(*Sim, *gorm.DB) error) error
+
 	Get(simId uuid.UUID) (*Sim, error)
 	List(iccid, imsi, SubscriberId, networkId string, simType ukama.SimType, status ukama.SimStatus,
 		TrafficPolicy uint32, IsPhysical bool, count uint32, sort bool) ([]Sim, error)
@@ -75,6 +80,22 @@ func (s *simRepo) Add(sim *Sim, nestedFunc func(sim *Sim, tx *gorm.DB) error) er
 	})
 
 	return err
+}
+
+func (s *simRepo) AddWithSubscriberLimit(sim *Sim, limit uint32,
+	nestedFunc func(*Sim, *gorm.DB) error) error {
+	return s.Add(sim, func(sim *Sim, tx *gorm.DB) error {
+		err := reserveSubscriberSimSlot(sim.SubscriberId, limit, tx)
+		if err != nil {
+			return err
+		}
+
+		if nestedFunc != nil {
+			return nestedFunc(sim, tx)
+		}
+
+		return nil
+	})
 }
 
 func (s *simRepo) Get(simId uuid.UUID) (*Sim, error) {
@@ -245,4 +266,29 @@ func lockPackageInUse(sim *Sim, tx *gorm.DB) error {
 	}
 
 	return err
+}
+
+func reserveSubscriberSimSlot(subscriberId uuid.UUID, limit uint32, tx *gorm.DB) error {
+	// A row lock cannot guard a subscriber that has no sim yet, so lock on the subscriber id.
+	err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+		subscriberId.String()).Error
+	if err != nil {
+		return err
+	}
+
+	var heldSims int64
+
+	err = tx.Model(&Sim{}).
+		Where("subscriber_id = ? AND status <> ?", subscriberId.String(),
+			ukama.SimStatusTerminated).
+		Count(&heldSims).Error
+	if err != nil {
+		return err
+	}
+
+	if heldSims >= int64(limit) {
+		return ErrSubscriberSimLimitReached
+	}
+
+	return nil
 }
