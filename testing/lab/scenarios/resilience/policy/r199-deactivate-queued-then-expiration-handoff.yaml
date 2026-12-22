@@ -163,6 +163,7 @@ phases:
       - type: traffic
         ues: all
         amount_mb: 2
+        accept_delivered_before_block: true
     checks:
       - type: package_state
         ues: all

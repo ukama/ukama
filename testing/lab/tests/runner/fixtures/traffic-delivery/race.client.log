@@ -1,0 +1,10 @@
+Connecting to host 172.19.0.2, port 5201
+[  5] local 172.19.0.3 port 42662 connected to 172.19.0.2 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  2.00 MBytes  16.8 Mbits/sec    0    372 KBytes       
+[  5]   1.00-10.00  sec  0.00 Bytes  0.00 bits/sec    0    372 KBytes       
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.00  sec  2.00 MBytes  1.68 Mbits/sec    0            sender
+[  5]   0.00-10.00  sec  0.00 Bytes  0.00 bits/sec                  receiver
+iperf3: interrupt - the client has terminated by signal Terminated(15)

@@ -245,7 +245,7 @@ static int runtime_event(void *ctx, const event_spec_t *event, ulab_error_t *err
             rc = runtime_ensure_media(&local->runtime, err);
             if (!rc) rc = runtime_build_and_start_ues(local->opts->repo, &local->runtime, local->world, &nodes, err);
             if (!rc) rc = runtime_wait_ues_attached(&local->runtime, local->world, &nodes, err);
-        } else rc = runtime_generate_traffic(&local->runtime, local->world, &nodes, event->amount_mb, err);
+        } else rc = runtime_generate_traffic(&local->runtime, local->world, &nodes, event->amount_mb, 0, err);
         selector_result_free(&nodes); return rc;
     }
     if (selector_resolve_nodes(local->world, &event->nodes, &nodes, err)) return ULAB_ERR;

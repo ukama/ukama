@@ -64,7 +64,7 @@ int event_traffic(event_ctx_t *ctx, const event_spec_t *event,
     }
     if (event->type == EVT_TRAFFIC) {
         if (runtime_generate_traffic(ctx->runtime, ctx->world, &ues,
-            event->amount_mb, err)) {
+            event->amount_mb, event->accept_delivered_before_block, err)) {
             selector_result_free(&ues);
             return ULAB_ERR;
         }
@@ -88,7 +88,7 @@ int event_traffic(event_ctx_t *ctx, const event_spec_t *event,
             one.idx = &ues.idx[i];
             one.count = 1;
             if (runtime_generate_traffic(ctx->runtime, ctx->world, &one,
-                mb, err)) {
+                mb, 0, err)) {
                 selector_result_free(&ues);
                 return ULAB_ERR;
             }

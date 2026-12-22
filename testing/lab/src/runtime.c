@@ -1076,6 +1076,7 @@ int runtime_generate_traffic(runtime_t *rt,
                              const world_t *w,
                              const selector_result_t *ues,
                              uint64_t amount_mb,
+                             int accept_delivered_before_block,
                              ulab_error_t *err) {
     size_t i;
 
@@ -1086,10 +1087,12 @@ int runtime_generate_traffic(runtime_t *rt,
         char args[4096];
         int rc;
 
-        rc = snprintf(args, sizeof(args), "%s %llu %s",
+        rc = snprintf(args, sizeof(args), "%s %llu %s%s",
                       ue->id,
                       (unsigned long long)amount_mb,
-                      rt->run_dir);
+                      rt->run_dir,
+                      accept_delivered_before_block ?
+                      " accept-delivered-before-block" : "");
 
         if (rc < 0 || (size_t)rc >= sizeof(args)) {
             snprintf(err->msg, sizeof(err->msg),

@@ -41,6 +41,7 @@ phases:
       - type: traffic
         ues: all
         amount_mb: 2
+        accept_delivered_before_block: true
       - type: finalize_ue_sessions
         ues: all
         seconds: 60

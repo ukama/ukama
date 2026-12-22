@@ -494,7 +494,7 @@ int check_runtime(check_ctx_t *ctx, const check_spec_t *check,
             attempt++;
             memset(&tmp, 0, sizeof(tmp));
             rc = runtime_generate_traffic(ctx->runtime, ctx->world, &sel,
-                                          amount, &tmp);
+                                          amount, 0, &tmp);
             if (check->type == CHECK_TRAFFIC_ALLOWED) {
                 expected = rc == ULAB_OK;
             } else {
