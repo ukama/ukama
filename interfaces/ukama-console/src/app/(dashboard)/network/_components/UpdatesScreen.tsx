@@ -8,7 +8,7 @@
 'use client';
 
 /** Updates — every pending software update on the selected network's nodes. */
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -22,11 +22,11 @@ import { EmptyState } from '@/components/EmptyState';
 import SkeletonTable from '@/components/data-table/SkeletonTable';
 import TableFooter from '@/components/data-table/TableFooter';
 import PageHeader from '@/components/PageHeader';
+import { softwareStatusMeta } from '@/features/software/softwareStatus';
 import { usePendingUpdates } from '@/features/software/usePendingUpdates';
 import { heldQuery } from '@/lib/heldQuery';
 import { POLL_OVERVIEW_MS, visiblePoll } from '@/lib/polling';
 import { useNetworkId, useNetworkQueryPending } from '@/lib/useNetworkId';
-import { softwareStatusMeta } from './NodeDetailScreen';
 
 export default function UpdatesScreen() {
   const router = useRouter();
@@ -84,9 +84,84 @@ export default function UpdatesScreen() {
   }, [updates, nodesSection?.nodes, siteNameById]);
 
   const loading = nodesHeld.loading || updatesLoading;
-  const errorMessage =
-    nodesSection?.error?.message ??
-    (updatesError ? "The software service didn't respond." : undefined);
+  let errorMessage = nodesSection?.error?.message;
+  if (!nodesSection && nodesResult.error) {
+    errorMessage = "Couldn't load the node list.";
+  } else if (!errorMessage && updatesError) {
+    errorMessage = "The software service didn't respond.";
+  }
+
+  let content: ReactNode;
+  if (loading) {
+    content = <SkeletonTable cols={6} rows={5} />;
+  } else if (errorMessage) {
+    content = (
+      <EmptyState
+        art="error"
+        title="Couldn't load updates"
+        sub={errorMessage}
+        cta="Try again"
+        onCta={() => {
+          void nodesResult.refetch();
+          void refetchUpdates();
+        }}
+      />
+    );
+  } else if (rows.length === 0) {
+    content = (
+      <EmptyState
+        art="search"
+        title="No pending updates"
+        sub="Apps with an available or failed update appear here."
+      />
+    );
+  } else {
+    content = (
+      <Table>
+        <TableHead>
+          <TableRow>
+            <TableCell>Node</TableCell>
+            <TableCell>Site</TableCell>
+            <TableCell>App</TableCell>
+            <TableCell>Current version</TableCell>
+            <TableCell>Target version</TableCell>
+            <TableCell>Status</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((r) => {
+            const open = () => router.push(`/network/nodes/${r.nodeId}`);
+            const meta = softwareStatusMeta(r.status);
+            return (
+              <TableRow
+                key={r.id}
+                hover
+                tabIndex={0}
+                sx={{ cursor: 'pointer' }}
+                onClick={open}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') open();
+                }}
+              >
+                <TableCell style={{ fontWeight: 600 }}>{r.node}</TableCell>
+                <TableCell className="muted">{r.site}</TableCell>
+                <TableCell>{r.app}</TableCell>
+                <TableCell className="tnum">
+                  {r.currentVersion || '—'}
+                </TableCell>
+                <TableCell className="tnum">
+                  {r.desiredVersion || '—'}
+                </TableCell>
+                <TableCell style={{ fontWeight: 600, color: meta.color }}>
+                  {meta.label}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    );
+  }
 
   return (
     <div className="page">
@@ -96,74 +171,7 @@ export default function UpdatesScreen() {
         sub="Software updates waiting on nodes in this network."
       />
       <div className="card card-pad">
-        <div className="tbl-wrap">
-          {loading ? (
-            <SkeletonTable cols={6} rows={5} />
-          ) : errorMessage ? (
-            <EmptyState
-              art="error"
-              title="Couldn't load updates"
-              sub={errorMessage}
-              cta="Try again"
-              onCta={() => {
-                nodesResult.refetch();
-                refetchUpdates();
-              }}
-            />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              art="search"
-              title="No pending updates"
-              sub="Apps with an available or failed update appear here."
-            />
-          ) : (
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <TableCell>Node</TableCell>
-                  <TableCell>Site</TableCell>
-                  <TableCell>App</TableCell>
-                  <TableCell>Current version</TableCell>
-                  <TableCell>Target version</TableCell>
-                  <TableCell>Status</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {rows.map((r) => {
-                  const open = () => router.push(`/network/nodes/${r.nodeId}`);
-                  const meta = softwareStatusMeta(r.status);
-                  return (
-                    <TableRow
-                      key={r.id}
-                      hover
-                      tabIndex={0}
-                      sx={{ cursor: 'pointer' }}
-                      onClick={open}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') open();
-                      }}
-                    >
-                      <TableCell style={{ fontWeight: 600 }}>
-                        {r.node}
-                      </TableCell>
-                      <TableCell className="muted">{r.site}</TableCell>
-                      <TableCell>{r.app}</TableCell>
-                      <TableCell className="tnum">
-                        {r.currentVersion || '—'}
-                      </TableCell>
-                      <TableCell className="tnum">
-                        {r.desiredVersion || '—'}
-                      </TableCell>
-                      <TableCell style={{ fontWeight: 600, color: meta.color }}>
-                        {meta.label}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </div>
+        <div className="tbl-wrap">{content}</div>
         {!loading && !errorMessage && (
           <TableFooter count={rows.length} noun="pending updates" />
         )}

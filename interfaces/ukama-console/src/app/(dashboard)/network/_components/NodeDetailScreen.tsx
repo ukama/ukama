@@ -44,6 +44,7 @@ import SectionCard from '@/components/SectionCard';
 import { useToast } from '@/components/ToastProvider';
 import { ActionButton } from '@/components/ActionButton';
 import { byWhom, prettyOpType, useElapsed } from '@/features/operations/labels';
+import { softwareStatusMeta } from '@/features/software/softwareStatus';
 import { useNodeOperationStatus } from '@/features/operations/useOperationStatus';
 import { metricLabel } from '@/lib/labels';
 import { toUkamaNode } from '@/lib/mappers/nodes';
@@ -645,29 +646,6 @@ export default function NodeDetailScreen({ nodeId }: { nodeId: string }) {
 }
 
 /** Software tab — node apps as a card grid (legacy NodeSoftwareTab). */
-/** Presentable label + colour for each backend SoftwareStatusType. */
-type SoftwareStatus =
-  | 'up_to_date'
-  | 'update_available'
-  | 'update_in_progress'
-  | 'update_failed'
-  | 'unknown';
-
-const SOFTWARE_STATUS_META: Record<
-  SoftwareStatus,
-  { label: string; color: string }
-> = {
-  up_to_date: { label: 'Up to date', color: 'var(--uk-success)' },
-  update_available: { label: 'Update available', color: 'var(--uk-ac-dark)' },
-  update_in_progress: { label: 'Updating…', color: 'var(--uk-ac-dark)' },
-  update_failed: { label: 'Update failed', color: 'var(--uk-error)' },
-  unknown: { label: 'Status unknown', color: 'var(--uk-ink-3)' },
-};
-
-export const softwareStatusMeta = (status: string) =>
-  SOFTWARE_STATUS_META[status as SoftwareStatus] ??
-  SOFTWARE_STATUS_META.unknown;
-
 function SoftwareStatusIcon({ status }: { status: string }) {
   const sx = { fontSize: 18, color: softwareStatusMeta(status).color };
   switch (status) {
@@ -832,13 +810,14 @@ function NodeApps({
   const elapsed = useElapsed(
     op?.type.toLowerCase() === 'updatesoftware' ? op.startedAt : undefined,
   );
+  const updatingLabel = elapsed ? `Updating… (${elapsed})` : 'Updating…';
   const client = useApolloClient();
   const updateRunning = apps.some((a) => a.status === 'update_in_progress');
   const wasRunning = useRef(false);
   useEffect(() => {
     if (!updateRunning) {
       if (wasRunning.current) {
-        client.refetchQueries({ include: ['TopBarAlerts'] });
+        void client.refetchQueries({ include: ['TopBarAlerts'] });
       }
       wasRunning.current = false;
       return;
@@ -846,7 +825,7 @@ function NodeApps({
     wasRunning.current = true;
     const id = setInterval(() => {
       if (document.visibilityState !== 'hidden') {
-        client.refetchQueries({ include: ['NodeDetail'] });
+        void client.refetchQueries({ include: ['NodeDetail'] });
       }
     }, UPDATE_POLL_MS);
     return () => clearInterval(id);
@@ -987,9 +966,7 @@ function NodeApps({
                     color: inProgress ? 'var(--uk-ac-dark)' : meta.color,
                   }}
                 >
-                  {inProgress
-                    ? `Updating…${elapsed ? ` (${elapsed})` : ''}`
-                    : meta.label}
+                  {inProgress ? updatingLabel : meta.label}
                   {showTarget ? ` → ${app.desiredVersion}` : ''}
                 </span>
                 {canUpdate && (
@@ -1044,7 +1021,7 @@ function NodeApps({
                 title={updateBlockedReason}
                 onClick={() => {
                   setConfirmApp(null);
-                  runUpdate(confirmApp.name, confirmApp.target);
+                  void runUpdate(confirmApp.name, confirmApp.target);
                 }}
               >
                 Update now
