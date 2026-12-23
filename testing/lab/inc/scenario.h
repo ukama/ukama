@@ -284,6 +284,7 @@ typedef struct {
     selector_t   nodes;
     selector_t   sites;
     uint64_t     amount_mb;
+    int          accept_delivered_before_block;
     uint32_t     retry_busy_seconds;
     int64_t      offset_seconds;
     char         profile[ULAB_MAX_REF];

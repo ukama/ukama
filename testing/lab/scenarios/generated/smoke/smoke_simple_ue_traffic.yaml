@@ -54,6 +54,7 @@ phases:
       - type: traffic
         ues: all
         amount_mb: 1024
+        accept_delivered_before_block: true
     checks:
       - type: ue_attached
         ues: all

@@ -790,15 +790,24 @@ static void write_software_preflight(FILE *f, const gen_case_t *c) {
 }
 
 static int write_one_event(FILE *f, const char *event,
-                           const topo_profile_t *profile) {
+                           const topo_profile_t *profile, uint64_t package_mb,
+                           uint64_t *sent_mb) {
     if (ulab_streq(event, "traffic") || ulab_streq(event, "traffic_1gb") ||
         ulab_streq(event, "traffic_2gb_per_ue") ||
         ulab_streq(event, "traffic_5gb_per_ue")) {
+        uint64_t amount_mb = event_amount_mb(event, profile);
+        int reaches_limit = *sent_mb < package_mb &&
+            *sent_mb + amount_mb >= package_mb;
+
+        *sent_mb += amount_mb;
         fprintf(f,
                 "      - type: traffic\n"
                 "        ues: all\n"
                 "        amount_mb: %llu\n",
-                (unsigned long long)event_amount_mb(event, profile));
+                (unsigned long long)amount_mb);
+        if (reaches_limit) {
+            fprintf(f, "        accept_delivered_before_block: true\n");
+        }
         return ULAB_OK;
     }
     if (ulab_streq(event, "traffic_by_profile")) {
@@ -1177,6 +1186,8 @@ static int write_case_scenario(const gen_opts_t *opts,
     int needs_ues;
     int software_only;
     int site_restart;
+    uint64_t package_mb;
+    uint64_t sent_mb = 0;
     size_t i;
     FILE *f;
 
@@ -1198,6 +1209,11 @@ static int write_case_scenario(const gen_opts_t *opts,
     software_only = software_update_success_case(family, c);
     needs_ues = software_only ? 0 : case_needs_ues(family, c);
     site_restart = !wip && case_has_event(c, "restart_site");
+    package_mb = p->traffic_mb_per_ue ? p->traffic_mb_per_ue : 1024;
+    if (site_restart) {
+        /* Leave room for pre/post-restart traffic probes. */
+        package_mb *= 2;
+    }
     packages = scenario_package_count(c, p);
     seed = ulab_hash32(family->name, 62000);
     seed = ulab_hash32(c->name, seed);
@@ -1236,10 +1252,7 @@ static int write_case_scenario(const gen_opts_t *opts,
 
     write_world(f, p, software_only);
     if (!software_only) {
-        /* Leave room for pre/post-restart traffic probes. */
-        write_packages(f, packages, site_restart ?
-                       2 * (p->traffic_mb_per_ue ? p->traffic_mb_per_ue : 1024) :
-                       p->traffic_mb_per_ue);
+        write_packages(f, packages, package_mb);
     }
     write_setup(f, software_only);
     write_runtime(f, site_restart ? 0 : needs_ues);
@@ -1274,7 +1287,7 @@ static int write_case_scenario(const gen_opts_t *opts,
         fprintf(f, "      - type: check\n");
     } else {
         for (i = 0; i < c->event_count; i++) {
-            write_one_event(f, c->events[i], p);
+            write_one_event(f, c->events[i], p, package_mb, &sent_mb);
         }
     }
 

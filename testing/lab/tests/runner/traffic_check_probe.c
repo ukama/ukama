@@ -49,11 +49,13 @@ int hardware_check_runtime(check_ctx_t *ctx, const check_spec_t *check,
 
 int runtime_generate_traffic(runtime_t *rt, const world_t *world,
                              const selector_result_t *ues, uint64_t amount,
+                             int accept_delivered_before_block,
                              ulab_error_t *err) {
     (void)rt;
     (void)world;
     (void)ues;
     (void)amount;
+    (void)accept_delivered_before_block;
 
     if (traffic_result != ULAB_OK) {
         snprintf(err->msg, sizeof(err->msg), "traffic failed");

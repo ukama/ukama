@@ -92,13 +92,20 @@ case "$MODE" in
             IPERF=(timeout "$IPERF_TIMEOUT_SEC" iperf3)
         fi
 
+        LIMIT=(-t "${IPERF_TIME:-10}")
         if [[ -n "$MB" ]]; then
-            podman exec "ue-${IMSI}" "${IPERF[@]}" --forceflush -c "$MEDIA_IP" \
-                -p "$IPERF_PORT" -n "${MB}M"
-        else
-            podman exec "ue-${IMSI}" "${IPERF[@]}" --forceflush -c "$MEDIA_IP" \
-                -p "$IPERF_PORT" -t "${IPERF_TIME:-10}"
+            LIMIT=(-n "${MB}M")
         fi
+
+        IPERF_LOG="$(mktemp)"
+        trap 'rm -f "$IPERF_LOG"' EXIT
+        iperf_rc=0
+        podman exec "ue-${IMSI}" "${IPERF[@]}" --forceflush -c "$MEDIA_IP" \
+            -p "$IPERF_PORT" "${LIMIT[@]}" 2>&1 | tee "$IPERF_LOG" || iperf_rc=$?
+        if grep -q 'terminated by signal' "$IPERF_LOG"; then
+            exit 124
+        fi
+        exit "$iperf_rc"
         ;;
     *)
         echo "unknown mode $MODE" >&2

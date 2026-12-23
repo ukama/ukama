@@ -1169,6 +1169,12 @@ static int apply_event_field(event_spec_t *e, const char *key,
         ulab_streq(key, "seconds")) {
         return ulab_parse_u64(val, &e->amount_mb);
     }
+    if (ulab_streq(key, "accept_delivered_before_block")) {
+        if (e->type != EVT_TRAFFIC) return ULAB_ERR;
+        e->accept_delivered_before_block = ulab_streq(val, "true") ||
+            ulab_streq(val, "1");
+        return ULAB_OK;
+    }
     if (ulab_streq(key, "retry_busy_seconds")) {
         uint64_t seconds;
 

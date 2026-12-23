@@ -1,0 +1,10 @@
+Connecting to host 172.19.0.2, port 5201
+[  5] local 172.19.0.3 port 33852 connected to 172.19.0.2 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  2.00 MBytes  16.8 Mbits/sec    0    355 KBytes       
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-1.00   sec  2.00 MBytes  16.8 Mbits/sec    0            sender
+[  5]   0.00-1.00   sec  2.00 MBytes  16.8 Mbits/sec                  receiver
+
+iperf Done.
