@@ -53,6 +53,9 @@ const (
 	maxLeaseTTL       = time.Hour
 	sweeperInterval   = 30 * time.Second
 
+	maxWindow           = 25 * time.Hour
+	windowOpenTolerance = time.Minute
+
 	operationManagerSweeperActor = "operation-manager-sweeper"
 	operationMonitorActor        = "operation-monitor"
 	operationMonitorSweeperActor = "operation-monitor-sweeper"
@@ -98,15 +101,28 @@ func (s *OperationServer) StartOperation(ctx context.Context,
 	if lease == 0 {
 		lease = defaultLeaseTTL
 	}
+	win, err := requestWindow(req)
+	if err != nil {
+		return nil, err
+	}
 
 	if req.IdempotencyKey != "" {
-		resp, err := s.replay(ctx, req, targets)
+		resp, err := s.replay(ctx, req, targets, win)
 		if resp != nil || err != nil {
 			return resp, err
 		}
 	}
 
-	ops := newGroup(req, targets, lease)
+	now := time.Now().UTC()
+	expires := now.Add(lease)
+	if win != nil {
+		if err := win.checkOpen(now); err != nil {
+			return nil, err
+		}
+		expires = win.endsAt
+	}
+
+	ops := newGroup(req, targets, expires, win)
 	err = s.repos.Operations.Add(ctx, ops, func(tx *gorm.DB) error {
 		if err := s.repos.Locks.Acquire(tx, ops, mustBeFree); err != nil {
 			return err
@@ -123,7 +139,7 @@ func (s *OperationServer) StartOperation(ctx context.Context,
 	})
 	if req.IdempotencyKey != "" && (errors.Is(err, db.ErrIdempotencyKeyTaken) ||
 		errors.Is(err, db.ErrLockConflict)) {
-		resp, rerr := s.replay(ctx, req, targets)
+		resp, rerr := s.replay(ctx, req, targets, win)
 		if resp != nil || rerr != nil {
 			return resp, rerr
 		}
@@ -146,9 +162,57 @@ func (s *OperationServer) StartOperation(ctx context.Context,
 	return &pb.StartOperationResponse{Operations: toPbList(ops)}, nil
 }
 
+type window struct {
+	startsAt time.Time
+	endsAt   time.Time
+}
+
+func requestWindow(req *pb.StartOperationRequest) (*window, error) {
+	if req.Window == nil {
+		return nil, nil
+	}
+	if req.LeaseSeconds != 0 {
+		return nil, status.Error(codes.InvalidArgument,
+			"lease seconds and window cannot be set together")
+	}
+	if !req.Window.StartsAt.IsValid() || !req.Window.EndsAt.IsValid() {
+		return nil, status.Error(codes.InvalidArgument,
+			"window must have a valid start and end")
+	}
+
+	win := &window{
+		startsAt: req.Window.StartsAt.AsTime().Truncate(time.Microsecond),
+		endsAt:   req.Window.EndsAt.AsTime().Truncate(time.Microsecond),
+	}
+	if !win.endsAt.After(win.startsAt) {
+		return nil, status.Error(codes.InvalidArgument,
+			"window end must be after its start")
+	}
+	if win.endsAt.Sub(win.startsAt) > maxWindow {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"window must be at most %d hours", int(maxWindow.Hours()))
+	}
+	return win, nil
+}
+
+func (w *window) checkOpen(now time.Time) error {
+	if !w.endsAt.After(now) {
+		return status.Errorf(codes.InvalidArgument, "window ended at %s",
+			w.endsAt.Format(time.RFC3339))
+	}
+	if w.startsAt.After(now.Add(windowOpenTolerance)) {
+		return status.Errorf(codes.InvalidArgument, "window does not open until %s",
+			w.startsAt.Format(time.RFC3339))
+	}
+	return nil
+}
+
 func newGroup(req *pb.StartOperationRequest, targets []string,
-	lease time.Duration) []*db.Operation {
-	expires := time.Now().UTC().Add(lease)
+	expires time.Time, win *window) []*db.Operation {
+	var windowStartsAt *time.Time
+	if win != nil {
+		windowStartsAt = &win.startsAt
+	}
 	ops := make([]*db.Operation, 0, len(targets))
 	for _, key := range targets {
 		ops = append(ops, &db.Operation{
@@ -159,6 +223,7 @@ func newGroup(req *pb.StartOperationRequest, targets []string,
 			RequestedBy:    req.RequestedBy,
 			ResourceKey:    key,
 			LeaseExpiresAt: expires,
+			WindowStartsAt: windowStartsAt,
 		})
 	}
 
@@ -174,7 +239,7 @@ func newGroup(req *pb.StartOperationRequest, targets []string,
 }
 
 func (s *OperationServer) replay(ctx context.Context, req *pb.StartOperationRequest,
-	targets []string) (*pb.StartOperationResponse, error) {
+	targets []string, win *window) (*pb.StartOperationResponse, error) {
 	ops, err := s.groupByIdempotencyKey(ctx, req.IdempotencyKey)
 	if err != nil {
 		return nil, repoErr(err)
@@ -190,6 +255,10 @@ func (s *OperationServer) replay(ctx context.Context, req *pb.StartOperationRequ
 		return nil, status.Errorf(codes.InvalidArgument,
 			"idempotency key %q belongs to %s %s operation on %s",
 			req.IdempotencyKey, ops[0].System, ops[0].Type, strings.Join(keys, ","))
+	}
+	if !sameWindow(ops[0], win) {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"idempotency key %q was used with a different window", req.IdempotencyKey)
 	}
 	return &pb.StartOperationResponse{Operations: toPbList(ops)}, nil
 }
@@ -221,6 +290,13 @@ func sameRequest(ops []*db.Operation, req *pb.StartOperationRequest,
 		}
 	}
 	return true
+}
+
+func sameWindow(op *db.Operation, win *window) bool {
+	if op.WindowStartsAt == nil || win == nil {
+		return op.WindowStartsAt == nil && win == nil
+	}
+	return op.WindowStartsAt.Equal(win.startsAt) && op.LeaseExpiresAt.Equal(win.endsAt)
 }
 
 func validateResourceKeys(field string, keys []string) ([]string, error) {
@@ -450,6 +526,12 @@ func toPb(o *db.Operation) *pb.Operation {
 	}
 	if o.GroupId != nil {
 		out.GroupId = o.GroupId.String()
+	}
+	if o.WindowStartsAt != nil {
+		out.Window = &pb.Window{
+			StartsAt: timestamppb.New(*o.WindowStartsAt),
+			EndsAt:   timestamppb.New(o.LeaseExpiresAt),
+		}
 	}
 	if o.StartedAt != nil {
 		out.StartedAt = timestamppb.New(*o.StartedAt)

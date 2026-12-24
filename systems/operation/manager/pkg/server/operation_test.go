@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/msgbus"
@@ -816,6 +817,155 @@ func TestStartOperationLease(t *testing.T) {
 
 			assert.Equal(t, codes.InvalidArgument, status.Code(err))
 			r.assertUntouched(t)
+		})
+	}
+}
+
+func windowRequest(starts, ends time.Time) *pb.StartOperationRequest {
+	req := startRequest("node:t", "node:a")
+	req.Window = &pb.Window{
+		StartsAt: timestamppb.New(starts), EndsAt: timestamppb.New(ends),
+	}
+	return req
+}
+
+func TestStartOperationWindow(t *testing.T) {
+	now := time.Now().UTC()
+
+	for name, tc := range map[string]struct {
+		starts, ends time.Time
+	}{
+		"LongerThanMaxLease":    {now.Add(-time.Minute), now.Add(3 * time.Hour)},
+		"JoinedLate":            {now.Add(-2 * time.Hour), now.Add(time.Hour)},
+		"MaxLength":             {now, now.Add(maxWindow)},
+		"OpensWithinTolerance":  {now.Add(30 * time.Second), now.Add(time.Hour)},
+		"NanosecondsAreDropped": {now.Truncate(time.Second).Add(1500), now.Truncate(time.Second).Add(time.Hour + 1500)},
+	} {
+		t.Run(name+"LocksUntilWindowEnds", func(t *testing.T) {
+			r := newTestRepos()
+			r.adds(mock.Anything)
+
+			resp, err := r.server().StartOperation(context.Background(),
+				windowRequest(tc.starts, tc.ends))
+
+			assert.NoError(t, err)
+			starts := tc.starts.Truncate(time.Microsecond)
+			ends := tc.ends.Truncate(time.Microsecond)
+			ops := r.calls("Add")[0].Arguments.Get(1).([]*db.Operation)
+			assert.Len(t, ops, 2)
+			for i, op := range ops {
+				assert.Equal(t, ends, op.LeaseExpiresAt)
+				assert.Equal(t, starts, *op.WindowStartsAt)
+				assert.Equal(t, starts, resp.Operations[i].Window.StartsAt.AsTime())
+				assert.Equal(t, ends, resp.Operations[i].Window.EndsAt.AsTime())
+				assert.Equal(t, ends, resp.Operations[i].LeaseExpiresAt.AsTime())
+			}
+			r.assertExpectations(t)
+		})
+	}
+
+	valid := func() *pb.StartOperationRequest {
+		return windowRequest(now, now.Add(3*time.Hour))
+	}
+	for name, edit := range map[string]func(*pb.StartOperationRequest){
+		"WithLeaseSeconds": func(r *pb.StartOperationRequest) { r.LeaseSeconds = 60 },
+		"MissingStart":     func(r *pb.StartOperationRequest) { r.Window.StartsAt = nil },
+		"MissingEnd":       func(r *pb.StartOperationRequest) { r.Window.EndsAt = nil },
+		"InvalidEnd": func(r *pb.StartOperationRequest) {
+			r.Window.EndsAt.Nanos = -1
+		},
+		"EndEqualsStart": func(r *pb.StartOperationRequest) {
+			r.Window.EndsAt = r.Window.StartsAt
+		},
+		"EndBeforeStart": func(r *pb.StartOperationRequest) {
+			r.Window.EndsAt = timestamppb.New(now.Add(-time.Hour))
+		},
+		"TooLong": func(r *pb.StartOperationRequest) {
+			r.Window.EndsAt = timestamppb.New(now.Add(maxWindow + time.Second))
+		},
+		"AlreadyEnded": func(r *pb.StartOperationRequest) {
+			r.Window.StartsAt = timestamppb.New(now.Add(-2 * time.Hour))
+			r.Window.EndsAt = timestamppb.New(now.Add(-time.Hour))
+		},
+		"NotOpenYet": func(r *pb.StartOperationRequest) {
+			r.Window.StartsAt = timestamppb.New(now.Add(10 * time.Minute))
+		},
+	} {
+		t.Run(name+"IsInvalidArgument", func(t *testing.T) {
+			r := newTestRepos()
+			req := valid()
+			edit(req)
+
+			_, err := r.server().StartOperation(context.Background(), req)
+
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			r.assertUntouched(t)
+		})
+	}
+
+	t.Run("LeaseHasNoWindow", func(t *testing.T) {
+		r := newTestRepos()
+		r.adds(mock.Anything)
+
+		resp, err := r.server().StartOperation(context.Background(),
+			startRequest("node:abc"))
+
+		assert.NoError(t, err)
+		assert.Nil(t, resp.Operations[0].Window)
+	})
+}
+
+func TestStartOperationWindowReplay(t *testing.T) {
+	starts := time.Now().UTC().Add(-3 * time.Hour)
+	ends := starts.Add(2 * time.Hour)
+	stored := func(windowStartsAt *time.Time) []*db.Operation {
+		leader := &db.Operation{Id: uuid.NewV4(), Type: "RestartNode",
+			System: "node", ResourceKey: "node:a",
+			LeaseExpiresAt: ends.Truncate(time.Microsecond),
+			WindowStartsAt: windowStartsAt}
+		member := *leader
+		member.Id, member.GroupId, member.ResourceKey = uuid.NewV4(), &leader.Id, "node:t"
+		return []*db.Operation{leader, &member}
+	}
+	storedStart := starts.Truncate(time.Microsecond)
+
+	t.Run("SameWindowReturnsTheGroupAfterItEnded", func(t *testing.T) {
+		r := newTestRepos()
+		existing := stored(&storedStart)
+		r.findsGroup(existing)
+		req := windowRequest(starts, ends)
+		req.IdempotencyKey = "key"
+
+		resp, err := r.server().StartOperation(context.Background(), req)
+
+		assert.NoError(t, err)
+		assert.Len(t, resp.Operations, 2)
+		assert.Equal(t, existing[0].Id.String(), resp.Operations[0].Id)
+		assert.Empty(t, r.calls("Add"))
+		r.assertExpectations(t)
+	})
+
+	lease := startRequest("node:t", "node:a")
+	for name, tc := range map[string]struct {
+		stored *time.Time
+		req    *pb.StartOperationRequest
+	}{
+		"AnotherStart":     {&storedStart, windowRequest(starts.Add(time.Minute), ends)},
+		"AnotherEnd":       {&storedStart, windowRequest(starts, ends.Add(time.Minute))},
+		"LeaseAfterWindow": {&storedStart, lease},
+		"WindowAfterLease": {nil, windowRequest(starts, ends)},
+	} {
+		t.Run(name+"IsInvalidArgument", func(t *testing.T) {
+			r := newTestRepos()
+			r.findsGroup(stored(tc.stored))
+			tc.req.IdempotencyKey = "key"
+
+			_, err := r.server().StartOperation(context.Background(), tc.req)
+
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "different window")
+			assert.Empty(t, r.calls("Add"))
+			r.assertExpectations(t)
 		})
 	}
 }
