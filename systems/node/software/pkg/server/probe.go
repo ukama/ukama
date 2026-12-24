@@ -9,15 +9,13 @@
 package server
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 
 	"github.com/ukama/ukama/systems/node/software/pkg/db"
 )
 
-// The node supplies a fresh nonce after starting a candidate. Return the
-// challenge through the ordinary management path, never in the poll reply.
+// Send the trial's probe ID through Mesh to check bidirectional connectivity.
 func (b *backend) probe(node string, data []byte) ([]byte, error) {
 	var job db.ManagedUpdate
 	var req struct {
@@ -45,20 +43,15 @@ func (b *backend) probe(node string, data []byte) ([]byte, error) {
 		return nil, errConflict
 	}
 
-	text := []byte("ukama-probe-v1:" + node + ":" + job.OperationId +
-		":" + job.Digest + ":" + req.Nonce)
 	if req.Challenge != "" {
-		sig, err := hex.DecodeString(req.Challenge)
-		public := b.key.Public().(ed25519.PublicKey)
-		if err != nil || !ed25519.Verify(public, text, sig) {
+		if req.Challenge != req.Nonce {
 			return nil, errConflict
 		}
 		return data, nil
 	}
 
-	sig := ed25519.Sign(b.key, text)
 	body, err := json.Marshal(map[string]string{
-		"operationId": job.OperationId, "challenge": hex.EncodeToString(sig),
+		"operationId": job.OperationId, "challenge": req.Nonce,
 	})
 	if err != nil {
 		return nil, err

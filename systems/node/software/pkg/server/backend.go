@@ -11,22 +11,17 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
-	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/node/software/pkg/db"
 	"gorm.io/gorm"
 )
@@ -36,105 +31,79 @@ var errInvalid = errors.New("invalid request")
 
 type backend struct {
 	*SoftwareServer
-	key ed25519.PrivateKey
+	origin    string
+	artifacts string
+	local     bool
 }
 
-func signingKey(path string) (ed25519.PrivateKey, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+func labAddress(addr string) (string, error) {
+	endpoint, err := netip.ParseAddrPort(addr)
+	if err != nil || endpoint.Port() == 0 || endpoint.String() != addr ||
+		!endpoint.Addr().Is4() || (!endpoint.Addr().IsPrivate() &&
+		endpoint.Addr().String() != "127.0.0.1") {
+		return "", errors.New("SOFTWARE_LAB_ADDR must be a private IPv4 address or 127.0.0.1 and a port")
 	}
-	block, rest := pem.Decode(data)
-	if block == nil || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, errors.New("expected a single PKCS8 key")
-	}
-	private, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	key, ok := private.(ed25519.PrivateKey)
-	if !ok {
-		return nil, errors.New("expected Ed25519 signing key")
-	}
-	return key, nil
+	return netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), endpoint.Port()).String(), nil
 }
 
-// A dedicated listener keeps recovery independent of the node's Mesh.
+// Enable plain HTTP only when the operator selects a lab interface.
+// Keep operator commands on a separate loopback listener on the same port.
 func (s *SoftwareServer) StartBackend(conn *gorm.DB) error {
-	addr := os.Getenv("SOFTWARE_BACKEND_ADDR")
+	addr := os.Getenv("SOFTWARE_LAB_ADDR")
 	if addr == "" {
 		return nil
 	}
-	key, err := signingKey(os.Getenv("SOFTWARE_BACKEND_SIGNING_KEY"))
+	local, err := labAddress(addr)
 	if err != nil {
 		return err
 	}
-	cert, err := tls.LoadX509KeyPair(os.Getenv("SOFTWARE_BACKEND_CERT"),
-		os.Getenv("SOFTWARE_BACKEND_KEY"))
+	artifacts, err := s.devArtifactDir()
 	if err != nil {
 		return err
-	}
-	ca, err := os.ReadFile(os.Getenv("SOFTWARE_BACKEND_CA"))
-	if err != nil {
-		return err
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca) {
-		return errors.New("cannot load backend client CA")
 	}
 	if err := conn.AutoMigrate(&db.ManagedUpdate{}, &db.Repair{},
 		&db.ReleaseDigest{}); err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", addr)
+	if err := db.MigrateRepairSchema(conn); err != nil {
+		return err
+	}
+	loopback, err := net.Listen("tcp4", local)
 	if err != nil {
 		return err
 	}
-	s.managed = conn
-	server := &http.Server{
-		Handler: &backend{SoftwareServer: s, key: key},
-		TLSConfig: &tls.Config{
-			MinVersion:   tls.VersionTLS12,
-			ClientCAs:    pool,
-			ClientAuth:   tls.RequireAndVerifyClientCert,
-			Certificates: []tls.Certificate{cert},
-		},
-		MaxHeaderBytes:    8192,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       30 * time.Second,
-	}
-	go s.runManaged(context.Background())
-	go func() {
-		err := server.ServeTLS(listener, "", "")
-		if !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("software backend: %v", err)
+	var devices net.Listener
+	if addr != local {
+		devices, err = net.Listen("tcp4", addr)
+		if err != nil {
+			loopback.Close()
+			return err
 		}
-	}()
+	}
+	s.managed = conn
+	handler := backend{SoftwareServer: s, origin: "http://" + addr, artifacts: artifacts}
+	go s.runManaged(context.Background())
+	if devices != nil {
+		go handler.serve(devices, false)
+	}
+	go handler.serve(loopback, true)
+	log.Warnf("software lab HTTP enabled on %s, operator on %s", addr, local)
 	return nil
 }
 
-// Each certificate has one role in one organization. No identity headers.
-func (b *backend) identity(r *http.Request) (string, bool) {
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
-		return "", false
+func (b backend) serve(listener net.Listener, local bool) {
+	b.local = local
+	server := &http.Server{
+		Handler:           &b,
+		MaxHeaderBytes:    8192,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       30 * time.Second,
 	}
-	cert := r.TLS.VerifiedChains[0][0]
-	if len(cert.URIs) != 1 || b.orgName == "" {
-		return "", false
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("software lab backend: %v", err)
 	}
-	prefix := "ukama://" + b.orgName + "/"
-	uri := cert.URIs[0].String()
-	if uri == prefix+"operator" {
-		return "", true
-	}
-	raw, ok := strings.CutPrefix(uri, prefix+"node/")
-	id, err := ukama.ValidateNodeId(raw)
-	if !ok || err != nil || id.String() != raw {
-		return "", false
-	}
-	return raw, false
 }
 
 func decode(data []byte, dst any) error {
@@ -148,12 +117,25 @@ func decode(data []byte, dst any) error {
 
 func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var data []byte
+	var node string
 	var err error
 
-	node, operator := b.identity(r)
-	if node == "" && !operator {
-		w.WriteHeader(http.StatusForbidden)
-		return
+	route := r.Method + " " + r.URL.Path
+	switch route {
+	case "POST /v1/updates/digest", "POST /v1/updates/promote",
+		"POST /v1/updates/start", "POST /v1/repairs", "GET /v1/repairs":
+		if !b.local {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+	default:
+		// The node ID selects a queue. Anyone on the lab can supply it.
+		ids := r.Header.Values("X-Ukama-Node-Id")
+		if len(ids) != 1 || boardOf(ids[0]) == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		node = ids[0]
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
@@ -165,9 +147,13 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	route := r.Method + " " + r.URL.Path
-	if operator {
-		data, err = b.operator(route, data, r.URL.Query())
+	if node == "" {
+		data, err = b.operator(r.Context(), route, data, r.URL.Query())
+	} else if b.artifacts != "" && strings.HasPrefix(route, devArtifactRoute) {
+		err = b.devArtifact(w, r, node, strings.TrimPrefix(route, devArtifactRoute))
+		if err == nil {
+			return
+		}
 	} else {
 		data, err = b.device(w, route, node, data, r)
 	}
@@ -205,8 +191,6 @@ func (b *backend) device(w http.ResponseWriter, route, node string,
 		if err != nil || job == nil {
 			return nil, err
 		}
-		sig := hex.EncodeToString(job.Signature)
-		w.Header().Set("X-Ukama-Signature", sig)
 		return job.Request, nil
 	default:
 		return nil, gorm.ErrRecordNotFound

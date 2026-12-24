@@ -10,7 +10,6 @@ package server
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -71,19 +70,15 @@ func exactTag(tag string) bool {
 		!strings.EqualFold(tag, "current")
 }
 
-func (job *repairRequest) valid() bool {
+func (job *repairRequest) valid(origin string) bool {
 	if job.Board == "" || job.Board != boardOf(job.NodeId) ||
 		job.RepairId < 1 || job.Size < 1 || !digest.MatchString(job.SHA256) ||
 		!token.MatchString(job.Release) {
 		return false
 	}
-	if job.URL != "" {
-		u, err := url.Parse(job.URL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" ||
-			u.User != nil || u.Fragment != "" || len(job.URL) > 2048 ||
-			!strings.HasPrefix(job.URL, "https://") {
-			return false
-		}
+	if job.URL != "" && (origin == "" || len(job.URL) > 2048 ||
+		job.URL != origin+"/v1/repairs/artifacts/"+job.SHA256) {
+		return false
 	}
 	switch job.Kind {
 	case "image":
@@ -96,7 +91,7 @@ func (job *repairRequest) valid() bool {
 }
 
 func (b *backend) queue(req repairRequest) error {
-	if !req.valid() {
+	if !req.valid(b.origin) {
 		return errInvalid
 	}
 	data, err := json.Marshal(req)
@@ -106,7 +101,6 @@ func (b *backend) queue(req repairRequest) error {
 	job := db.Repair{
 		NodeId: req.NodeId, Board: req.Board, RepairId: req.RepairId,
 		Phase: "queued", ActiveNode: &req.NodeId, Request: data,
-		Signature: ed25519.Sign(b.key, data),
 	}
 	return b.managed.Transaction(func(tx *gorm.DB) error {
 		var last db.Repair
@@ -138,7 +132,7 @@ func (b *backend) queue(req repairRequest) error {
 			return errConflict
 		}
 
-		// A new authorization replaces undeliverable work. Older results
+		// A new repair replaces undeliverable work. Older results
 		// remain queryable and cannot clear the new job's active slot.
 		err = tx.Model(&db.Repair{}).Where("active_node = ?", req.NodeId).
 			Update("active_node", nil).Error
@@ -188,7 +182,7 @@ func (b *backend) repairResult(node string, data []byte) error {
 
 	return b.managed.Transaction(func(tx *gorm.DB) error {
 		var job db.Repair
-		var signed repairRequest
+		var request repairRequest
 		lock := clause.Locking{Strength: "UPDATE"}
 
 		err := tx.Clauses(lock).Where("node_id = ? AND board = ?",
@@ -197,8 +191,8 @@ func (b *backend) repairResult(node string, data []byte) error {
 		if err != nil {
 			return err
 		}
-		if decode(job.Request, &signed) != nil ||
-			report.Release != signed.Release || report.SHA256 != signed.SHA256 {
+		if decode(job.Request, &request) != nil ||
+			report.Release != request.Release || report.SHA256 != request.SHA256 {
 			return errConflict
 		}
 		if job.Phase == report.Phase && job.Reason == report.Reason {
@@ -210,8 +204,8 @@ func (b *backend) repairResult(node string, data []byte) error {
 		}
 
 		if job.ActiveNode != nil && report.Phase == "confirmed" &&
-			signed.Kind == "app" {
-			if err := repairedApp(tx, signed); err != nil {
+			request.Kind == "app" {
+			if err := repairedApp(tx, request); err != nil {
 				return err
 			}
 		}
