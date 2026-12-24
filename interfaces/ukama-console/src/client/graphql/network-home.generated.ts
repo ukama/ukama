@@ -9,7 +9,7 @@ export type TopBarAlertsQueryVariables = Types.Exact<{
 }>;
 
 
-export type TopBarAlertsQuery = { __typename?: 'Query', networkOverview: { __typename?: 'NetworkOverview', networkId: string, latestAlerts: { __typename?: 'AlertsSection', error?: { __typename?: 'SectionError', section: string, code: Types.SectionErrorCode, message: string } | null, notifications?: Array<{ __typename?: 'NotificationsDto', id: string, title: string, description: string, type: Types.Notification_Type, isRead: boolean, createdAt: string }> | null } } };
+export type TopBarAlertsQuery = { __typename?: 'Query', networkOverview: { __typename?: 'NetworkOverview', networkId: string, latestAlerts: { __typename?: 'AlertsSection', error?: { __typename?: 'SectionError', section: string, code: Types.SectionErrorCode, message: string } | null, notifications?: Array<{ __typename?: 'NotificationsDto', id: string, title: string, description: string, type: Types.Notification_Type, isRead: boolean, createdAt: string, eventKey: string, resourceId: string }> | null } } };
 
 export type NetworkHomeQueryVariables = Types.Exact<{
   networkId: Types.Scalars['String']['input'];
@@ -35,6 +35,8 @@ export const TopBarAlertsDocument = gql`
         type
         isRead
         createdAt
+        eventKey
+        resourceId
       }
     }
   }

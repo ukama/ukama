@@ -8,6 +8,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Box from '@mui/material/Box';
 import Menu from '@mui/material/Menu';
 import Typography from '@mui/material/Typography';
@@ -50,10 +51,22 @@ const SEV_COLOR: Record<Alert['sev'], string> = {
   info: 'var(--uk-ac)',
 };
 
+const softwareHref = (
+  eventKey: string,
+  resourceId: string,
+): string | undefined => {
+  if (eventKey === 'EventSoftwareReleasePromoted') return '/network/updates';
+  const updateEnded =
+    eventKey === 'EventSoftwareUpdateCompleted' ||
+    eventKey === 'EventSoftwareUpdateFailed';
+  return updateEnded && resourceId ? `/network/nodes/${resourceId}` : undefined;
+};
+
 export default function NotificationsMenu() {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [openAlert, setOpenAlert] = useState<Alert | null>(null);
   const toast = useToast();
+  const router = useRouter();
   const networkId = useNetworkId();
 
   // Polled notifications (v1: no subscriptions — BUILD-PLAN §5.1·4); shares
@@ -61,9 +74,9 @@ export default function NotificationsMenu() {
   const { data } = useTopBarAlertsQuery({
     variables: { networkId },
     skip: !networkId,
-    ...visiblePoll(POLL_OVERVIEW_MS),
+    ...visiblePoll(POLL_OVERVIEW_MS, true),
   });
-  const alerts: Alert[] = (
+  const alerts: (Alert & { href?: string })[] = (
     data?.networkOverview.latestAlerts.notifications ?? []
   ).map((n) => ({
     id: n.id,
@@ -73,6 +86,7 @@ export default function NotificationsMenu() {
     detail: n.description,
     action: 'View',
     age: relativeAge(n.createdAt),
+    href: softwareHref(n.eventKey, n.resourceId),
   }));
   const unread = alerts.filter((a) => a.sev !== 'info').length;
 
@@ -128,7 +142,8 @@ export default function NotificationsMenu() {
             type="button"
             onClick={() => {
               setAnchor(null);
-              setOpenAlert(a);
+              if (a.href) router.push(a.href);
+              else setOpenAlert(a);
             }}
             sx={{
               display: 'flex',

@@ -11,9 +11,10 @@
  * Node detail — per-type tabs, left KPI rail, node product imagery and the
  * "Turn node off" power menu (node-site-detail.jsx NodeDetail).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
+import { useApolloClient } from '@apollo/client';
 import Button from '@mui/material/Button';
 import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
@@ -43,6 +44,7 @@ import SectionCard from '@/components/SectionCard';
 import { useToast } from '@/components/ToastProvider';
 import { ActionButton } from '@/components/ActionButton';
 import { byWhom, prettyOpType, useElapsed } from '@/features/operations/labels';
+import { softwareStatusMeta } from '@/features/software/softwareStatus';
 import { useNodeOperationStatus } from '@/features/operations/useOperationStatus';
 import { metricLabel } from '@/lib/labels';
 import { toUkamaNode } from '@/lib/mappers/nodes';
@@ -644,29 +646,6 @@ export default function NodeDetailScreen({ nodeId }: { nodeId: string }) {
 }
 
 /** Software tab — node apps as a card grid (legacy NodeSoftwareTab). */
-/** Presentable label + colour for each backend SoftwareStatusType. */
-type SoftwareStatus =
-  | 'up_to_date'
-  | 'update_available'
-  | 'update_in_progress'
-  | 'update_failed'
-  | 'unknown';
-
-const SOFTWARE_STATUS_META: Record<
-  SoftwareStatus,
-  { label: string; color: string }
-> = {
-  up_to_date: { label: 'Up to date', color: 'var(--uk-success)' },
-  update_available: { label: 'Update available', color: 'var(--uk-ac-dark)' },
-  update_in_progress: { label: 'Updating…', color: 'var(--uk-ac-dark)' },
-  update_failed: { label: 'Update failed', color: 'var(--uk-error)' },
-  unknown: { label: 'Status unknown', color: 'var(--uk-ink-3)' },
-};
-
-const softwareStatusMeta = (status: string) =>
-  SOFTWARE_STATUS_META[status as SoftwareStatus] ??
-  SOFTWARE_STATUS_META.unknown;
-
 function SoftwareStatusIcon({ status }: { status: string }) {
   const sx = { fontSize: 18, color: softwareStatusMeta(status).color };
   switch (status) {
@@ -804,6 +783,8 @@ function AppResourceDialog({
   );
 }
 
+const UPDATE_POLL_MS = 10_000;
+
 function NodeApps({
   apps,
   error,
@@ -825,6 +806,30 @@ function NodeApps({
 }) {
   const toast = useToast();
   const lock = useNodeOperationStatus(nodeId);
+  const op = lock.operation;
+  const elapsed = useElapsed(
+    op?.type.toLowerCase() === 'updatesoftware' ? op.startedAt : undefined,
+  );
+  const updatingLabel = elapsed ? `Updating… (${elapsed})` : 'Updating…';
+  const client = useApolloClient();
+  const updateRunning = apps.some((a) => a.status === 'update_in_progress');
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (!updateRunning) {
+      if (wasRunning.current) {
+        void client.refetchQueries({ include: ['TopBarAlerts'] });
+      }
+      wasRunning.current = false;
+      return;
+    }
+    wasRunning.current = true;
+    const id = setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void client.refetchQueries({ include: ['NodeDetail'] });
+      }
+    }, UPDATE_POLL_MS);
+    return () => clearInterval(id);
+  }, [updateRunning, client]);
   const offline = (connectivity ?? '').toLowerCase() !== 'online';
   const stateBlocked = !canUpdateInState(state);
   const updateBlockedReason = offline
@@ -836,6 +841,13 @@ function NodeApps({
         : undefined;
   const [updatingName, setUpdatingName] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
+  const [confirmApp, setConfirmApp] = useState<{
+    name: string;
+    current: string;
+    target: string;
+  } | null>(null);
+  const updateDisabled =
+    updatingName !== null || offline || lock.blocked || stateBlocked;
   const [updateSoftware] = useUpdateSoftwareMutation({
     refetchQueries: ['NodeDetail'],
     awaitRefetchQueries: true,
@@ -850,6 +862,7 @@ function NodeApps({
       toast(`Couldn't update ${name}`);
     } finally {
       setUpdatingName(null);
+      lock.refetch(); // the lock holds the update's start time
     }
   };
 
@@ -953,23 +966,22 @@ function NodeApps({
                     color: inProgress ? 'var(--uk-ac-dark)' : meta.color,
                   }}
                 >
-                  {inProgress ? 'Updating…' : meta.label}
+                  {inProgress ? updatingLabel : meta.label}
                   {showTarget ? ` → ${app.desiredVersion}` : ''}
                 </span>
                 {canUpdate && (
                   <Button
                     size="small"
                     variant="contained"
-                    disabled={
-                      updatingName !== null ||
-                      offline ||
-                      lock.blocked ||
-                      stateBlocked
-                    }
+                    disabled={updateDisabled}
                     title={updateBlockedReason}
                     onClick={(e) => {
                       e.stopPropagation(); // don't open the resource dialog
-                      runUpdate(app.name, app.desiredVersion);
+                      setConfirmApp({
+                        name: app.name,
+                        current: app.currentVersion,
+                        target: app.desiredVersion,
+                      });
                     }}
                   >
                     {app.status === 'update_failed'
@@ -988,6 +1000,44 @@ function NodeApps({
           appName={selectedApp}
           onClose={() => setSelectedApp(null)}
         />
+      )}
+      {confirmApp && (
+        <AppModal
+          title={`Update ${confirmApp.name}`}
+          width={440}
+          onClose={() => setConfirmApp(null)}
+          footer={
+            <>
+              <Button
+                color="inherit"
+                sx={{ color: 'var(--uk-ink-3)' }}
+                onClick={() => setConfirmApp(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                disabled={updateDisabled}
+                title={updateBlockedReason}
+                onClick={() => {
+                  setConfirmApp(null);
+                  void runUpdate(confirmApp.name, confirmApp.target);
+                }}
+              >
+                Update now
+              </Button>
+            </>
+          }
+        >
+          <div
+            style={{ fontSize: 14, color: 'var(--uk-ink-2)', lineHeight: 1.55 }}
+          >
+            This will update{' '}
+            <b style={{ color: 'var(--uk-ink)' }}>{confirmApp.name}</b> on this
+            node from {confirmApp.current || '—'} to {confirmApp.target}. The
+            app is down while it updates.
+          </div>
+        </AppModal>
       )}
     </SectionCard>
   );

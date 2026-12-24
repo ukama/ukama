@@ -13,6 +13,7 @@ import { useMemo } from 'react';
 import PlaceRounded from '@mui/icons-material/PlaceRounded';
 import RouterRounded from '@mui/icons-material/RouterRounded';
 import SettingsInputAntennaRounded from '@mui/icons-material/SettingsInputAntennaRounded';
+import SystemUpdateAltRounded from '@mui/icons-material/SystemUpdateAltRounded';
 import Skeleton from '@mui/material/Skeleton';
 
 import { useNodesListQuery } from '@/client/graphql/nodes-list.generated';
@@ -20,6 +21,7 @@ import { useSitesListQuery } from '@/client/graphql/sites-list.generated';
 import { EmptyState } from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
 import PageWatermark from '@/components/PageWatermark';
+import { usePendingUpdates } from '@/features/software/usePendingUpdates';
 import type { UkamaNode } from '@/data';
 import { heldQuery } from '@/lib/heldQuery';
 import { POLL_OVERVIEW_MS, visiblePoll } from '@/lib/polling';
@@ -29,9 +31,11 @@ import { ConnectivityDot, StateChip } from './nodeStatus';
 
 function NodeCard({
   n,
+  pendingUpdates,
   onOpen,
 }: {
   n: UkamaNode;
+  pendingUpdates: number;
   onOpen: (n: UkamaNode) => void;
 }) {
   const Icon = n.type.startsWith('Amp')
@@ -122,6 +126,22 @@ function NodeCard({
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <PlaceRounded sx={{ fontSize: 14 }} /> {n.site}
         </span>
+        {pendingUpdates > 0 && (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              fontWeight: 600,
+              color: 'var(--uk-ac-dark)',
+            }}
+          >
+            <SystemUpdateAltRounded sx={{ fontSize: 14 }} />
+            {pendingUpdates === 1
+              ? '1 update pending'
+              : `${pendingUpdates} updates pending`}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -150,6 +170,13 @@ export default function NodesScreen() {
     for (const s of sitesData?.sitesView.sites.sites ?? []) m.set(s.id, s.name);
     return m;
   }, [sitesData]);
+
+  const { updates } = usePendingUpdates(!networkId);
+  const pendingByNode = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const u of updates) m.set(u.nodeId, (m.get(u.nodeId) ?? 0) + 1);
+    return m;
+  }, [updates]);
 
   const nodesSection = data?.nodesView.nodes;
   const nodes: UkamaNode[] = useMemo(() => {
@@ -224,6 +251,7 @@ export default function NodesScreen() {
             <NodeCard
               key={n.id}
               n={n}
+              pendingUpdates={pendingByNode.get(n.id.toLowerCase()) ?? 0}
               onOpen={(node) => router.push(`/network/nodes/${node.id}`)}
             />
           ))}

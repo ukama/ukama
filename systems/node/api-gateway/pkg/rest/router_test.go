@@ -34,6 +34,8 @@ import (
 	nmocks "github.com/ukama/ukama/systems/node/controller/pb/gen/mocks"
 	hpb "github.com/ukama/ukama/systems/node/health/pb/gen"
 	hmocks "github.com/ukama/ukama/systems/node/health/pb/gen/mocks"
+	spb "github.com/ukama/ukama/systems/node/software/pb/gen"
+	smocks "github.com/ukama/ukama/systems/node/software/pb/gen/mocks"
 )
 
 var defaultCors = cors.Config{
@@ -227,4 +229,61 @@ func TestGetNodeInterfaces(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "cellular")
 	h.AssertExpectations(t)
+}
+
+func TestListSoftware(t *testing.T) {
+	const nodeId = "uk-sa2341-hnode-v0-a1a0"
+
+	tests := []struct {
+		name     string
+		query    string
+		want     *spb.GetSoftwareListRequest
+		wantCode int
+	}{
+		{
+			name:     "AllNodesAndApps",
+			query:    "?status=unknown",
+			want:     &spb.GetSoftwareListRequest{},
+			wantCode: http.StatusOK,
+		},
+		{
+			name:  "OneNodeAndApp",
+			query: "?status=update_available&node_id=" + nodeId + "&app_name=metrics",
+			want: &spb.GetSoftwareListRequest{
+				NodeId:  nodeId,
+				AppName: "metrics",
+				Status:  ukamaPb.SoftwareStatus(ukamaPb.SoftwareStatus_value["update_available"]),
+			},
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "InvalidStatus",
+			query:    "?status=lol",
+			wantCode: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			arc := &cmmocks.AuthClient{}
+			arc.On("AuthenticateUser", mock.Anything, mock.Anything).Return(nil)
+
+			sc := &smocks.SoftwareServiceClient{}
+			if tc.want != nil {
+				sc.On("GetSoftwareList", mock.Anything, tc.want).
+					Return(&spb.GetSoftwareListResponse{}, nil).Once()
+			}
+
+			r := NewRouter(&Clients{
+				SoftwareManager: client.NewSoftwareManagerFromClient(sc),
+			}, routerConfig, arc.AuthenticateUser).f.Engine()
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", "/v1/software"+tc.query, nil)
+			r.ServeHTTP(w, req)
+
+			assert.Equal(t, tc.wantCode, w.Code)
+			sc.AssertExpectations(t)
+		})
+	}
 }
