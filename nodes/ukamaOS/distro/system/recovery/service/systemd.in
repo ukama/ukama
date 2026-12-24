@@ -12,7 +12,6 @@ Conflicts=starterd.service
 
 [Service]
 Type=simple
-EnvironmentFile=-@BACKEND_ENV@
 ExecStart=@SBINDIR@/recovery run
 Restart=no
 UMask=0022

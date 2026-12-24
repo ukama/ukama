@@ -46,6 +46,8 @@ bool private_dir(const char *path, int *dir);
 bool read_bytes(int fd, void *data, size_t size);
 void health_progress(void);
 
+bool repair_token(const char *value, size_t max);
+json_t *request_check_in(const BootState *boot, json_t *result);
 bool request_load(int dir, const BootState *boot, Repair *job);
 bool request_remote(int data, const BootState *boot, bool poll, Repair *job);
 void report_trial(int data, const BootState *boot);
@@ -58,7 +60,7 @@ bool target_write(int source, const Repair *job);
 int target_mount(bool writable);
 bool target_unmount(int root);
 bool app_unpack_package(int source, int destination, const char *sha256);
-bool repair_app(int root, int source, const Repair *job);
+bool repair_app(int root, int source, const Repair *request, json_t *record);
 
 typedef enum {
     WAITING,

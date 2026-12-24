@@ -1,10 +1,9 @@
-/**
- * Copyright (c) 2022-present, Ukama Inc.
- * All rights reserved.
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * This source code is licensed under the XXX-style license found in the
- * LICENSE file in the root directory of this source tree. An additional grant
- * of patent rights can be found in the PATENTS file in the same directory.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <time.h>
@@ -347,6 +346,8 @@ bool json_deserialize_starter_status(StarterStatusData *starter,
         json_get_bool_default(jStarter, "terminateRequested", false);
     starter->exitCode =
         json_get_int_default(jStarter, "exitCode", 0);
+    starter->update = json_incref(json_object_get(jStarter, "update"));
+    starter->repair = json_incref(json_object_get(jStarter, "repair"));
 
     return USYS_TRUE;
 }
@@ -1072,7 +1073,7 @@ bool json_serialize_health_report(JsonObj **json,
                                   LookoutStatusData *status) {
 
     char buffer[MAX_BUFFER] = {0};
-    time_t currTime;
+    time_t currTime = 0;
 
     if (json == NULL || config == NULL || status == NULL) {
         return USYS_FALSE;
@@ -1102,6 +1103,13 @@ bool json_serialize_health_report(JsonObj **json,
     json_add_interfaces(*json, status, config->nodeType);
     json_add_apps(*json, list);
     json_object_set_new(*json, "events", json_array());
+
+    if (json_is_object(status->starter.update)) {
+        json_object_set(*json, "update", status->starter.update);
+    }
+    if (json_is_object(status->starter.repair)) {
+        json_object_set(*json, "repair", status->starter.repair);
+    }
 
     return USYS_TRUE;
 }

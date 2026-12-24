@@ -19,7 +19,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "backend.h"
 #include "recovery.h"
 
 #if REC_INTERVAL_SEC < 1 || REC_RETRY_SEC < 1 || REC_POLL_SEC < 1
@@ -160,7 +159,7 @@ static int work(int live, bool once) {
     while (!stopping) {
         health_progress();
         if (seconds() >= next) {
-            poll = !once && backend_enabled() && seconds() >= check;
+            poll = !once && seconds() >= check;
             result = repair_step(&boot, &id, !once, poll);
             if (poll) {
                 check = seconds() + REC_POLL_SEC;

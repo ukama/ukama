@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2022-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <curl/curl.h>
@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <jansson.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "usys_log.h"
@@ -22,20 +22,28 @@
 #include "nodeInfo.h"
 #include "server.h"
 
+#define MAX_RESPONSE_SIZE 65536
+#define CONNECT_TIMEOUT   10
+#define REQUEST_TIMEOUT   30
+
 static size_t response_callback(void *contents, size_t size, size_t nmemb,
                                 void *userp) {
 
-	size_t realsize = size * nmemb;
+	size_t realsize = 0;
 	Response *response = (Response *)userp;
+	char *buffer = NULL;
 
-	response->buffer = realloc(response->buffer, response->size + realsize + 1);
-
-	if(response->buffer == NULL) {
-		log_error("Not enough memory to realloc of size: %s",
-				  response->size + realsize + 1);
+	if (!size || nmemb > (MAX_RESPONSE_SIZE - response->size) / size) {
 		return 0;
 	}
 
+	realsize = size * nmemb;
+	buffer = realloc(response->buffer, response->size + realsize + 1);
+	if (!buffer) {
+		return 0;
+	}
+
+	response->buffer = buffer;
 	memcpy(&(response->buffer[response->size]), contents, realsize);
 	response->size += realsize;
 	response->buffer[response->size] = 0; /* Null terminate. */
@@ -43,18 +51,17 @@ static size_t response_callback(void *contents, size_t size, size_t nmemb,
 	return realsize;
 }
 
-static long send_request_to_server(char *url,
-                                   Response *response,
-                                   char **retStr) {
+static long send_request_to_server(char *url, Response *response) {
 
 	long resCode=0;
 	CURL *curl=NULL;
-	CURLcode res;
+	CURLcode res = CURLE_OK;
 	struct curl_slist *headers=NULL;
 
 	curl_global_init(CURL_GLOBAL_ALL);
 	curl = curl_easy_init();
 	if (curl == NULL) {
+		curl_global_cleanup();
 		return resCode;
 	}
 
@@ -67,17 +74,17 @@ static long send_request_to_server(char *url,
 	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, response_callback);
 	curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)response);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "bootstrap/0.1");
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, (long)CONNECT_TIMEOUT);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)REQUEST_TIMEOUT);
 
 	res = curl_easy_perform(curl);
 
 	if (res != CURLE_OK) {
 		log_error("Error sending request to server at URL %s: %s", url,
 				  curl_easy_strerror(res));
-        *retStr = NULL;
 	} else {
 		/* get status code */
 		curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resCode);
-        *retStr = strdup(response->buffer);
 	}
 
 	curl_slist_free_all(headers);
@@ -94,7 +101,7 @@ static int process_response_from_server(char *response, ServerInfo *server) {
 
 	if (response == NULL) return FALSE;
 
-	json = json_loads(response, JSON_DECODE_ANY, NULL);
+	json = json_loads(response, JSON_REJECT_DUPLICATES, NULL);
 
 	if (!json) {
 		log_error("Can not load str into JSON object. Str: %s", response);
@@ -115,20 +122,23 @@ static int process_response_from_server(char *response, ServerInfo *server) {
 }
 
 static int send_request_to_init(char *remoteServer, int remotePort,
-                                char *uuid, ServerInfo *server,
-                                char **responseStr) {
+                                char *uuid, ServerInfo *server) {
 
 	int ret=FALSE, respCode=0;
+	int len = 0;
 	Response response = {NULL, 0};
 	char url[MAX_GET_URL_LEN] = {0};
 
 	if (remoteServer == NULL || uuid == NULL) return FALSE;
 
     /* Create URL + request */
-	sprintf(url, "http://%s:%d/%s/%s/%s",
-            remoteServer, remotePort, API_VERSION, EP_NODES, uuid);
+	len = snprintf(url, sizeof(url), "http://%s:%d/%s/%s/%s",
+				   remoteServer, remotePort, API_VERSION, EP_NODES, uuid);
+	if (len <= 0 || (size_t)len >= sizeof(url)) {
+		return FALSE;
+	}
 
-    respCode = send_request_to_server(&url[0], &response, responseStr);
+    respCode = send_request_to_server(url, &response);
 
     switch(respCode) {
     case HttpStatus_OK:
@@ -168,37 +178,26 @@ int send_request_to_init_with_exponential_backoff(char *remoteServer,
                                                   char *uuid,
                                                   ServerInfo *server) {
 
-    int backoffTime=1;
-    int maxBackoff, backoffInterval;
-    char *responseStr = NULL;
+    int delay = 1;
+    int interval = 0;
 
+    if (!remoteServer || remotePort <= 0 || !uuid || !server) {
+        return FALSE;
+    }
     srand(time(NULL));
 
-    do {
-        if (send_request_to_init(remoteServer,
-                                 remotePort,
-                                 uuid,
-                                 server,
-                                 &responseStr) == TRUE) {
-
-            if (responseStr) free(responseStr);
-            return TRUE;
+    while (send_request_to_init(remoteServer, remotePort, uuid, server)
+           != TRUE) {
+        interval = rand() % delay + 1;
+        usys_log_error("Retrying bootstrap in %d seconds", interval);
+        sleep(interval);
+        delay *= 2;
+        if (delay > MAX_BACKOFF) {
+            delay = MAX_BACKOFF;
         }
+    }
 
-        // Calculate exponential backoff time
-        maxBackoff = (1 << backoffTime) - 1;
-        backoffInterval = rand() % maxBackoff + 1;
-
-        printf("Error: %s. Retrying the boostrap in  %d seconds.\n",
-               responseStr, backoffInterval);
-
-        if (responseStr) free(responseStr);
-        sleep(backoffInterval);
-
-        backoffTime = (backoffTime < MAX_BACKOFF) ? backoffTime+1 : MAX_BACKOFF;
-    } while (TRUE);
-
-    return FALSE;
+    return TRUE;
 }
 
 void free_server_info(ServerInfo *server) {

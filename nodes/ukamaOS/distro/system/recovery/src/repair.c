@@ -16,7 +16,6 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-#include "backend.h"
 #include "recovery.h"
 
 /* Never create a replacement DATA directory on the active filesystem. */
@@ -61,7 +60,7 @@ static bool release_matches(int root, const char *release) {
     return ok;
 }
 
-static bool install(int source, const Repair *job) {
+static bool install(int source, const Repair *job, json_t *record) {
 
     bool app = !strcmp(job->kind, "app");
     bool ok = false;
@@ -77,7 +76,7 @@ static bool install(int source, const Repair *job) {
     }
     ok = release_matches(root, job->release);
     if (ok && app) {
-        ok = repair_app(root, source, job);
+        ok = repair_app(root, source, job, record);
     }
     if (!target_unmount(root)) {
         return false;
@@ -148,6 +147,12 @@ static bool can_resume(int data, const char *file, json_t *record,
         }
     }
     json_object_set_new(old, "reportPending", json_true());
+    /* A prepared short request has its resolved manifest space on disk. */
+    if (remote && !strcmp(phase, "prepared") &&
+        !json_object_get(record, "space") && json_object_get(old, "space") &&
+        json_object_set(record, "space", json_object_get(old, "space"))) {
+        goto done;
+    }
     json_object_del(old, "phase");
     json_object_set(old, "bootId", json_object_get(record, "bootId"));
     json_object_set(old, "reason", json_object_get(record, "reason"));
@@ -192,7 +197,7 @@ static Result execute(int dir, int data, BootState *boot, const Repair *job) {
     if (!still_in_b(boot) || !record_phase(data, file, record, "repairing")) {
         goto done;
     }
-    if (!install(source, job)) {
+    if (!install(source, job, record)) {
         record_phase(data, file, record, "failed");
         result = REPAIR_FAILED;
         goto done;
@@ -283,7 +288,7 @@ Result repair_step(BootState *boot, uint64_t *id, bool run, bool poll) {
     Repair job = {0};
     Result result = WAITING;
     bool ready = false;
-    bool enabled = run && backend_enabled();
+    bool checked = false;
     int data = -1;
     int dir = -1;
 
@@ -298,9 +303,6 @@ Result repair_step(BootState *boot, uint64_t *id, bool run, bool poll) {
     if (boot->mode == BOOT_ARMED) {
         *id = boot->repair;
         result = pending(data, boot) ? TRIAL_PENDING : UNAVAILABLE;
-        if (poll && result == TRIAL_PENDING) {
-            report_pending(data, boot);
-        }
         close(data);
         return result;
     }
@@ -322,15 +324,22 @@ Result repair_step(BootState *boot, uint64_t *id, bool run, bool poll) {
     } else if (errno != ENOENT) {
         result = UNAVAILABLE;
     }
-    if (enabled && request_remote(data, boot, poll, &job)) {
+    if (run && request_remote(data, boot, false, &job)) {
         ready = true;
+    }
+    /* Give a local or cached repair the first chance, even offline. */
+    if (!ready && poll) {
+        report_pending(data, boot);
+        ready = request_remote(data, boot, true, &job);
+        checked = true;
     }
     if (ready) {
         *id = job.id;
         result = execute(job.remote ? data : dir, data, boot, &job);
     }
-    if (poll || (enabled && result == TRIAL_ARMED)) {
+    if (poll && !checked && result != TRIAL_ARMED) {
         report_pending(data, boot);
+        request_remote(data, boot, true, &job);
     }
 
     json_decref(job.request);

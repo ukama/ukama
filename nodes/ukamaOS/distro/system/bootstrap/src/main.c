@@ -3,9 +3,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2022-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <stdbool.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,8 +32,6 @@
 #define DEF_LOG_LEVEL "TRACE"
 #define SERVICE_NAME  SERVICE_BOOTSTRAP
 
-#define ORG_FILE_NAME "/ukama/org"
-
 /* web_service.c */
 extern int start_web_services(struct _u_instance *inst);
 
@@ -42,6 +42,7 @@ static void usage() {
 	printf("Options:\n");
 	printf("--h, --help                         This help menu. \n");
 	printf("--c, --config                       Configuration file \n");
+	printf("--o, --once                         Write Mesh files and exit\n");
 	printf("--l, --level <ERROR | DEBUG | INFO> Log level for the process. \n");
 	printf("--v, --version                      Version. \n");
 }
@@ -62,181 +63,193 @@ void set_log_level(char *slevel) {
 	log_set_level(ilevel);
 }
 
-static int write_to_file(char *fileName, char *buffer) {
+static bool write_to_file(const char *fileName, const char *buffer) {
 
-	FILE *fp=NULL;
-	size_t count;
+	FILE *fp = NULL;
+	size_t bytes = 0;
+	size_t count = 0;
 
-	if (fileName == NULL || buffer == NULL) return FALSE;
+	if (!fileName || !buffer || !*buffer) {
+		return false;
+	}
+	fp = fopen(fileName, "w");
+	if (!fp) {
+		usys_log_error("Error opening %s: %s", fileName, strerror(errno));
+		return false;
+	}
 
-    fp = fopen(fileName, "w");
-    if(fp == NULL) {
-		usys_log_error("Error opening file to write: %s Error: %s",
-                       fileName, strerror(errno));
-		return FALSE;
-    }
+	bytes = strlen(buffer);
+	count = fwrite(buffer, 1, bytes, fp);
+	if (fclose(fp)) {
+		return false;
+	}
 
-    count = fwrite(buffer, 1, strlen(buffer), fp);
-    fclose(fp);
-
-    return count;
+	return count == bytes;
 }
 
-int main (int argc, char **argv) {
+/* Recovery has the factory identity but does not run node.d. */
+static bool read_identity(const char *path, char **nodeID) {
 
-	Config *config=NULL;
-	MeshConfig *meshConfig=NULL;
-	ServerInfo *serverInfo=NULL;
-	char *configFile=NULL;
-	char *debug=DEF_LOG_LEVEL;
-	char *nodeID=NULL;
-	int opt, opdidx;
-    	char buffer[MAX_BUFFER] = {0};
-	struct _u_instance webInst;
-	
+	const char *allowed = "abcdefghijklmnopqrstuvwxyz"
+						  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+	char value[130] = {0};
+	FILE *fp = NULL;
+	size_t len = 0;
+	bool ok = false;
+
+	fp = fopen(path, "r");
+	if (!fp) {
+		return false;
+	}
+
+	len = fread(value, 1, sizeof(value), fp);
+	ok = feof(fp) && !ferror(fp);
+	fclose(fp);
+	if (!ok || !len || len == sizeof(value)) {
+		return false;
+	}
+
+	if (value[len - 1] == '\n') {
+		len--;
+		value[len] = '\0';
+	}
+	if (!len || strspn(value, allowed) != len) {
+		return false;
+	}
+
+	*nodeID = strdup(value);
+	return *nodeID != NULL;
+}
+
+static bool get_identity(Config *config, char **nodeID) {
+
+	if (config->nodeIDFile) {
+		return read_identity(config->nodeIDFile, nodeID);
+	}
+
+	config->nodedPort = usys_find_service_port(SERVICE_NODE);
+	if (!config->nodedPort) {
+		return false;
+	}
+	return get_nodeID_from_noded(nodeID, config->nodedHost,
+								 config->nodedPort) == TRUE;
+}
+
+static bool write_mesh_files(Config *config, MeshConfig *mesh,
+							 ServerInfo *server, const char *nodeID) {
+
+	char buffer[MAX_BUFFER] = {0};
+	int len = 0;
+
+	len = snprintf(buffer, sizeof(buffer), "%s;%s", server->IP, nodeID);
+	if (len <= 0 || (size_t)len >= sizeof(buffer)) {
+		return false;
+	}
+
+	if (mesh->certFile && *mesh->certFile && server->cert) {
+		if (!write_to_file(mesh->certFile, server->cert)) {
+			return false;
+		}
+	}
+	if (!write_to_file(config->orgFile, server->org)) {
+		return false;
+	}
+
+	return write_to_file(mesh->remoteIPFile, buffer);
+}
+
+int main(int argc, char **argv) {
+
+	Config config = {0};
+	MeshConfig mesh = {0};
+	ServerInfo server = {0};
+	char *configFile = DEF_CONFIG_FILE;
+	char *nodeID = NULL;
+	int opt = 0;
+	int status = EXIT_FAILURE;
+	bool once = false;
+	struct _u_instance webInst = {0};
+	static struct option options[] = {
+		{ "config",  required_argument, 0, 'c' },
+		{ "level",   required_argument, 0, 'l' },
+		{ "help",    no_argument,       0, 'h' },
+		{ "version", no_argument,       0, 'v' },
+		{ "once",    no_argument,       0, 'o' },
+		{ 0,         0,                 0,  0  }
+	};
+
 	usys_log_set_service(SERVICE_NAME);
 	usys_log_set_level(USYS_LOG_TRACE);
 
-	/* Prase command line args. */
-	while (TRUE) {
-
-		opt    = 0;
-		opdidx = 0;
-
-		static struct option long_options[] = {
-			{ "config",  required_argument, 0, 'c'},
-			{ "level",   required_argument, 0, 'l'},
-			{ "help",    no_argument,       0, 'h'},
-			{ "version", no_argument,       0, 'v'},
-			{ 0,         0,                 0,  0}
-		};
-
-		opt = getopt_long(argc, argv, "c:l:hv:", long_options, &opdidx);
-		if (opt == -1) {
-			break;
-		}
-
+	while ((opt = getopt_long(argc, argv, "c:l:hvo", options, NULL)) != -1) {
 		switch (opt) {
 		case 'c':
 			configFile = optarg;
 			break;
-
 		case 'h':
 			usage();
-			exit(0);
-			break;
-
+			return EXIT_SUCCESS;
 		case 'l':
-			debug = optarg;
-			set_log_level(debug);
+			set_log_level(optarg);
 			break;
-
 		case 'v':
-			fprintf(stdout, "bootstrap - Version: %s\n", VERSION);
-			exit(0);
-
+			printf("bootstrap - Version: %s\n", VERSION);
+			return EXIT_SUCCESS;
+		case 'o':
+			once = true;
+			break;
 		default:
 			usage();
-			exit(0);
+			return EXIT_FAILURE;
 		}
 	}
 
-	config = (Config *)calloc(1, sizeof(Config));
-	if (config == NULL) {
-		fprintf(stderr, "Error allocating memory of: %lu", sizeof(Config));
-		exit(1);
-	}
-
-	serverInfo = (ServerInfo *)calloc(1, sizeof(ServerInfo));
-	if (serverInfo == NULL) {
-		fprintf(stderr, "Error allocating memory of: %lu", sizeof(ServerInfo));
-		exit(1);
-	}
-
-	meshConfig = (MeshConfig *)calloc(1, sizeof(MeshConfig));
-	if (meshConfig == NULL) {
-		fprintf(stderr, "Error allocating memory of :%lu", sizeof(MeshConfig));
-		exit(1);
-	}
-
-	if (configFile == NULL) {
-		configFile = DEF_CONFIG_FILE;
-	}
-
-	/* Step-1 read the configuration file */
-	if (process_config_file(configFile, config) != TRUE) {
-		usys_log_error("Error processing the config file: %s", configFile);
-		exit(1);
-	}
-
-    config->nodedPort           = usys_find_service_port(SERVICE_NODE);
-    config->bootstrapRemotePort = usys_find_service_port(SERVICE_BOOTSTRAP_REMOTE);
-    if (config->nodedPort == 0 || config->bootstrapRemotePort == 0) {
-        usys_log_error("Error getting noded/bootstrap remote port from service db");
-        exit(1);
-    }
-	print_config(config);
-
-	/* Step-2: request node.d for NodeID */
-	if (get_nodeID_from_noded(&nodeID, config->nodedHost, config->nodedPort)
-		!= TRUE) {
-	    usys_log_error("Error retreiving NodeID from noded.d at %s:%d",
-                       config->nodedHost, config->nodedPort);
+	if (!process_config_file(configFile, &config)) {
+		usys_log_error("Error processing config file: %s", configFile);
 		goto done;
 	}
 
-	/* Step-3: connect with the ukama bootstrap server */
-    if (send_request_to_init_with_exponential_backoff(config->bootstrapRemoteServer,
-                                                      config->bootstrapRemotePort,
-                                                      nodeID, serverInfo) != TRUE) {
-        usys_log_error("Error sending request to init");
-        goto done;
-    }
-
-	/* Step-4: read mesh config file, update server IP and certs */
-	if (read_mesh_config_file(config->meshConfig, meshConfig) != TRUE) {
-		usys_log_error("Error reading mesh.d config file: %s", config->meshConfig);
+	if (!read_mesh_config_file(config.meshConfig, &mesh)) {
+		usys_log_error("Cannot read Mesh config: %s", config.meshConfig);
 		goto done;
 	}
 
-	/* Step-5: update mesh.d configuration with the recevied server info. */
-    sprintf(buffer, "%s;%s", serverInfo->IP, nodeID);
-	if (write_to_file(meshConfig->remoteIPFile, buffer) <= 0 ||
-        write_to_file(meshConfig->certFile, serverInfo->cert) <= 0) {
-		usys_log_error("Error updating mesh.d configs. File: %s",
-                       config->meshConfig);
+	config.bootstrapRemotePort =
+		usys_find_service_port(SERVICE_BOOTSTRAP_REMOTE);
+	if (!config.bootstrapRemotePort || !get_identity(&config, &nodeID)) {
+		usys_log_error("Missing bootstrap port or node identity");
+		goto done;
+	}
+	print_config(&config);
+
+	if (!send_request_to_init_with_exponential_backoff(
+			config.bootstrapRemoteServer, config.bootstrapRemotePort,
+			nodeID, &server)) {
+		usys_log_error("Error sending request to init");
 		goto done;
 	}
 
-    /* Step-6: write org name as is recevied from the server */
-    if (write_to_file(ORG_FILE_NAME, serverInfo->org) <=0 ) {
-		usys_log_error("Error updating file for orgnmae. File: %s",
-                       ORG_FILE_NAME);
+	if (!write_mesh_files(&config, &mesh, &server, nodeID)) {
+		usys_log_error("Could not write Mesh configuration");
 		goto done;
 	}
 
-	/* Done. */
-	usys_log_debug("Mesh.d configuration update successfully.");
+	if (!once) {
+		if (!start_web_services(&webInst)) {
+			usys_log_error("Web service failed to start");
+			goto done;
+		}
 
-    if (start_web_services(&webInst) != TRUE) {
-        usys_log_error("Web service failed to setup. Exiting.");
-        goto done;
-    }
-
-    pause();
-
-    ulfius_stop_framework(&webInst);
-    ulfius_clean_instance(&webInst);
+		pause();
+		ulfius_stop_framework(&webInst);
+		ulfius_clean_instance(&webInst);
+	}
+	status = EXIT_SUCCESS;
 
 done:
-	clear_config(config);
-	clear_mesh_config(meshConfig);
-	free_server_info(serverInfo);
-
-	free(config);
-	free(meshConfig);
+	clear_config(&config);
+	clear_mesh_config(&mesh);
+	free_server_info(&server);
 	free(nodeID);
-	free(serverInfo);
-
-	return 0;
+	return status;
 }

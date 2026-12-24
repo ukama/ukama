@@ -194,7 +194,7 @@ int main(int argc, char **argv) {
                   config.httpAddr, config.httpPort);
 
     while (!gTerminate && !ctx.switchRequested) {
-        sync_poll(&ctx);
+        sync_poll();
         sleep(1);
     }
 

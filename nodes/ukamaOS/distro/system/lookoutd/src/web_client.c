@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include "lookout.h"
@@ -497,6 +497,8 @@ static void wc_free_starter_data(StarterStatusData *starter) {
     if (!starter) return;
 
     usys_free(starter->state);
+    json_decref(starter->update);
+    json_decref(starter->repair);
     memset(starter, 0, sizeof(StarterStatusData));
 }
 
@@ -801,6 +803,75 @@ static void collect_fem_data(FemStatusData *fem) {
     wc_get_json_from_service(port, "/v1/fems", &fem->status);
 }
 
+static bool same_text(JsonObj *sent, JsonObj *reply, const char *key) {
+
+    JsonObj *value = json_object_get(sent, key);
+
+    return json_string_length(value) > 0 &&
+           json_equal(value, json_object_get(reply, key));
+}
+
+/* Only Starter can retire a result. A generic HTTP success is insufficient. */
+static void forward_receipts(Config *config, JsonObj *report, char *body) {
+
+    JsonObj *update = json_object_get(report, "update");
+    JsonObj *repair = json_object_get(report, "repair");
+    JsonObj *id = json_object_get(repair, "repairId");
+    JsonObj *reply = NULL;
+    JsonObj *ack = NULL;
+    JsonObj *out = NULL;
+    const char *result = json_string_value(json_object_get(update, "result"));
+    char url[MAX_BUFFER] = {0};
+    char *message = NULL;
+    long status = 0;
+
+    if (!body || (!update && !repair)) {
+        return;
+    }
+
+    reply = json_loads(body, JSON_REJECT_DUPLICATES, NULL);
+    if (!reply) {
+        return;
+    }
+    ack = json_object_get(reply, "ack");
+    out = json_object();
+    if (!out) {
+        goto done;
+    }
+
+    if (result && strcmp(result, "pending") &&
+        same_text(update, ack, "operationId")) {
+        json_object_set(out, "operationId",
+                        json_object_get(update, "operationId"));
+    }
+
+    if (json_integer_value(id) > 0 &&
+        json_equal(id, json_object_get(ack, "repairId")) &&
+        same_text(repair, ack, "phase")) {
+        if (json_object_set(out, "repairId", id) ||
+            json_object_set(out, "phase", json_object_get(ack, "phase"))) {
+            goto done;
+        }
+    }
+    if (!json_object_size(out)) {
+        goto done;
+    }
+
+    message = json_dumps(out, JSON_COMPACT);
+    snprintf(url, sizeof(url), "http://%s:%d/%s", DEF_STARTERD_HOST,
+             config->starterdPort, DEF_STARTERD_ACK_EP);
+    if (!message ||
+        wc_send_request_raw(url, "POST", message, &status, NULL) != STATUS_OK ||
+        status < 200 || status >= 300) {
+        usys_log_error("Failed to acknowledge results to starter.d");
+    }
+
+done:
+    usys_free(message);
+    json_decref(out);
+    json_decref(reply);
+}
+
 int send_health_report(Config *config) {
 
     CappList    *cappList = NULL;
@@ -808,7 +879,7 @@ int send_health_report(Config *config) {
     CappRuntime *runtime  = NULL;
     JsonObj     *json     = NULL;
 
-    LookoutStatusData statusData;
+    LookoutStatusData statusData = {0};
 
     char url[MAX_BUFFER] = {0};
     char *ukama  = NULL;
@@ -817,8 +888,8 @@ int send_health_report(Config *config) {
 
     int ret    = USYS_TRUE;
     int status = STATUS_NOK;
-
-    memset(&statusData, 0, sizeof(LookoutStatusData));
+    int len = 0;
+    long httpStatus = 0;
 
     if (config == NULL || config->nodeID == NULL) {
         return USYS_FALSE;
@@ -890,20 +961,28 @@ int send_health_report(Config *config) {
     }
 
     usys_find_ukama_service_address(&ukama);
-    sprintf(url, "%s/node/v1/health/nodes/%s/performance",
-            ukama,
-            config->nodeID);
-
-    report = json_dumps(json, 0);
-
-    usys_log_debug("Sending to URL: %s the node status report %s",
-                   url, report);
-
-    if (wc_send_request(url, "POST", report, &buffer) == STATUS_NOK) {
-        usys_log_error("failed to send node status report");
+    if (!ukama) {
         ret = USYS_FALSE;
+        goto done;
     }
 
+    len = snprintf(url, sizeof(url), "%s/node/v1/health/nodes/%s/performance",
+                   ukama, config->nodeID);
+    if (len < 0 || (size_t)len >= sizeof(url)) {
+        ret = USYS_FALSE;
+        goto done;
+    }
+    report = json_dumps(json, 0);
+    if (!report ||
+        wc_send_request_raw(url, "POST", report, &httpStatus, &buffer) ||
+        httpStatus < 200 || httpStatus >= 300) {
+        usys_log_error("failed to send node status report");
+        ret = USYS_FALSE;
+    } else {
+        forward_receipts(config, json, buffer);
+    }
+
+done:
     json_decref(json);
     usys_free(report);
     usys_free(buffer);

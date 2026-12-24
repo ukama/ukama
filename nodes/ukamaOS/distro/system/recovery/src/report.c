@@ -13,7 +13,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "backend.h"
 #include "recovery.h"
 
 static const char *field(json_t *record, const char *name) {
@@ -137,37 +136,34 @@ static json_t *next_report(int data, const BootState *boot) {
 void report_pending(int data, const BootState *boot) {
 
     char name[48] = {0};
-    json_t *record = NULL;
+    json_t *record = next_report(data, boot);
+    json_t *result = NULL;
+    json_t *reply = NULL;
+    json_t *ack = NULL;
+    json_int_t id = 0;
     const char *phase = NULL;
-    const char *reason = NULL;
-    uint64_t id = 0;
 
-    if (boot->mode == BOOT_ARMED) {
-        record = receipt(data, boot, boot->repair);
-        if (!record || !armed(record, boot) ||
-            strcmp(field(record, "bootId"), boot->bootId) ||
-            !json_is_true(json_object_get(record, "reportPending"))) {
-            json_decref(record);
-            return;
-        }
-        phase = "trial-armed";
-    } else {
-        record = next_report(data, boot);
-        if (!record) {
-            return;
-        }
-        phase = field(record, "phase");
+    if (!record) {
+        return;
     }
     id = json_integer_value(json_object_get(record, "repairId"));
-    reason = field(record, "reason");
-    snprintf(name, sizeof(name), "repair-%" PRIu64 ".json", id);
-    health_progress();
-    if (backend_repair(record, phase, reason) &&
-        !json_object_set_new(record, "reportPending", json_false())) {
-        if (!write_json(data, name, record)) {
+    phase = field(record, "phase");
+    result = json_pack("{s:I,s:s,s:s}", "repairId", id, "phase", phase,
+                       "reason", field(record, "reason"));
+    if (result) {
+        reply = request_check_in(boot, result);
+        ack = json_object_get(reply, "ack");
+    }
+    if (json_integer_value(json_object_get(ack, "repairId")) == id &&
+        !strcmp(field(ack, "phase"), phase)) {
+        snprintf(name, sizeof(name), "repair-%" JSON_INTEGER_FORMAT ".json",
+                 id);
+        if (json_object_set_new(record, "reportPending", json_false()) ||
+            !write_json(data, name, record)) {
             fprintf(stderr, "recovery: cannot save acknowledgment\n");
         }
     }
-    health_progress();
+    json_decref(reply);
+    json_decref(result);
     json_decref(record);
 }

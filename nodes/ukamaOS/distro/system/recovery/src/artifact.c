@@ -135,10 +135,9 @@ static int waiting(void *arg, curl_off_t total, curl_off_t done,
     return 0;
 }
 
-static bool configure(CURL *curl, const Repair *job, Transfer *out,
-                      struct curl_slist **headers) {
+static bool configure(CURL *curl, const Repair *job, Transfer *out) {
 
-    return backend_artifact(curl, job->url, job->sha256, headers) &&
+    return backend_artifact(curl, job->url) &&
            !curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L) &&
            !curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT,
                              (long)REC_CONNECT_SEC) &&
@@ -157,7 +156,6 @@ static bool download(int fd, const Repair *job) {
 
     Transfer transfer = {.fd = fd, .left = job->size};
     CURL *curl = curl_easy_init();
-    struct curl_slist *headers = NULL;
     CURLcode result = CURLE_FAILED_INIT;
     long status = 0;
 
@@ -165,16 +163,14 @@ static bool download(int fd, const Repair *job) {
         errno = ENOMEM;
         return false;
     }
-    if (!configure(curl, job, &transfer, &headers)) {
+    if (!configure(curl, job, &transfer)) {
         curl_easy_cleanup(curl);
-        curl_slist_free_all(headers);
         errno = EINVAL;
         return false;
     }
     result = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
-    curl_slist_free_all(headers);
 
     if (transfer.error) {
         errno = transfer.error;

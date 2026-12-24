@@ -8,8 +8,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <inttypes.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "backend.h"
@@ -18,7 +16,7 @@
 #define REQUEST_LIMIT 8192
 #define APP_LIMIT     (512ULL << 20)
 
-static bool token(const char *value, size_t max) {
+bool repair_token(const char *value, size_t max) {
 
     const char *allowed = "0123456789abcdefghijklmnopqrstuvwxyz"
                           "ABCDEFGHIJKLMNOPQRSTUVWXYZ._+-";
@@ -35,11 +33,11 @@ static bool matches(const Repair *job, const BootState *boot) {
         !*node || strcmp(node, job->node) || strcmp(boot->board, job->board)) {
         return false;
     }
-    if (!token(job->release, 128) || strlen(job->sha256) != 64 ||
+    if (!repair_token(job->release, 128) || strlen(job->sha256) != 64 ||
         strspn(job->sha256, "0123456789abcdef") != 64) {
         return false;
     }
-    if (job->url && !backend_artifact_url(job->url, job->sha256)) {
+    if ((job->remote || job->url) && !backend_artifact_url(job->url)) {
         return false;
     }
 
@@ -49,8 +47,9 @@ static bool matches(const Repair *job, const BootState *boot) {
 
     return !strcmp(job->kind, "app") && job->size <= APP_LIMIT &&
            !strcmp(job->release, boot->release) &&
-           token(job->app, 127) && token(job->space, 127) &&
-           token(job->tag, 127) && strcasecmp(job->tag, "latest") &&
+           repair_token(job->app, 127) &&
+           ((job->remote && !job->space) || repair_token(job->space, 127)) &&
+           repair_token(job->tag, 127) && strcasecmp(job->tag, "latest") &&
            strcasecmp(job->tag, "current");
 }
 
@@ -97,58 +96,75 @@ bool request_load(int dir, const BootState *boot, Repair *job) {
     return verify(boot, job);
 }
 
-static bool download_job(int data, const BootState *boot, Repair *job) {
+/* A short reply is scoped to this node. Bind it before caching, and keep
+ * any explicit fields for the same checks as a local repair request.
+ */
+static bool bind_request(json_t *reply, const BootState *boot,
+                         const char *node) {
 
-    char path[128] = {0};
-    BackendReply reply = {0};
-    Repair next = {0};
-    int status = 0;
-    int n = 0;
+    const char *kind = json_string_value(json_object_get(reply, "kind"));
 
-    n = snprintf(path, sizeof(path), "/v1/repairs/next?board=%s&after=%"
-                 PRIu64, boot->board, boot->repair);
-    if (n <= 0 || (size_t)n >= sizeof(path)) {
+    if (!kind) {
         return false;
     }
-
-    health_progress();
-    status = backend_call(path, NULL, &reply);
-    health_progress();
-    if (status != 200 || !reply.size || reply.size > REQUEST_LIMIT ||
-        strlen(reply.data) != reply.size) {
+    if (!json_object_get(reply, "nodeId") &&
+        json_object_set_new(reply, "nodeId", json_string(node))) {
         return false;
     }
+    if (!json_object_get(reply, "board") &&
+        json_object_set_new(reply, "board", json_string(boot->board))) {
+        return false;
+    }
+    if (!strcmp(kind, "app") && !json_object_get(reply, "release") &&
+        json_object_set_new(reply, "release", json_string(boot->release))) {
+        return false;
+    }
+    return true;
+}
 
-    next.request = json_loadb(reply.data, reply.size,
-                              JSON_REJECT_DUPLICATES, NULL);
+json_t *request_check_in(const BootState *boot, json_t *result) {
+
+    char node[129] = {0};
+    json_t *body = NULL;
+    json_t *reply = NULL;
+
+    if (!read_line(AT_FDCWD, REC_NODE_ID_FILE, node, sizeof(node)) ||
+        boot->repair > INT64_MAX) {
+        return NULL;
+    }
+    body = json_pack("{s:s,s:s,s:s,s:s,s:I}", "board", boot->board,
+                     "mode", "recovery", "reason", boot->reason,
+                     "release", boot->release,
+                     "lastRepairId", (json_int_t)boot->repair);
+    if (body && (!result || !json_object_set(body, "result", result))) {
+        health_progress();
+        reply = backend_check_in(node, body);
+        health_progress();
+    }
+    json_decref(body);
+    if (reply && !result && !bind_request(reply, boot, node)) {
+        json_decref(reply);
+        return NULL;
+    }
+    return reply;
+}
+
+/* Never replace a durable command with an empty or older response. */
+bool request_remote(int data, const BootState *boot, bool poll, Repair *job) {
+
+    Repair next = {.remote = true};
+
+    if (poll) {
+        next.request = request_check_in(boot, NULL);
+    } else {
+        next.request = read_json(data, "remote.json", REQUEST_LIMIT);
+    }
     if (!verify(boot, &next) || next.id <= job->id ||
-        !write_json(data, "remote.json", next.request)) {
+        (poll && !write_json(data, "remote.json", next.request))) {
         json_decref(next.request);
         return false;
     }
     json_decref(job->request);
     *job = next;
-    job->remote = true;
     return true;
-}
-
-/* A new remote command can supersede a failed local repair. After an
- * interruption, a cached command must pass every check again.
- */
-bool request_remote(int data, const BootState *boot, bool poll, Repair *job) {
-
-    Repair saved = {0};
-
-    saved.request = read_json(data, "remote.json", REQUEST_LIMIT);
-    if (saved.request && verify(boot, &saved) && saved.id > job->id) {
-        json_decref(job->request);
-        *job = saved;
-        job->remote = true;
-    } else {
-        json_decref(saved.request);
-    }
-    if (poll) {
-        download_job(data, boot, job);
-    }
-    return job->remote;
 }

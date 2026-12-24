@@ -18,7 +18,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "backend.h"
 #include "bootctl.h"
 #include "installer.h"
 #include "state_store.h"
@@ -199,25 +198,27 @@ json_t *state_store_pending(void) {
     return copy;
 }
 
-void state_store_ack(json_t *receipt) {
+bool state_store_ack(const char *id) {
 
-    const char *id = json_string_value(json_object_get(receipt, "operationId"));
     json_t *next = NULL;
     json_t *row = NULL;
+    bool ok = false;
 
     if (!update_id_valid(id)) {
-        return;
+        return false;
     }
     pthread_mutex_lock(&lock);
     next = json_deep_copy(saved);
     row = json_object_get(json_object_get(next, "operations"), id);
-    if (row && json_equal(row, receipt) &&
+    if (json_is_true(json_object_get(row, "reportPending")) &&
+        !matches(row, "result", "pending") &&
         !json_object_set_new(row, "reportPending", json_false())) {
-        persist(next);
+        ok = persist(next);
     } else {
         json_decref(next);
     }
     pthread_mutex_unlock(&lock);
+    return ok;
 }
 
 /* Persist pre-admission denials as well. A busy node retries instead. */
@@ -233,7 +234,9 @@ void state_store_reject(json_t *command, int code) {
     json_t *ops = NULL;
 
     if (json_unpack(command, "{s:s,s:s,s:s,s:s}", "operationId", &id,
-                    "name", &name, "tag", &tag, "sha256", &sha)) {
+                    "name", &name, "tag", &tag, "sha256", &sha) ||
+        !update_id_valid(id) || !update_digest_valid(sha) ||
+        !*name || strlen(name) >= 128 || strlen(tag) >= UPDATE_TAG_SIZE) {
         return;
     }
     snprintf(reason, sizeof(reason), "admission-%d", code);
@@ -298,9 +301,6 @@ static int reserve(const Action *action, const App *app,
     /* Policy applies to new work. Keep existing receipts replayable. */
     if (!app->updatePolicy.enabled) {
         return 403;
-    }
-    if (app->updatePolicy.requireBackend && !backend_enabled()) {
-        return 503;
     }
     if (busy || pinned(action, ops)) {
         return 423;
@@ -524,22 +524,24 @@ static json_t *read_record(int dir, const char *name, size_t limit) {
 /* Only healthd confirms a trial. Record that decision locally before
  * contacting the backend, including after an offline normal reboot.
  */
-bool state_store_confirm(void) {
+bool state_store_confirm(json_int_t *pending, json_int_t ack) {
 
     const char *path = getenv("STARTERD_RECOVERY_DIR");
     BootState boot = {0};
     struct stat st = {0};
     char file[48] = {0};
     char temp[56] = {0};
-    const char *reason = NULL;
     json_t *record = NULL;
     int dir = -1;
     bool ok = false;
 
     if (!path || *path != '/' || bootctl_status(&boot) ||
         boot.current != 'A' || boot.mode != BOOT_CONFIRMED ||
-        !boot.repair || boot.repair > INT64_MAX) {
+        boot.repair > INT64_MAX || (ack && ack != (json_int_t)boot.repair)) {
         return false;
+    }
+    if (!boot.repair) {
+        return true;
     }
     dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) {
@@ -565,15 +567,20 @@ bool state_store_confirm(void) {
             goto done;
         }
     }
-    if (!matches(record, "phase", "confirmed") ||
-        !json_is_true(json_object_get(record, "reportPending"))) {
+    if (!matches(record, "phase", "confirmed")) {
         goto done;
     }
-    reason = json_string_value(json_object_get(record, "reason"));
-    if (backend_repair(record, "confirmed", reason) &&
-        !json_object_set_new(record, "reportPending", json_false())) {
-        ok = write_record(dir, file, temp, record);
+    if (ack) {
+        if (json_object_set_new(record, "reportPending", json_false()) ||
+            !write_record(dir, file, temp, record)) {
+            goto done;
+        }
     }
+    *pending = 0;
+    if (json_is_true(json_object_get(record, "reportPending"))) {
+        *pending = (json_int_t)boot.repair;
+    }
+    ok = true;
 
 done:
     json_decref(record);

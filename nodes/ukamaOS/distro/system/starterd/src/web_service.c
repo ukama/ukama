@@ -212,6 +212,7 @@ static int ws_status_cb(const struct _u_request *req,
     if (connectivity) {
         json_object_set_new(meta, "connectivity", connectivity);
     }
+    sync_status(meta);
     json_object_set_new(j, "starterd", meta);
 
     body = json_dumps(j, JSON_INDENT(2));
@@ -321,22 +322,19 @@ static int ws_parse_update(StarterContext *ctx, json_t *body, Action **out) {
     return HttpStatus_OK;
 }
 
-/* The backend poller uses the same validation and action queue. */
-int web_service_update(StarterContext *ctx, json_t *body) {
+static int ws_results_cb(const struct _u_request *req,
+                         struct _u_response *resp,
+                         void *userData) {
 
-    Action *action = NULL;
-    json_t *receipt = NULL;
-    int status = ws_parse_update(ctx, body, &action);
+    json_t *body = ws_load_json_body(req);
+    int status = HttpStatus_BadRequest;
 
-    if (status != HttpStatus_OK) {
-        return status;
+    (void)userData;
+    if (sync_ack(body)) {
+        status = HttpStatus_OK;
     }
-    status = supervisor_update(ctx->supervisor, action, &receipt);
-    if (status != HttpStatus_Accepted) {
-        action_free(action);
-    }
-    json_decref(receipt);
-    return status;
+    json_decref(body);
+    return ws_reply_text(resp, status, HttpStatusStr(status));
 }
 
 static int ws_update_cb(const struct _u_request *req,
@@ -356,22 +354,24 @@ static int ws_update_cb(const struct _u_request *req,
     }
 
     body = ws_load_json_body(req);
-    if (backend_enabled()) {
+    if (json_object_get(body, "challenge")) {
         status = sync_challenge(body) ? HttpStatus_OK : 403;
         json_decref(body);
         return ws_reply_text(resp, status, HttpStatusStr(status));
     }
-    status = ws_parse_update(ctx, body, &action);
-    json_decref(body);
-    if (status != HttpStatus_OK) {
-        return ws_reply_text(resp, status, HttpStatusStr(status));
-    }
 
-    /* A replay is allowed even if the original operation is still busy. */
-    status = supervisor_update(ctx->supervisor, action, &receipt);
-    if (status != HttpStatus_Accepted) {
-        action_free(action);
+    /* A replay returns the original receipt, even while Starter is busy. */
+    status = ws_parse_update(ctx, body, &action);
+    if (status == HttpStatus_OK) {
+        status = supervisor_update(ctx->supervisor, action, &receipt);
+        if (status != HttpStatus_Accepted) {
+            action_free(action);
+        }
     }
+    if (status == 400 || status == 403 || status == 404 || status == 409) {
+        state_store_reject(body, status);
+    }
+    json_decref(body);
     if (status == HttpStatus_OK || status == HttpStatus_Accepted) {
         ulfius_set_json_body_response(resp, status, receipt);
     } else {
@@ -624,6 +624,12 @@ bool web_service_start(StarterContext *ctx) {
                                &ws_status_cb, ctx);
     setup_unsupported_methods(ctx->uInstance, "GET",
                               "/v1", "/status");
+
+    ulfius_add_endpoint_by_val(ctx->uInstance, "POST",
+                               "/v1", "/results/ack", 0,
+                               &ws_results_cb, ctx);
+    setup_unsupported_methods(ctx->uInstance, "POST",
+                              "/v1", "/results/ack");
 
     ulfius_add_endpoint_by_val(ctx->uInstance, "POST",
                                "/v1", "/update", 0,

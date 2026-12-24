@@ -35,13 +35,12 @@ PROC_DIR    ?= /proc
 LIVE_PROC   ?= /proc
 A_DEVICE    ?= /dev/disk/by-partlabel/UKAMA_A
 A_UUID      ?= $(COM_A_UUID)
-NODE_ID_FILE ?= /ukama/nodeid
+NODE_ID_FILE ?= $(DATA_DIR)/identity/nodeid
 LOCAL_DIR   ?= $(PREFIX)/share/ukama/recovery
 REBOOT      ?= /sbin/reboot
 OPENRC_RUN  ?= /sbin/openrc-run
 OPENRC_DIR  ?= /etc/init.d
 SYSTEMD_DIR ?= /etc/systemd/system
-BACKEND_ENV ?= /etc/ukama/backend.env
 
 # Paths relative to the offline production root.
 RELEASE_FILE  ?= /etc/ukama/release-id
@@ -66,7 +65,6 @@ INCLUDES += $(addprefix -I,$(VENDOR_INC) $(PLATFORM_INC_SYS))
 LIBPATHS = $(addprefix -L,$(VENDOR_LIB) $(VENDOR_LIB64))
 WARNINGS = -Wall -Wextra -Wdeclaration-after-statement
 DEFINES = -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64
-DEFINES += -DUKAMA_DATA_DIR='"$(DATA_DIR)"'
 OBJECTS = build/main.o build/files.o build/request.o build/artifact.o
 OBJECTS += build/target.o build/app.o build/app_unpack.o build/repair.o
 OBJECTS += build/backend.o build/report.o
@@ -109,7 +107,6 @@ install: all
 install-service: install
 	sed -e 's|@SBINDIR@|$(SBINDIR)|g' -e 's|@RUN@|$(RUN_DIR)|g' \
 		-e 's|@OPENRC@|$(OPENRC_RUN)|g' \
-		-e 's|@BACKEND_ENV@|$(BACKEND_ENV)|g' \
 		service/$(INIT).in > build/$(INIT)
 ifeq ($(INIT),systemd)
 	$(INSTALL) -d "$(DESTDIR)$(SYSTEMD_DIR)"

@@ -64,17 +64,64 @@ static json_t *named(json_t *items, const char *name) {
     return found;
 }
 
+/* A short repair names only an app. Accept one unambiguous space on A. */
+static bool select_space(json_t *spaces, json_t *record, Repair *job) {
+
+    json_t *space = NULL;
+    json_t *apps = NULL;
+    json_t *app = NULL;
+    json_t *found = NULL;
+    size_t i = 0;
+    size_t j = 0;
+
+    job->space = json_string_value(json_object_get(record, "space"));
+    if (job->space) {
+        return repair_token(job->space, 127);
+    }
+    json_array_foreach(spaces, i, space) {
+        apps = json_object_get(space, "apps");
+        if (apps && json_object_get(space, "capps")) {
+            return false;
+        }
+        if (!apps) {
+            apps = json_object_get(space, "capps");
+        }
+        json_array_foreach(apps, j, app) {
+            if (!matches(app, "name", job->app)) {
+                continue;
+            }
+            if (found) {
+                return false;
+            }
+            found = space;
+        }
+    }
+    job->space = json_string_value(json_object_get(found, "name"));
+    return repair_token(job->space, 127) &&
+           !json_object_set(record, "space", json_object_get(found, "name"));
+}
+
 /* Resolve the command from A's manifest, never from the download. */
-static bool find_command(int root, const Repair *job, char *path) {
+static bool find_command(int root, Repair *job, json_t *record, char *path) {
 
     json_t *manifest = read_json(root, REC_MANIFEST_FILE, STATE_LIMIT);
     json_t *spaces = json_object_get(manifest, "spaces");
-    json_t *space = named(spaces, job->space);
-    json_t *apps = json_object_get(space, "apps");
-    json_t *legacy = json_object_get(space, "capps");
-    json_t *entry = named(apps ? apps : legacy, job->app);
-    const char *cmd = json_string_value(json_object_get(entry, "cmd"));
+    json_t *space = NULL;
+    json_t *apps = NULL;
+    json_t *legacy = NULL;
+    json_t *entry = NULL;
+    const char *cmd = NULL;
     bool ok = false;
+
+    if (!select_space(spaces, record, job)) {
+        json_decref(manifest);
+        return false;
+    }
+    space = named(spaces, job->space);
+    apps = json_object_get(space, "apps");
+    legacy = json_object_get(space, "capps");
+    entry = named(apps ? apps : legacy, job->app);
+    cmd = json_string_value(json_object_get(entry, "cmd"));
 
     if (!(apps && legacy) && monitored(entry) &&
         !matches(entry, "service", "starter") &&
@@ -354,8 +401,10 @@ static bool publish(int dir, int stage, const Repair *job, const char *cmd) {
            !renameat(dir, NEXT_LINK, dir, "current") && !fsync(dir);
 }
 
-bool repair_app(int root, int source, const Repair *job) {
+bool repair_app(int root, int source, const Repair *request, json_t *record) {
 
+    Repair target = *request;
+    Repair *job = &target;
     char cmd[PATH_MAX] = {0};
     json_t *state = NULL;
     int stateDir = -1;
@@ -364,7 +413,8 @@ bool repair_app(int root, int source, const Repair *job) {
     bool ok = false;
 
     if (!strcmp(job->app, "starter") || !strcmp(job->app, "starterd") ||
-        !strcmp(job->app, "starter.d") || !find_command(root, job, cmd)) {
+        !strcmp(job->app, "starter.d") ||
+        !find_command(root, job, record, cmd)) {
         return false;
     }
     stateDir = open_dir(root, REC_STATE_DIR);

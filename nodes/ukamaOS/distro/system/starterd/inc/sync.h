@@ -8,10 +8,12 @@
 
 #pragma once
 
-#include "backend.h"
-#include "web_service.h"
+#include <stdbool.h>
+#include <jansson.h>
 
-void sync_poll(StarterContext *ctx);
+void sync_poll(void);
+void sync_status(json_t *meta);
+bool sync_ack(json_t *body);
 bool sync_verified(const char *id);
 bool sync_challenge(json_t *body);
 void sync_end(const char *id);

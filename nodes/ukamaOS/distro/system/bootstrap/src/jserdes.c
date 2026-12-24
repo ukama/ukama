@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2022-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <stdio.h>
@@ -45,13 +45,14 @@ static int get_json_entry(json_t *json, char *key, json_type type,
 	if (json == NULL || key == NULL) return FALSE;
 
 	jEntry = json_object_get(json, key);
-	if (jEntry == NULL) {
-		log_error("Missing %s key in json", key);
+	if (!jEntry || json_typeof(jEntry) != type) {
+		log_error("Missing or invalid %s in json", key);
 		return FALSE;
 	}
 
 	if (type == JSON_STRING) {
 		*strValue = strdup(json_string_value(jEntry));
+		return *strValue != NULL;
 	} else if (type == JSON_INTEGER) {
 		*intValue = json_integer_value(jEntry);
 	} else {
@@ -110,19 +111,19 @@ int deserialize_node_info(NodeInfo **nodeInfo, json_t *json) {
 		return FALSE;
 	}
 
-	ret |= get_json_entry(jNodeInfo, JSON_UUID, JSON_STRING,
-						  &(*nodeInfo)->uuid, NULL);
-	ret |= get_json_entry(jNodeInfo, JSON_NAME, JSON_STRING,
+	ret = get_json_entry(jNodeInfo, JSON_UUID, JSON_STRING,
+						 &(*nodeInfo)->uuid, NULL);
+	get_json_entry(jNodeInfo, JSON_NAME, JSON_STRING,
 						  &(*nodeInfo)->name, NULL);
-	ret |= get_json_entry(jNodeInfo, JSON_PART_NUMBER, JSON_STRING,
+	get_json_entry(jNodeInfo, JSON_PART_NUMBER, JSON_STRING,
 						  &(*nodeInfo)->partNumber, NULL);
-	ret |= get_json_entry(jNodeInfo, JSON_SKEW, JSON_STRING,
+	get_json_entry(jNodeInfo, JSON_SKEW, JSON_STRING,
 						  &(*nodeInfo)->skew, NULL);
-	ret |= get_json_entry(jNodeInfo, JSON_MAC, JSON_STRING,
+	get_json_entry(jNodeInfo, JSON_MAC, JSON_STRING,
 						  &(*nodeInfo)->mac, NULL);
-	ret |= get_json_entry(jNodeInfo, JSON_ASSEMBLY_DATE, JSON_STRING,
+	get_json_entry(jNodeInfo, JSON_ASSEMBLY_DATE, JSON_STRING,
 						  &(*nodeInfo)->assemblyDate, NULL);
-	ret |= get_json_entry(jNodeInfo, JSON_OEM, JSON_STRING,
+	get_json_entry(jNodeInfo, JSON_OEM, JSON_STRING,
 						  &(*nodeInfo)->oem, NULL);
 
 	if (ret == FALSE) {
@@ -148,22 +149,27 @@ int deserialize_node_info(NodeInfo **nodeInfo, json_t *json) {
  */
 int deserialize_server_info(ServerInfo *serverInfo, json_t *json) {
 
-	int ret=TRUE;
+	const char *ip = json_string_value(json_object_get(json, JSON_IP));
+	const char *org = json_string_value(json_object_get(json, JSON_ORG));
+	const char *cert = NULL;
+	ServerInfo info = {0};
 
-	if (serverInfo == NULL || json == NULL) return FALSE;
-
-	log_json(json);
-
-	ret |= get_json_entry(json, JSON_IP,  JSON_STRING, &serverInfo->IP,  NULL);
-	ret |= get_json_entry(json, JSON_ORG, JSON_STRING, &serverInfo->org, NULL);
-	ret |= get_json_entry(json, JSON_CERTIFICATE, JSON_STRING,
-						  &serverInfo->cert, NULL);
-
-	if (ret == FALSE) {
-		log_error("Error deserializing server info");
-		log_json(json);
-		free_server_info(serverInfo);
+	if (!serverInfo || !ip || !*ip || !org || !*org ||
+		strpbrk(ip, ";\r\n") || strpbrk(org, "\r\n")) {
+		return FALSE;
 	}
 
-	return ret;
+	info.IP = strdup(ip);
+	info.org = strdup(org);
+	cert = json_string_value(json_object_get(json, JSON_CERTIFICATE));
+	if (cert && *cert) {
+		info.cert = strdup(cert);
+	}
+	if (!info.IP || !info.org || (cert && *cert && !info.cert)) {
+		free_server_info(&info);
+		return FALSE;
+	}
+
+	*serverInfo = info;
+	return TRUE;
 }
