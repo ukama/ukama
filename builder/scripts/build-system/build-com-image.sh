@@ -2,6 +2,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
 # Copyright (c) 2026-present, Ukama Inc.
 
 # Build the Ubuntu COM disk image with the cnode Alpine app build pipeline.
@@ -31,9 +32,11 @@ usage() {
 Usage: ./build-com-image.sh [--output IMAGE] [--repo UKAMA_ROOT]
                             [--epc-source DIR]
 
-Creates a 16 GiB Ubuntu 24.04 amd64 image for the COM/SMARC board:
-  P1 boot (UEFI ESP) 512 MiB; P2 passive 4 GiB;
-  P3 primary 7.5 GiB; P4 swap 4095 MiB.
+Creates a 20 GiB Ubuntu 24.04 amd64 image for the COM/SMARC board:
+  P1 UKAMA_B (UEFI and read-only recovery) 3 GiB
+  P2 UKAMA_A (production) 6 GiB
+  P3 UKAMA_DATA (persistent state) 7 GiB
+  P4 swap 4095 MiB
 
 The cnode build-env-setup.sh pipeline builds COM apps on Alpine v3.17,
 using x86_64 instead of aarch64. Existing app recipes are unchanged.
@@ -46,14 +49,16 @@ The epc.toml recipe supplies the path to the Ukama node configuration.
 The package-only command needs no disk image or sudo.
 The services manifest lists PCRF before EPC.
 Host packages: debootstrap dosfstools e2fsprogs fdisk rsync jq binutils
-               initramfs-tools-core zstd make wget git sudo.
+               initramfs-tools-core zstd make wget git sudo squashfs-tools
+               gcc grub-common (grub-editenv).
 
-Environment: UBUNTU_RELEASE=noble,
+Optional:    UKAMA_RELEASE (defaults to dev-com-<UTC timestamp>),
+             UBUNTU_RELEASE=noble,
              UBUNTU_MIRROR=http://archive.ubuntu.com/ubuntu,
              BOOTSTRAP_SERVER=dev.bootstrap.ukama.com
 Ubuntu remains the base OS. Alpine app libraries have a private runtime.
 The Alpine branch is pinned; package updates follow the cnode build policy.
-The original root/root and ukama/ukama debug credentials are retained.
+Development image. Recovery boots into standby without a repair key.
 Secure Boot is not supported by this unsigned standalone GRUB image.
 EOF
 }
@@ -219,7 +224,7 @@ resolve_epc_source() {
         EPC_SOURCE="$(dirname -- "$UKAMA_ROOT")/EPC"
     fi
     if [ ! -d "$EPC_SOURCE" ]; then
-        die "epc=yes requires an EPC checkout at $EPC_SOURCE or --epc-source DIR"
+        die "epc=yes requires EPC at $EPC_SOURCE or --epc-source DIR"
     fi
     EPC_SOURCE=$(realpath -e -- "$EPC_SOURCE")
     require_file "$EPC_SOURCE/utils/build/app-version.sh"
@@ -232,11 +237,11 @@ check_host() {
     local architecture
     local tools=(
         debootstrap sfdisk losetup mount umount
-        mkfs.vfat mkfs.ext4 mkswap truncate rsync chroot
+        mkfs.vfat mkfs.ext4 mkswap mksquashfs truncate rsync chroot
         jq tar gzip readelf sha256sum blkid blockdev
         fsck.fat e2fsck objdump diff find realpath awk
         sed grep stat du df install lsinitramfs zstd
-        make wget git sudo findmnt cmp env
+        make wget git sudo findmnt cmp env grub-editenv gcc
     )
 
     for tool in "${tools[@]}"; do
@@ -301,7 +306,15 @@ select_board_apps() {
 }
 
 preflight() {
-    local output_dir
+    local output_dir=""
+    local ctl="$UKAMA_ROOT/nodes/ukamaOS/distro/system/bootctl"
+
+    require_file "$SCRIPT_DIR/recovery-image.sh"
+    require_file "$ctl/selectors/com/build-selector.sh"
+    require_file "$ctl/selectors/com/grub.cfg.in"
+    # shellcheck source=/dev/null
+    source "$SCRIPT_DIR/recovery-image.sh"
+    recovery_config com "$UKAMA_ROOT"
 
     if ! _manifest_has_app starterd "${APPS[@]}"; then
         die "COM requires starterd"
@@ -536,9 +549,10 @@ stage_packages() {
         # starter.d creates current before launching the app. These links
         # then expose the packaged configs at the paths used by its argv.
         if [ "$key" = epc ]; then
-            # Provisioning edits the node copy. EPC verifies its package at startup.
+            # Provisioning edits a copy. EPC verifies its package at startup.
             mkdir -p "$overlay/ukama/configs/epc"
-            install -m 0600 "$payload/conf/epc.env" "$overlay/ukama/configs/epc/"
+            install -m 0600 "$payload/conf/epc.env" \
+                "$overlay/ukama/configs/epc/"
         elif [ -n "$config_dir" ]; then
             ln -s "$target/$config_dir" "$overlay/ukama/configs/$name"
         fi
@@ -651,22 +665,24 @@ EOF
     cat >"$overlay/etc/systemd/system/starterd.service" <<'EOF'
 [Unit]
 Description=Ukama app supervisor
-After=network.target ukama-sysfs.service
+After=network.target ukama-sysfs.service healthd.service
 Requires=ukama-sysfs.service
+Wants=healthd.service
+RequiresMountsFor=/ukama/data
 
 [Service]
 Type=simple
 RuntimeDirectory=ukama
 RuntimeDirectoryPreserve=yes
 Environment=STARTERD_MANIFEST=/ukama/manifest.json
+Environment=STARTERD_RECOVERY_DIR=/ukama/data/recovery
 Environment=STARTERD_RLOG_SOCKET=/run/ukama/rlog-ingest.sock
 Environment=STARTERD_LOG_SPOOL_DIR=/ukama/state/starterd/log-spool
 Environment=LIFECYCLED_BOOT_ID_FILE=/run/ukama/boot-id
 ExecStartPre=/bin/sh -ec \
     'cat /proc/sys/kernel/random/boot_id > /run/ukama/boot-id'
 ExecStart=/sbin/starter.d
-Restart=on-failure
-RestartSec=5
+Restart=no
 KillMode=control-group
 
 [Install]
@@ -703,6 +719,69 @@ EOF
     printf '%s\n' "$BOOTSTRAP_SERVER" >"$overlay/ukama/bootstrap"
 }
 
+compile_com_tools() {
+    local root=$1
+    local packages=(gcc make libc6-dev libarchive-dev libssl-dev
+        libcurl4-openssl-dev zlib1g-dev libjansson-dev)
+    local apt=(chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive
+        apt-get -y --no-install-recommends)
+
+    log INFO "Building the COM boot and recovery tools against Ubuntu"
+    as_root "${apt[@]}" install "${packages[@]}"
+    as_root bash "$SCRIPT_DIR/recovery-image.sh" compile com "$UKAMA_ROOT" \
+        "$root"
+    as_root "${apt[@]}" purge --auto-remove "${packages[@]}"
+    as_root "${apt[@]}" clean
+    as_root chroot "$root" /bin/sh -ec 'rm -rf /var/lib/apt/lists/*'
+}
+
+install_recovery_boot() {
+    local config=$1/etc/initramfs-tools
+
+    # Copy util-linux losetup even if the initramfs uses klibc mount.
+    as_root mkdir -p "$config/hooks" "$config/scripts"
+    as_root tee "$config/hooks/ukama" >/dev/null <<'EOF'
+#!/bin/sh
+set -e
+if [ "${1:-}" = prereqs ]; then
+    exit 0
+fi
+. /usr/share/initramfs-tools/hook-functions
+copy_exec "$(command -v losetup)" /usr/sbin/ukama-losetup
+cat >"$DESTDIR/init-ukama" <<'INIT'
+#!/bin/sh
+# Only the recovery entry invokes this script via rdinit.
+printf 'BOOT=ukama\n' >/conf/conf.d/zz-ukama
+exec /init "$@"
+INIT
+chmod 0755 "$DESTDIR/init-ukama"
+EOF
+    as_root chmod 0755 "$config/hooks/ukama"
+
+    # initramfs-tools sources this for B. It moves /run (including
+    # the read-only ESP mount) into the recovery root before starting init.
+    as_root tee "$config/scripts/ukama" >/dev/null <<'EOF'
+#!/bin/sh
+mountroot() {
+    local esp=/run/ukama-b
+    local image="$esp/recovery.squashfs"
+
+    local_device_setup LABEL=UKAMA_B "Ukama recovery partition"
+    mkdir -p "$esp"
+    if ! mount -t vfat -o ro,nodev,nosuid,noexec "$DEV" "$esp"; then
+        panic "Cannot mount UKAMA_B"
+    fi
+    if ! ROOT=$(/usr/sbin/ukama-losetup -r --find --show "$image"); then
+        panic "Cannot attach recovery image"
+    fi
+    if ! mount -r -t squashfs "$ROOT" "$rootmnt"; then
+        panic "Cannot mount recovery root"
+    fi
+}
+EOF
+    as_root chmod 0755 "$config/scripts/ukama"
+}
+
 install_ubuntu() {
     local root=$WORK/rootfs
     local extra_packages=()
@@ -736,13 +815,12 @@ APT
 apt-get update
 apt-get install -y --no-install-recommends \
     linux-image-generic linux-firmware initramfs-tools \
-    grub-efi-amd64-bin grub-common \
+    grub-efi-amd64-bin grub-common util-linux busybox-initramfs \
+    libcurl4t64 libarchive13t64 libssl3t64 libjansson4 zlib1g \
     systemd-sysv systemd-resolved systemd-timesyncd udev kmod dbus \
     openssh-server sudo locales tzdata ca-certificates curl \
     iproute2 iputils-ping ethtool tcpdump i2c-tools \
     openvswitch-switch openvpn iptables net-tools "$@"
-apt-get clean
-rm -rf /var/lib/apt/lists/*
 sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
 echo 'LANG=en_US.UTF-8' >/etc/default/locale
@@ -753,13 +831,9 @@ cat >/etc/hosts <<HOSTS
 127.0.1.1 ukama-linux
 ::1 localhost ip6-localhost
 HOSTS
-echo 'root:root' | chpasswd
 if ! id ukama >/dev/null 2>&1; then
     useradd -m -s /bin/bash -G sudo ukama
 fi
-echo 'ukama:ukama' | chpasswd
-echo 'ukama ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/ukama
-chmod 0440 /etc/sudoers.d/ukama
 
 mkdir -p /etc/systemd/network
 cat >/etc/systemd/network/20-wired.network <<NET
@@ -776,6 +850,7 @@ systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
 systemctl mask openvswitch-switch.service \
     ovsdb-server.service ovs-vswitchd.service
 EOF
+    compile_com_tools "$root"
     as_root rsync -a --chown=0:0 "$WORK/overlay/" "$root/"
     as_root chroot "$root" systemctl enable starterd.service ukama-sysfs.service
     # Generate fresh machine and SSH identities on each board's first boot.
@@ -811,7 +886,15 @@ sdhci
 sdhci_acpi
 sdhci_pci
 ext4
+loop
+vfat
+nls_cp437
+nls_iso8859-1
+squashfs
 MODULES
+EOF
+    install_recovery_boot "$root"
+    as_root chroot "$root" /bin/bash -eu <<'EOF'
 update-initramfs -u -k all
 EOF
     release_mounts
@@ -820,97 +903,97 @@ EOF
 prepare_boot() {
     local root="$WORK/rootfs"
     local boot="$WORK/boot"
-    local kernel
-    local version
-    local modules
+    local ctl="$UKAMA_ROOT/nodes/ukamaOS/distro/system/bootctl"
+    local selector="$root/tmp/selector"
+    local kernel=""
+    local version=""
+    local esp_uuid=""
+    local data_uuid=""
 
-    log INFO "Preparing UEFI boot, primary/passive menus and serial console"
+    log INFO "Preparing UEFI boot and the protected recovery kernel"
     kernel=$(find "$root/boot" -maxdepth 1 -type f -name 'vmlinuz-*' |
         sort -V | tail -n 1)
     if [ -z "$kernel" ]; then
         die "Ubuntu kernel is missing"
     fi
     version=${kernel##*/vmlinuz-}
-    if [ ! -s "$root/boot/initrd.img-$version" ]; then
-        die "Missing initramfs for $version"
-    fi
+    require_file "$root/boot/initrd.img-$version"
+
+    # GRUB on B must still find A after a full-image repair.
+    as_root ln -sfnT "vmlinuz-$version" "$root/boot/vmlinuz"
+    as_root ln -sfnT "initrd.img-$version" "$root/boot/initrd.img"
     mkdir -p "$boot/boot/grub" "$boot/EFI/BOOT"
     as_root cp "$kernel" "$boot/boot/vmlinuz"
     as_root cp "$root/boot/initrd.img-$version" "$boot/boot/initrd.img"
     printf '%s\n' "$version" >"$boot/boot/kernel-version"
-    cat >"$boot/boot/grub/grub.cfg" <<'EOF'
-insmod part_msdos
-insmod fat
-search --no-floppy --label boot --set=root
-serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1
-terminal_input console serial
-terminal_output console serial
-set default=0
-set timeout=3
 
-menuentry 'Ukama COM - primary' {
-    linux /boot/vmlinuz root=LABEL=primary rootfstype=ext4 \
-        rootwait rw console=tty1 console=ttyS0,115200n8
-    initrd /boot/initrd.img
-}
-menuentry 'Ukama COM - passive' {
-    linux /boot/vmlinuz root=LABEL=passive rootfstype=ext4 \
-        rootwait rw console=tty1 console=ttyS0,115200n8
-    initrd /boot/initrd.img
-}
-EOF
-    cat >"$WORK/grub-embed.cfg" <<'EOF'
-insmod part_msdos
-insmod fat
-search --no-floppy --label boot --set=root
-configfile ($root)/boot/grub/grub.cfg
-EOF
-    as_root cp "$WORK/grub-embed.cfg" "$root/tmp/grub-embed.cfg"
-    as_root cp "$boot/boot/grub/grub.cfg" "$root/tmp/grub.cfg"
-    as_root chroot "$root" grub-script-check /tmp/grub.cfg
-    modules="part_msdos fat normal linux search search_label"
-    modules="$modules configfile serial terminal"
-    as_root chroot "$root" grub-mkstandalone -O x86_64-efi \
-        --modules="$modules" \
-        -o /tmp/BOOTX64.EFI 'boot/grub/grub.cfg=/tmp/grub-embed.cfg'
-    as_root cp "$root/tmp/BOOTX64.EFI" "$boot/EFI/BOOT/BOOTX64.EFI"
-    as_root rm -f "$root/tmp/BOOTX64.EFI" \
-        "$root/tmp/grub-embed.cfg" "$root/tmp/grub.cfg"
+    esp_uuid=$(as_root blkid -p -s UUID -o value "${LOOPDEV}p1")
+    data_uuid=$(as_root blkid -p -s UUID -o value "${LOOPDEV}p3")
+    as_root cp -a "$ctl/selectors/com" "$selector"
+    as_root chroot "$root" /usr/bin/env -i \
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        COM_A_UUID="$COM_A_UUID" COM_B_UUID="$esp_uuid" \
+        COM_DATA_UUID="$data_uuid" COM_B_INIT=/init-ukama \
+        /bin/bash /tmp/selector/build-selector.sh /tmp/selector/out
+    as_root cp "$selector/out/BOOTX64.EFI" "$boot/EFI/BOOT/"
+    as_root cp "$selector/out/grub.cfg" "$boot/boot/grub/"
+    as_root rm -rf -- "$selector"
 }
 
 write_fstab() {
     local root=$1
-    local label=$2
+    local dropin="$root/etc/systemd/system/healthd.service.d"
+    local options=defaults,nofail,nodev,nosuid,noexec
+
+    options+=,x-systemd.device-timeout=10s
 
     as_root tee "$root/etc/fstab" >/dev/null <<EOF
-LABEL=$label /     ext4 defaults 0 1
-LABEL=boot   /boot vfat defaults 0 2
-LABEL=swap   none  swap sw       0 0
-tmpfs       /tmp  tmpfs defaults,nosuid,nodev,size=256M 0 0
+UUID=$COM_A_UUID / ext4 defaults 0 1
+LABEL=UKAMA_DATA /ukama/data ext4 $options 0 2
+LABEL=swap none swap sw 0 0
+tmpfs /tmp tmpfs defaults,nosuid,nodev,size=256M 0 0
+EOF
+    # nofail allows local-fs.target to finish early. Wait for the DATA
+    # mount attempt before healthd runs bootctl adopt, including on B.
+    as_root mkdir -p "$dropin"
+    as_root tee "$dropin/data.conf" >/dev/null <<'EOF'
+[Unit]
+Wants=ukama-data.mount
+After=ukama-data.mount
+EOF
+}
+
+install_watchdog_wait() {
+    local dropin=$1/etc/systemd/system/healthd.service.d
+
+    # A has a bounded boot budget. A driver that never appears must not
+    # leave an unconfirmed installation running indefinitely. B must stay up.
+    as_root tee "$dropin/watchdog.conf" >/dev/null <<'EOF'
+[Unit]
+FailureAction=reboot-force
+
+[Service]
+TimeoutStartSec=45s
+ExecStartPre=udevadm wait --timeout=15 /dev/watchdog0
 EOF
 }
 
 assemble_image() {
-    local part
-    local attempt
-    local used
+    local part=0
+    local attempt=0
+    local used=0
 
-    # Leave at least 512 MiB for starter.d to unpack apps on the smaller root.
-    # The validator also budgets each package's uncompressed size on both roots.
-    used=$(as_root du -sx --block-size=1 "$WORK/rootfs" | awk '{print $1}')
-    if [ "$used" -ge $((3584 * 1024 * 1024)) ]; then
-        die "Rootfs exceeds passive partition budget (3.5 GiB)"
-    fi
-    log INFO "Assembling the 16 GiB image"
-    truncate -s 16G "$WORK/image.img"
+    log INFO "Assembling the 20 GiB COM image"
+    truncate -s 20G "$WORK/image.img"
     sfdisk "$WORK/image.img" <<'EOF'
 label: dos
+label-id: 0x554b414d
 unit: sectors
 
-start=2048,     size=1048576,  type=ef, bootable
-start=1050624,  size=8388608,  type=83
-start=9439232,  size=15728640, type=83
-start=25167872, size=8386560,  type=82
+start=2048,     size=6291456,  type=ef, bootable
+start=6293504,  size=12582912, type=83
+start=18876416, size=14680064, type=83
+start=33556480, size=8386560,  type=82
 EOF
     LOOPDEV=$(as_root losetup --find --show --partscan "$WORK/image.img")
     for part in 1 2 3 4; do
@@ -926,18 +1009,30 @@ EOF
             die "Missing loop partition ${LOOPDEV}p$part"
         fi
     done
-    as_root mkfs.vfat -F 32 -n boot "${LOOPDEV}p1"
-    as_root mkfs.ext4 -F -L passive -O '^64bit,^metadata_csum' "${LOOPDEV}p2"
-    as_root mkfs.ext4 -F -L primary -O '^64bit,^metadata_csum' "${LOOPDEV}p3"
+    as_root mkfs.vfat -F 32 -n UKAMA_B "${LOOPDEV}p1"
+    as_root mkfs.ext4 -F -L UKAMA_A -U "$COM_A_UUID" \
+        -O '^64bit,^metadata_csum' "${LOOPDEV}p2"
+    as_root mkfs.ext4 -F -L UKAMA_DATA \
+        -O '^64bit,^metadata_csum' "${LOOPDEV}p3"
     as_root mkswap -L swap "${LOOPDEV}p4"
+    prepare_boot
+    write_fstab "$WORK/rootfs"
     mount_fs "$WORK/mnt-boot" "${LOOPDEV}p1"
-    mount_fs "$WORK/mnt-passive" "${LOOPDEV}p2"
-    mount_fs "$WORK/mnt-primary" "${LOOPDEV}p3"
+    mount_fs "$WORK/mnt-data" "${LOOPDEV}p3"
     as_root cp -r "$WORK/boot/." "$WORK/mnt-boot/"
-    for part in primary passive; do
-        as_root rsync -aHAX --numeric-ids "$WORK/rootfs/" "$WORK/mnt-$part/"
-        write_fstab "$WORK/mnt-$part" "$part"
-    done
+    as_root env UKAMA_RELEASE="$UKAMA_RELEASE" \
+        bash "$SCRIPT_DIR/recovery-image.sh" \
+        com "$UKAMA_ROOT" "$WORK/rootfs" "$WORK/mnt-boot" "$WORK/mnt-data"
+    install_watchdog_wait "$WORK/rootfs"
+
+    # The final validator also budgets all unpacked app packages on A.
+    used=$(as_root du -sx --block-size=1 "$WORK/rootfs" | awk '{print $1}')
+    if [ "$used" -ge $((5632 * 1024 * 1024)) ]; then
+        die "Production root exceeds the 5.5 GiB budget"
+    fi
+
+    mount_fs "$WORK/mnt-primary" "${LOOPDEV}p2"
+    as_root rsync -aHAX --numeric-ids "$WORK/rootfs/" "$WORK/mnt-primary/"
     sync
     release_mounts
 }
@@ -959,13 +1054,13 @@ main() {
     preflight
     build_apps
     if _manifest_has_app epc "${APPS[@]}"; then
-        bash "$epc_builder" "$UKAMA_ROOT" "$EPC_SOURCE" "$WORK/epc_latest.tar.gz"
+        bash "$epc_builder" "$UKAMA_ROOT" "$EPC_SOURCE" \
+            "$WORK/epc_latest.tar.gz"
         as_root install -m 0644 "$WORK/epc_latest.tar.gz" \
             "$UKAMA_ROOT/build/pkgs/epc_latest.tar.gz"
     fi
     stage_ukama
     install_ubuntu
-    prepare_boot
     assemble_image
     log INFO "Validating the finished image before publishing it"
     as_root bash "$SCRIPT_DIR/validate-com-image.sh" \

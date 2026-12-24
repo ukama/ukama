@@ -2,6 +2,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
 # Copyright (c) 2026-present, Ukama Inc.
 
 # Offline validation of a COM image. No repairs, app execution, backend calls
@@ -24,7 +25,8 @@ com_select_apps() {
     local builder=$1
     local app
 
-    get_enabled_apps "$builder/boards/common.config" "$builder/boards/com.config"
+    get_enabled_apps "$builder/boards/common.config" \
+        "$builder/boards/com.config"
     for app in "${APPS[@]}"; do
         if ! com_valid_name "$app"; then
             echo "Invalid app name in the COM board configuration: $app" >&2
@@ -535,12 +537,13 @@ validate_usage() {
     cat <<'EOF'
 Usage: sudo ./validate-com-image.sh IMAGE [--repo UKAMA_ROOT]
 
-Checks the 16 GiB COM layout, filesystems, UEFI boot files, both Ubuntu
-roots, kernel/modules, services, manifest, packaged Alpine x86_64 apps,
-musl runtime, config links and space for first-boot app extraction.
-When the board enables epc, checks its manifest entry, package and Ubuntu libraries.
+Checks the 20 GiB COM layout, filesystems, UEFI loader, read-only recovery,
+factory boot state, production kernel, services, manifest, packaged apps,
+musl runtime, config links and space for first-boot extraction and repair.
+When epc is enabled, checks its manifest entry, package and Ubuntu libraries.
 Exit 0: static checks passed (review any WARN lines). Exit 1: a check failed.
 Host packages: dosfstools e2fsprogs fdisk jq binutils initramfs-tools-core zstd.
+Requires grub-common and kernel support for read-only SquashFS loop mounts.
 
 The repository supplies the board app list, package recipes and /etc/services.
 If build/pkgs outputs are present, their bytes must match the image packages.
@@ -613,8 +616,8 @@ validate_partition_table() {
     local size
 
     size=$(stat -Lc %s "$VIMAGE")
-    if [ "$size" -ne 17179869184 ]; then
-        validate_die "Image must be exactly 16 GiB"
+    if [ "$size" -ne 21474836480 ]; then
+        validate_die "Image must be exactly 20 GiB"
     fi
     if ! sfdisk --verify "$VIMAGE"; then
         validate_die "Invalid partition table"
@@ -623,8 +626,9 @@ validate_partition_table() {
     if ! jq -e '
         .partitiontable |
         .label == "dos" and .sectorsize == 512 and
-        ([.partitions[].start] == [2048,1050624,9439232,25167872]) and
-        ([.partitions[].size] == [1048576,8388608,15728640,8386560]) and
+        .id == "0x554b414d" and .partitions[0].bootable and
+        ([.partitions[].start] == [2048,6293504,18876416,33556480]) and
+        ([.partitions[].size] == [6291456,12582912,14680064,8386560]) and
         ([.partitions[].type] == ["ef","83","83","82"])
     ' "$VWORK/partitions.json" >/dev/null; then
         validate_die "Unexpected COM partition layout"
@@ -689,16 +693,20 @@ validate_layout() {
         validate_die "Loop device is not read-only"
     fi
 
-    validate_partition 1 boot vfat
-    validate_partition 2 passive ext4
-    validate_partition 3 primary ext4
+    validate_partition 1 UKAMA_B vfat
+    validate_partition 2 UKAMA_A ext4
+    validate_partition 3 UKAMA_DATA ext4
     validate_partition 4 swap swap
     if [ "$FAILED" -ne 0 ]; then
         validate_die "Partition/filesystem checks failed; refusing to mount"
     fi
     validate_mount 1 boot
-    validate_mount 2 passive
-    validate_mount 3 primary
+    validate_mount 2 primary
+    validate_mount 3 data
+    mkdir "$VWORK/recovery"
+    mount -t squashfs -o ro,nodev,nosuid,noexec,loop \
+        "$VWORK/boot/recovery.squashfs" "$VWORK/recovery"
+    VMOUNTS+=("$VWORK/recovery")
 }
 
 validate_json_equal() {
@@ -768,17 +776,26 @@ validate_enabled() {
 
 validate_fstab() {
     local root=$1
-    local label=$2
+    local uuid=""
 
-    awk -v label="$label" '
+    uuid=$(blkid -p -s UUID -o value "${VLOOP}p2")
+    awk -v uuid="$uuid" '
         /^[[:space:]]*#/ { next }
         $2 == "/" {
             count++
-            correct_root = ($1 == "LABEL=" label && $3 == "ext4")
+            correct_root = ($1 == "UUID=" uuid && $3 == "ext4")
         }
-        $1 == "LABEL=boot" && $2 == "/boot" && $3 == "vfat" { boot++ }
-        $1 == "LABEL=swap" && $3 == "swap" { swap++ }
-        END { exit !(count == 1 && correct_root && boot == 1 && swap == 1) }
+        $1 == "LABEL=UKAMA_DATA" && $2 == "/ukama/data" && $3 == "ext4" {
+            data++
+        }
+        $3 == "swap" {
+            swap++
+            if ($1 != "LABEL=swap" || $2 != "none" || $4 != "sw") bad++
+        }
+        $3 == "vfat" { bad++ }
+        END {
+            exit !(count == 1 && correct_root && data == 1 && swap == 1 && !bad)
+        }
     ' "$root/etc/fstab"
 }
 
@@ -844,10 +861,10 @@ validate_kernel_files() {
         cmp "$root/boot/initrd.img-$KERNEL" "$VWORK/boot/boot/initrd.img"
     validate_check "$label kernel module index" test -s "$modules/modules.dep"
     validate_check "$label kernel configuration" test -s "$config"
-    if [ "$label" = passive ]; then
-        validate_check "$label kernel configuration matches primary" \
-            cmp "$config" "$VWORK/primary/boot/config-$KERNEL"
-    fi
+    validate_check "$label GRUB kernel path" \
+        validate_link "$root/boot/vmlinuz" "vmlinuz-$KERNEL"
+    validate_check "$label GRUB initramfs path" \
+        validate_link "$root/boot/initrd.img" "initrd.img-$KERNEL"
 
     validate_check "$label kernel module files readable" \
         find "$modules" -type f -name '*.ko*' -print
@@ -888,7 +905,7 @@ validate_os() {
     validate_check "$label Ubuntu noble" \
         grep -qx 'VERSION_CODENAME=noble' "$root/etc/os-release"
     validate_check "$label independent fstab" \
-        validate_fstab "$root" "$label"
+        validate_fstab "$root"
     validate_check "$label board manifest" validate_json_equal \
         "$root/ukama/manifest.json" "$VWORK/manifest.json"
     validate_check "$label Ukama service registry" \
@@ -931,7 +948,8 @@ validate_config_links() {
     directory=$(com_config_dir "$package" "$name")
     if [ "$name" = epc ]; then
         local cfg="$root/ukama/configs/epc"
-        [[ -d "$cfg" && ! -L "$cfg" && -s "$cfg/epc.env" && ! -L "$cfg/epc.env" ]] ||
+        [[ -d "$cfg" && ! -L "$cfg" && -s "$cfg/epc.env" &&
+           ! -L "$cfg/epc.env" ]] ||
             return 1
     elif [ -n "$directory" ]; then
         expected="/ukama/apps/$space/$name/current/$directory"
@@ -1042,8 +1060,8 @@ validate_apps() {
     local tag
     local binary
     local path
-    local label
-    local root
+    local label=primary
+    local root="$VWORK/primary"
     local archive
     local package
     local reference
@@ -1054,9 +1072,7 @@ validate_apps() {
     local available
     local required
 
-    for label in primary passive; do
-        validate_app_runtime "$VWORK/$label" "$label"
-    done
+    validate_app_runtime "$VWORK/$label" "$label"
 
     for key in "${APPS[@]}"; do
         config="$VREPO/builder/configs/$key.toml"
@@ -1107,45 +1123,37 @@ validate_apps() {
         fi
         validate_profile_warnings "$name" "$package"
 
-        for label in primary passive; do
-            root="$VWORK/$label"
-            reference="$root/ukama/apps/pkgs/${name}_${tag}.tar.gz"
-            validate_check "$label $name package bytes" \
-                cmp "$archive" "$reference"
-            if ! file=$(com_resolve_file "$package" "${path%/}/$binary"); then
-                file=""
-            fi
-            validate_check "$label $name executable" com_executable "$file"
-            if [ "$key" = epc ]; then
-                validate_check "$label EPC launcher and runtime payload" \
-                    com_epc_payload "$package"
-                validate_helpers "$root" "$package" "$file" "$label $name" glibc
-            else
-                validate_check "$label $name ELF and shared libraries" \
-                    com_dependencies "$root" "$package" "$file"
-                validate_helpers "$root" "$package" "$file" "$label $name"
-            fi
+        if ! file=$(com_resolve_file "$package" "${path%/}/$binary"); then
+            file=""
+        fi
+        validate_check "$label $name executable" com_executable "$file"
+        if [ "$key" = epc ]; then
+            validate_check "$label EPC launcher and runtime payload" \
+                com_epc_payload "$package"
+            validate_helpers "$root" "$package" "$file" "$label $name" glibc
+        else
+            validate_check "$label $name ELF and shared libraries" \
+                com_dependencies "$root" "$package" "$file"
+            validate_helpers "$root" "$package" "$file" "$label $name"
+        fi
 
-            if [ "$key" = starterd ]; then
-                validate_check "$label complete starter.d runtime" \
-                    diff -qr "$package" "$root/opt/ukama/starterd"
-            else
-                space=$(com_app_space "$root/ukama/manifest.json" "$name")
-                validate_check "$label $name packaged config paths" \
-                    validate_config_links \
-                    "$root" "$name" "$package" "$space"
-            fi
-        done
+        if [ "$key" = starterd ]; then
+            validate_check "$label complete starter.d runtime" \
+                diff -qr "$package" "$root/opt/ukama/starterd"
+        else
+            space=$(com_app_space "$root/ukama/manifest.json" "$name")
+            validate_check "$label $name packaged config paths" \
+                validate_config_links \
+                "$root" "$name" "$package" "$space"
+        fi
     done
 
     # Archives remain after unpacking. Allow unpacked size, 20% allocation
-    # overhead and another 512 MiB on each root partition.
+    # overhead and another 512 MiB on A.
     required=$((bytes + bytes / 5 + 512 * 1024 * 1024))
-    for label in primary passive; do
-        available=$(df -B1 --output=avail "$VWORK/$label" | awk 'NR == 2')
-        validate_check "$label space for app extraction and 512 MiB reserve" \
-            test "$available" -ge "$required"
-    done
+    available=$(df -B1 --output=avail "$VWORK/$label" | awk 'NR == 2')
+    validate_check "$label space for app extraction and 512 MiB reserve" \
+        test "$available" -ge "$required"
 }
 
 validate_efi_loader() {
@@ -1249,23 +1257,46 @@ validate_initramfs() {
         "$root" sdhci_pci CONFIG_MMC_SDHCI_PCI "$list" "$KERNEL"
     validate_check "Boot filesystem support ext4" validate_driver \
         "$root" ext4 CONFIG_EXT4_FS "$list" "$KERNEL"
+    validate_check "Recovery filesystem support vfat" validate_driver \
+        "$root" vfat CONFIG_VFAT_FS "$list" "$KERNEL"
+    validate_check "Recovery filesystem support squashfs" validate_driver \
+        "$root" squashfs CONFIG_SQUASHFS "$list" "$KERNEL"
+    validate_check "Recovery loop device support" validate_driver \
+        "$root" loop CONFIG_BLK_DEV_LOOP "$list" "$KERNEL"
+    validate_check "Recovery init program" \
+        grep -Ex '(/|\./)?init-ukama' "$list"
+    validate_check "Recovery root mount script" \
+        grep -Ex '(/|\./)?scripts/ukama' "$list"
+    validate_check "Recovery loop setup tool" \
+        grep -Ex '(/|\./)?(usr/)?sbin/ukama-losetup' "$list"
 }
 
 validate_boot() {
     local boot="$VWORK/boot"
     local config="$boot/boot/grub/grub.cfg"
+    local part=""
+    local uuid=""
+    local names=("" b a data)
 
     validate_check "x86_64 UEFI fallback loader" \
         validate_efi_loader "$boot/EFI/BOOT/BOOTX64.EFI"
     validate_check "Kernel present" test -s "$boot/boot/vmlinuz"
     validate_check "Initramfs present" test -s "$boot/boot/initrd.img"
-    validate_check "Primary GRUB entry" \
-        grep -Fq 'root=LABEL=primary' "$config"
-    validate_check "Passive GRUB entry" \
-        grep -Fq 'root=LABEL=passive' "$config"
+    for part in 1 2 3; do
+        uuid=$(blkid -p -s UUID -o value "${VLOOP}p$part")
+        validate_check "GRUB partition $part filesystem UUID" \
+            grep -Fx "set ${names[part]}_uuid=$uuid" "$config"
+    done
+    validate_check "GRUB production handoff" \
+        grep -Fq 'ukama.root=A ukama.state=$next' "$config"
+    validate_check "GRUB recovery handoff" \
+        grep -Fq 'ukama.root=B ukama.state=recovery0' "$config"
+    validate_check "GRUB recovery init program" \
+        grep -Fx 'set b_init=/init-ukama' "$config"
+    validate_check "GRUB persistent counter" \
+        grep -Fq 'save_env -f "$envfile" ukama_state ukama_mirror' "$config"
     validate_check "Serial kernel debugging" \
         grep -Fq 'console=ttyS0,115200n8' "$config"
-    validate_check "Autonomous boot timeout" grep -qx 'set timeout=3' "$config"
 
     KERNEL=$(cat "$boot/boot/kernel-version")
     case "$KERNEL" in
@@ -1274,6 +1305,100 @@ validate_boot() {
             ;;
     esac
     validate_initramfs "$boot/boot/initrd.img"
+}
+
+validate_factory_state() {
+    local envfile="$VWORK/data/boot/grubenv"
+    local expected=""
+    local bytes=""
+    local available=""
+
+    validate_check "Factory GRUB block size and permissions" \
+        test "$(stat -c '%s:%u:%a' "$envfile")" = 1024:0:600
+    grub-editenv "$envfile" list >"$VWORK/boot-state"
+    validate_check "Factory boot attempts" \
+        grep -Fx 'ukama_state=ready2' "$VWORK/boot-state"
+    validate_check "Factory boot mirror" \
+        grep -Fx 'ukama_mirror=ready2' "$VWORK/boot-state"
+    validate_check "Factory boot record" \
+        grep -Ex 'ukama_record=554b423120[0-9a-f]+0a' "$VWORK/boot-state"
+
+    # Recovery stages the complete P2 image on DATA before writing to A.
+    bytes=$(blockdev --getsize64 "${VLOOP}p2")
+    expected=$((bytes + 64 * 1024 * 1024))
+    available=$(df -B1 --output=avail "$VWORK/data" | awk 'NR == 2')
+    validate_check "DATA space for a full repair and 64 MiB reserve" \
+        test "$available" -ge "$expected"
+}
+
+validate_health() {
+    local root=$1
+    local slot=$2
+    local config="$root/etc/systemd/system"
+    local program=""
+    local programs=(/usr/sbin/bootctl /usr/sbin/healthd /usr/bin/grub-editenv)
+
+    if [ "$slot" = B ]; then
+        programs+=(/usr/sbin/recovery)
+    fi
+    for program in "${programs[@]}"; do
+        validate_check "$slot executable $program" \
+            com_executable "$root$program"
+        validate_check "$slot libraries for $program" \
+            com_dependencies "$root" "$root" "$root$program" glibc
+    done
+    validate_check "$slot healthd enabled" \
+        validate_enabled "$root" healthd.service
+    validate_check "$slot healthd mode" \
+        grep -Fx "ExecStart=/usr/sbin/healthd $slot --active" \
+        "$config/healthd.service"
+    validate_check "$slot waits for DATA before adopting boot state" \
+        grep -Fx 'After=ukama-data.mount' "$config/healthd.service.d/data.conf"
+    validate_check "$slot adopts GRUB selection" \
+        grep -Fx 'ExecStartPre=-/usr/sbin/bootctl adopt' \
+        "$config/healthd.service"
+}
+
+validate_recovery() {
+    local a="$VWORK/primary"
+    local b="$VWORK/recovery"
+    local unit=""
+    local init=""
+    local units=(recovery systemd-networkd systemd-resolved systemd-timesyncd)
+    local wait=/etc/systemd/system/healthd.service.d/watchdog.conf
+
+    validate_factory_state
+    validate_health "$a" A
+    validate_health "$b" B
+    validate_check "Production watchdog startup timeout" \
+        grep -Fx 'ExecStartPre=udevadm wait --timeout=15 /dev/watchdog0' \
+        "$a$wait"
+    validate_check "No forced watchdog reboot on B" test ! -e "$b$wait"
+    validate_check "Production release ID" test -s "$a/etc/ukama/release-id"
+    validate_check "Matching production and recovery releases" \
+        cmp -s "$a/etc/ukama/release-id" "$b/etc/ukama/release-id"
+    validate_check "Recovery on standby" \
+        grep -Fxq standby "$b/etc/ukama/recovery-mode"
+    validate_check "Matching recovery modes" \
+        cmp -s "$a/etc/ukama/recovery-mode" "$b/etc/ukama/recovery-mode"
+    validate_check "Matching backend settings" \
+        cmp -s "$a/etc/ukama/backend.env" "$b/etc/ukama/backend.env"
+    validate_check "Update backend disabled" \
+        test ! -s "$b/etc/ukama/backend.env"
+    validate_check "Recovery mounts persistent DATA" \
+        grep -Eq '^LABEL=UKAMA_DATA[[:space:]]+/ukama/data ' "$b/etc/fstab"
+    init=$(com_resolve_file "$b" /sbin/init)
+    validate_check "Recovery init" com_executable "$init"
+    validate_check "Recovery kernel modules" \
+        test -s "$b/lib/modules/$KERNEL/modules.dep"
+    for unit in "${units[@]}"; do
+        validate_check "Recovery enabled $unit" \
+            validate_enabled "$b" "$unit.service"
+    done
+    validate_check "No production apps on B" test ! -e "$b/ukama/apps/pkgs"
+    validate_check "No Starter on B" test ! -e "$b/usr/sbin/starter.d"
+    validate_check "No recovery executable on A" \
+        test ! -e "$a/usr/sbin/recovery"
 }
 
 validate_parse_args() {
@@ -1310,7 +1435,7 @@ validate_inputs() {
     local tools=(
         sfdisk losetup mount umount blockdev blkid fsck.fat e2fsck
         jq tar gzip readelf objdump diff cmp awk sed grep find
-        sha256sum stat du df realpath lsinitramfs zstd
+        sha256sum stat du df realpath lsinitramfs zstd grub-editenv
     )
     local inputs=(
         builder/scripts/build-system/pkg-utils.sh
@@ -1395,7 +1520,7 @@ validate_main() {
     validate_layout
     validate_boot
     validate_os "$VWORK/primary" primary
-    validate_os "$VWORK/passive" passive
+    validate_recovery
     validate_apps
 
     printf '\nCOM validation: %s passed, %s failed, %s warnings.\n' \

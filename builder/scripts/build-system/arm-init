@@ -1,0 +1,51 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
+# The amplifier's U-Boot selector has already charged this attempt.
+set -eu
+export PATH=/bin
+DISK=/dev/mmcblk0
+ROOT=/rescue
+DATA=no
+LEFT=15
+
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
+while [ ! -b "${DISK}p1" ] && [ "$LEFT" -gt 0 ]; do
+    sleep 1
+    LEFT=$((LEFT - 1))
+done
+
+if mount -t ext4 -o rw,nodev,nosuid,noexec "${DISK}p3" /ukama/data; then
+    DATA=yes
+fi
+
+if grep -qw 'ukama\.root=A' /proc/cmdline; then
+    ROOT=/production
+    if [ "$DATA" != yes ] || ! mount -t ext4 -o rw "${DISK}p2" "$ROOT"; then
+        echo "initramfs: A unavailable, returning to U-Boot" >&2
+        sync
+        reboot -f
+        exit 1
+    fi
+else
+    mkdir /run/firmware
+    mount -t vfat -o ro,nodev,nosuid,noexec "${DISK}p1" /run/firmware
+    losetup -r /dev/loop0 /run/firmware/recovery.squashfs
+    mount -t squashfs -o ro /dev/loop0 "$ROOT"
+fi
+
+if [ "$DATA" = yes ]; then
+    mount -o move /ukama/data "$ROOT/ukama/data"
+fi
+for dir in dev proc sys run; do
+    mount -o move "/$dir" "$ROOT/$dir"
+done
+exec /bin/switch_root "$ROOT" /sbin/init

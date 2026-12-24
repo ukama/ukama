@@ -17,7 +17,9 @@ if [ ! -f "$PKG_UTILS" ]; then
     echo "ERROR: Missing $PKG_UTILS"
     exit 1
 fi
+# shellcheck source=pkg-utils.sh
 source "$PKG_UTILS"
+source "$SCRIPT_DIR/recovery-image.sh"
 
 STAGE="init"
 UKAMA_ROOT=$(realpath ../../../)
@@ -35,7 +37,8 @@ ROOTFS_DIR=${UKAMA_ROOT}/builder/scripts/build-system/rootfs
 BUILDENV_DIR=${UKAMA_ROOT}/builder/scripts/build-system/buildenv
 # raspberrypi/firmware release 1.20260915 (CM4 and CM5).
 RPI_FIRMWARE_COMMIT="6f0881cba8bea8ec24956a5718714730e9936ec5"
-RPI_FIRMWARE_SHA256="848bdbe2870e627a0b35c1de772cb66c24b7cb1069494630f863caf51b2bf7b0"
+RPI_FIRMWARE_SHA256="848bdbe2870e627a0b35c1de772cb66c"
+RPI_FIRMWARE_SHA256+="24b7cb1069494630f863caf51b2bf7b0"
 BOOTSTRAP_SERVER="${BOOTSTRAP_SERVER:-dev.bootstrap.ukama.com}"
 LOOPDISK=""
 HIDDEN_CONFIGS=""
@@ -61,7 +64,7 @@ log() {
 }
 
 check_status() {
-    if [ $1 -ne 0 ]; then
+    if [ "$1" -ne 0 ]; then
         log "ERROR" "Script failed at stage: $3"
         exit 1
     fi
@@ -85,9 +88,11 @@ clean_build_outputs() {
     local recipe failed=0
 
     log INFO "Cleaning Ukama apps, builder, platform and vendor libraries"
-    for recipe in "${UKAMA_ROOT}"/nodes/apps/*/Makefile "$distro"/system/*/Makefile \
+    for recipe in "${UKAMA_ROOT}"/nodes/apps/*/Makefile \
+                  "$distro"/system/*/Makefile \
                   "${UKAMA_ROOT}/builder/Makefile" "$distro/platform/Makefile" \
-                  "$vendor"/{orcania/src,yder/src,ulfius/src,tomlc,libcap}/Makefile \
+                  "$vendor"/{orcania/src,yder/src,ulfius/src}/Makefile \
+                  "$vendor"/{tomlc,libcap}/Makefile \
                   "$vendor/Makefile"; do
         [ -f "$recipe" ] || continue
         make -C "${recipe%/Makefile}" clean || failed=1
@@ -109,8 +114,8 @@ remove_build_dirs() {
         if [ -x "$dir/destroy" ]; then
             "$dir/destroy" --remove || failed=1
         else
-            # A partially installed chroot may still have the checkout bind-mounted.
-            # --one-file-system alone cannot distinguish a bind on the same filesystem.
+            # A partial chroot can still have the checkout bind-mounted.
+            # --one-file-system alone does not protect such a bind.
             mounts=$(findmnt -rn -o TARGET) || return 1
             while IFS= read -r target; do
                 printf -v target '%b' "$target"
@@ -130,7 +135,7 @@ remove_build_dirs() {
 release_image() {
     local dir
     [ -n "$LOOPDISK" ] || return 0
-    for dir in "$PASSIVE_MOUNT" "$PRIMARY_MOUNT" "$BOOT_MOUNT"; do
+    for dir in "$DATA_MOUNT" "$PRIMARY_MOUNT" "$BOOT_MOUNT"; do
         if mountpoint -q "$dir"; then
             sudo umount "$dir" || return 1
         fi
@@ -154,9 +159,9 @@ cleanup() {
 
     owner=$(stat -c '%u:%g' "$UKAMA_ROOT") || failed=1
     # Vendor configure scripts can regenerate source-tree files as root.
-    find "${UKAMA_ROOT}/nodes/ukamaOS/distro/vendor" "${UKAMA_ROOT}/nodes/ukamaOS/distro/system" \
-         "${UKAMA_ROOT}/nodes/ukamaOS/distro/platform" "${UKAMA_ROOT}/nodes/apps" \
-         -xdev -name .git -prune -o -uid 0 -exec chown -h "$owner" {} + || failed=1
+    find "${UKAMA_ROOT}/nodes/ukamaOS/distro/"{vendor,system,platform} \
+         "${UKAMA_ROOT}/nodes/apps" -xdev -name .git -prune -o -uid 0 \
+         -exec chown -h "$owner" {} + || failed=1
 
     for dir in "${UKAMA_ROOT}/build" "$UKAMA_REPO_LIB_PKG"; do
         [ -d "$dir" ] || continue
@@ -164,7 +169,11 @@ cleanup() {
     done
 
     if [ "$status" -eq 0 ] && [ "$failed" -eq 0 ]; then
-        chown "$owner" "$RAW_IMG" && mv -fT -- "$RAW_IMG" "$IMAGE_NAME" || failed=1
+        if ! chown "$owner" "$RAW_IMG"; then
+            failed=1
+        elif ! mv -fT -- "$RAW_IMG" "$IMAGE_NAME"; then
+            failed=1
+        fi
     fi
     if [ -z "$LOOPDISK" ]; then
         rm -rf -- "$WORK_DIR" || failed=1
@@ -175,7 +184,7 @@ cleanup() {
         [ "$status" -ne 0 ] || status=1
     fi
     if [ "$status" -eq 0 ]; then
-        log SUCCESS "Image ${IMAGE_NAME} created (bootstrap: ${BOOTSTRAP_SERVER})"
+        log SUCCESS "Image $IMAGE_NAME created (bootstrap: $BOOTSTRAP_SERVER)"
     else
         log ERROR "Script failed at stage: ${STAGE}"
     fi
@@ -183,8 +192,15 @@ cleanup() {
 }
 
 check_tools() {
-    for cmd in sfdisk kpartx losetup mkfs.vfat mkfs.ext4 mkswap rsync wget unzip sha256sum truncate jq readelf make flock findmnt mountpoint; do
-        command -v "$cmd" >/dev/null || { log "ERROR" "'$cmd' not found"; exit 1; }
+    local cmd=""
+
+    for cmd in sfdisk kpartx losetup mkfs.vfat mkfs.ext4 mkswap rsync \
+               wget unzip sha256sum truncate jq readelf make flock findmnt \
+               mountpoint cpio depmod modprobe gzip xz unsquashfs; do
+        if ! command -v "$cmd" >/dev/null; then
+            log ERROR "'$cmd' not found"
+            exit 1
+        fi
     done
 }
 
@@ -216,7 +232,8 @@ build_apps() {
         fi
     done
     log "INFO" "Building the apps the cnode uses: ${APPS[*]}"
-    TEMP_DIR="${ALPINE_TMP}" ./build-env-setup.sh -a aarch64 -v "$ALPINE_RELEASE" -i "${UKAMA_ROOT}"
+    TEMP_DIR="${ALPINE_TMP}" ./build-env-setup.sh \
+        -a aarch64 -v "$ALPINE_RELEASE" -i "${UKAMA_ROOT}"
     restore_configs
     log "SUCCESS" "Apps built"
 }
@@ -226,18 +243,20 @@ build_rootfs() {
     mkdir -p mocksysfs
     [ -n "$(ls -A mocksysfs)" ] || touch mocksysfs/README
     log "INFO" "Building the rootfs"
-    TEMP_DIR="${ALPINE_TMP}" ./rootfs-env-setup.sh -a aarch64 -v "$ALPINE_RELEASE" -i "${UKAMA_ROOT}"
+    TEMP_DIR="${ALPINE_TMP}" ./rootfs-env-setup.sh \
+        -a aarch64 -v "$ALPINE_RELEASE" -i "${UKAMA_ROOT}"
 }
 
 download_firmware() {
     STAGE="download_firmware"
     local zip="${WORK_DIR}/firmware.zip"
-    local url="https://codeload.github.com/raspberrypi/firmware/zip/${RPI_FIRMWARE_COMMIT}"
+    local url="https://codeload.github.com/raspberrypi/firmware/zip"
 
     log INFO "Downloading Raspberry Pi firmware ${RPI_FIRMWARE_COMMIT}"
-    wget -O "$zip" "$url"
-    printf '%s  %s\n' "$RPI_FIRMWARE_SHA256" "$zip" | sha256sum --check --status || {
-        log ERROR "SHA-256 mismatch for Raspberry Pi firmware ${RPI_FIRMWARE_COMMIT}"
+    wget -O "$zip" "$url/$RPI_FIRMWARE_COMMIT"
+    printf '%s  %s\n' "$RPI_FIRMWARE_SHA256" "$zip" | \
+        sha256sum --check --status || {
+        log ERROR "SHA-256 mismatch for Pi firmware $RPI_FIRMWARE_COMMIT"
         return 1
     }
     unzip -q "$zip" -d "$WORK_DIR"
@@ -264,32 +283,27 @@ partition_image() {
     log "INFO" "Creating partitions on ${LOOPDISK}"
     sudo sfdisk "${LOOPDISK}" <<-__EOF__
 label: dos
-,1G,c
-,4G,83
-,,5
-,6G,83
-,6G,83
-,10G,83
-,1G,82
+start=2048, size=2G, type=c
+size=8G, type=83
+size=17535M, type=83
+size=1G, type=82
 __EOF__
     check_status $? "Partitions created" ${STAGE}
 }
 
 map_partitions() {
     STAGE="map_partitions"
-    sudo kpartx -v -a "${LOOPDISK}"
+    sudo kpartx -s -v -a "${LOOPDISK}"
     check_status $? "Partitions mapped" ${STAGE}
     DISK="/dev/mapper/$(basename "${LOOPDISK}")p"
 }
 
 format_partitions() {
     STAGE="format_partitions"
-    sudo mkfs.vfat -F 32 -n boot "${DISK}1"
-    sudo mkfs.ext4 -F -L recovery "${DISK}2"
-    sudo mkfs.ext4 -F -L primary  "${DISK}5"
-    sudo mkfs.ext4 -F -L passive  "${DISK}6"
-    sudo mkfs.ext4 -F -L data     "${DISK}7"
-    sudo mkswap -L swap "${DISK}8"
+    sudo mkfs.vfat -F 32 -n UKAMA_B "${DISK}1"
+    sudo mkfs.ext4 -F -L UKAMA_A "${DISK}2"
+    sudo mkfs.ext4 -F -L UKAMA_DATA "${DISK}3"
+    sudo mkswap -L swap "${DISK}4"
     check_status $? "Partitions formatted" ${STAGE}
 }
 
@@ -311,6 +325,9 @@ copy_boot() {
 enable_uart=1
 arm_64bit=1
 kernel=kernel.img
+initramfs ukama-initramfs.gz followkernel
+dtparam=watchdog=on
+kernel_watchdog_timeout=120
 gpu_mem=64
 boot_delay=1
 disable_splash=1
@@ -318,43 +335,42 @@ dtoverlay=disable-bt
 dtoverlay=disable-wifi
 EOF
 
-    # no initramfs, so root by device (p5 = primary)
-    sudo tee "${BOOT_MOUNT}/cmdline.txt" > /dev/null <<EOF
-console=serial0,115200 console=tty1 root=/dev/mmcblk0p5 rootfstype=ext4 fsck.repair=yes rootwait
-EOF
+    # /init selects the root after charging an attempt on DATA.
+    printf '%s %s\n' 'console=serial0,115200 console=tty1 ukama.board=cnode' \
+        'panic=10 loop.max_loop=8' \
+        > "$BOOT_MOUNT/cmdline.txt"
     check_status $? "Boot partition ready" ${STAGE}
 }
 
 copy_rootfs() {
-    STAGE="copy_rootfs"
-    local target
+    local target="$PRIMARY_MOUNT"
 
-    for target in "${PRIMARY_MOUNT}" "${PASSIVE_MOUNT}"; do
-        log "INFO" "Copying rootfs to ${target}"
-        # -x: never copy anything still mounted inside the chroot
-        sudo rsync -aAXx \
-             --exclude=/dev/* --exclude=/proc/* --exclude=/sys/* \
-             --exclude=/run/* --exclude=/tmp/* --exclude=/ukamarepo \
-             --exclude=/destroy --exclude=/enter-chroot --exclude=/env.sh \
-             --exclude=/setup.log --exclude=/usr/bin/qemu-*-static \
-             "${ROOTFS_DIR}/" "${target}/"
-        sudo mkdir -p "${target}/boot/firmware"
-    done
-    check_status $? "Rootfs copied to primary and passive" ${STAGE}
+    STAGE="copy_rootfs"
+    log "INFO" "Copying rootfs to ${target}"
+    # -x: never copy anything still mounted inside the chroot
+    sudo rsync -aAXx \
+         --exclude='/dev/*' --exclude='/proc/*' --exclude='/sys/*' \
+         --exclude='/run/*' --exclude='/tmp/*' --exclude=/ukamarepo \
+         --exclude=/destroy --exclude=/enter-chroot --exclude=/env.sh \
+         --exclude=/setup.log --exclude='/usr/bin/qemu-*-static' \
+         "${ROOTFS_DIR}/" "${target}/"
+    sudo mkdir -p "${target}/boot/firmware"
+    check_status $? "Rootfs copied to A" ${STAGE}
 }
 
 copy_kernel_modules() {
-    STAGE="copy_kernel_modules"
     local src="${FIRMWARE_DIR}/modules"
-    local target dir found=0
+    local dir=""
+    local found=0
 
-    for target in "${PRIMARY_MOUNT}" "${PASSIVE_MOUNT}"; do
-        sudo mkdir -p "${target}/lib/modules"
-        for dir in "${src}"/*-v8+; do
-            [ -d "$dir" ] || continue
-            sudo cp -a "$dir" "${target}/lib/modules/"
-            found=1
-        done
+    STAGE="copy_kernel_modules"
+    sudo mkdir -p "${PRIMARY_MOUNT}/lib/modules"
+    for dir in "${src}"/*-v8+; do
+        [ -d "$dir" ] || continue
+        sudo cp -a "$dir" "${PRIMARY_MOUNT}/lib/modules/"
+        # Both roots need a target module index for driver auto-loading.
+        depmod -b "$PRIMARY_MOUNT" "${dir##*/}"
+        found=1
     done
     [ "$found" -eq 1 ]
     check_status $? "Kernel modules (kernel8) copied" ${STAGE}
@@ -362,15 +378,15 @@ copy_kernel_modules() {
 
 update_fstab() {
     local target="$1"
-    local root_label="$2"
 
     sudo tee "${target}/etc/fstab" > /dev/null <<FSTAB
 proc                 /proc           proc    defaults              0 0
 sysfs                /sys            sysfs   defaults              0 0
 devpts               /dev/pts        devpts  defaults              0 0
 tmpfs                /tmp            tmpfs   defaults              0 0
-LABEL=${root_label}  /               ext4    errors=remount-ro     0 1
-LABEL=boot           /boot/firmware  vfat    ro                    0 2
+/dev/mmcblk0p2       /               ext4    errors=remount-ro     0 0
+/dev/mmcblk0p3       /ukama/data     ext4    rw,nosuid,nodev,noexec 0 0
+/dev/mmcblk0p1       /boot/firmware  vfat    ro,nodev,nosuid,noexec 0 0
 FSTAB
 }
 
@@ -420,20 +436,22 @@ start() {
 }
 EOF
     sudo chmod 0755 "${target}/etc/init.d/ukama-sysfs"
-    sudo ln -sfn /etc/init.d/ukama-sysfs "${target}/etc/runlevels/boot/ukama-sysfs"
+    sudo ln -sfn /etc/init.d/ukama-sysfs \
+        "${target}/etc/runlevels/boot/ukama-sysfs"
     sudo ln -sfn /sys "${target}/ukama/mocksysfs/sys"
 }
 
 deploy_to_rootfs() {
-    STAGE="deploy_to_rootfs"
     local target="$1"
+    local app=""
 
+    STAGE="deploy_to_rootfs"
     log "INFO" "Deploying apps, libs, configs and manifest into ${target}"
     copy_all_apps      "$UKAMA_REPO_APP_PKG" "${target}/ukama/apps/pkgs"
     copy_required_libs "$UKAMA_REPO_LIB_PKG" "${target}/lib"
     create_manifest_file "${target}/ukama/manifest.json" "${APPS[@]}"
 
-    # configs the apps read from /ukama/configs (bootstrap exits without its config)
+    # Bootstrap needs its configuration before startup.
     for app in bootstrap meshd notifyd switchd; do
         sudo cp -r "${APP_CONFIGS_DIR}/${app}" "${target}/ukama/configs/"
     done
@@ -445,13 +463,17 @@ deploy_to_rootfs() {
                 "${target}/ukama/configs/${app}/config.toml"
     done
 
-    echo "${BOOTSTRAP_SERVER}" | sudo tee "${target}/ukama/bootstrap" > /dev/null
+    echo "$BOOTSTRAP_SERVER" | sudo tee "$target/ukama/bootstrap" > /dev/null
     check_status $? "Deployed into ${target}" ${STAGE}
 }
 
 # Main
-[ "$EUID" -eq 0 ] || { log ERROR "Run the cnode image build with sudo"; exit 1; }
+if [ "$EUID" -ne 0 ]; then
+    log ERROR "Run the cnode image build with sudo"
+    exit 1
+fi
 check_tools
+recovery_config cnode "$UKAMA_ROOT"
 
 get_enabled_apps "$COMMON_CONFIG_FILE" "$CNODE_CONFIG_FILE"
 if [[ ${#APPS[@]} -eq 0 ]]; then
@@ -462,13 +484,16 @@ log "INFO" "Apps: ${APPS[*]}"
 
 # A second cnode build in this checkout would clean the first one's objects.
 exec 9<"$SCRIPT_DIR"
-flock -n 9 || { log ERROR "Another cnode build is using this checkout"; exit 1; }
+if ! flock -n 9; then
+    log ERROR "Another build is using this checkout"
+    exit 1
+fi
 WORK_DIR=$(mktemp -d "${SCRIPT_DIR}/.cnode.XXXXXXXX")
 FIRMWARE_DIR="${WORK_DIR}/firmware-${RPI_FIRMWARE_COMMIT}"
 RAW_IMG="${WORK_DIR}/${IMAGE_NAME}"
 BOOT_MOUNT="${WORK_DIR}/boot"
 PRIMARY_MOUNT="${WORK_DIR}/primary"
-PASSIVE_MOUNT="${WORK_DIR}/passive"
+DATA_MOUNT="${WORK_DIR}/data"
 trap 'cleanup $?' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -491,20 +516,23 @@ map_partitions
 format_partitions
 
 mount_partition "${DISK}1" "${BOOT_MOUNT}"
-mount_partition "${DISK}5" "${PRIMARY_MOUNT}"
-mount_partition "${DISK}6" "${PASSIVE_MOUNT}"
+mount_partition "${DISK}2" "${PRIMARY_MOUNT}"
+mount_partition "${DISK}3" "${DATA_MOUNT}"
 
 copy_boot
 copy_rootfs
 copy_kernel_modules
 
-update_fstab "${PRIMARY_MOUNT}" primary
-update_fstab "${PASSIVE_MOUNT}" passive
-for target in "${PRIMARY_MOUNT}" "${PASSIVE_MOUNT}"; do
-    setup_network "${target}"
-    setup_noded_sysfs "${target}"
-    deploy_to_rootfs "${target}"
-done
+update_fstab "$PRIMARY_MOUNT"
+setup_network "$PRIMARY_MOUNT"
+setup_noded_sysfs "$PRIMARY_MOUNT"
+deploy_to_rootfs "$PRIMARY_MOUNT"
+
+STAGE="recovery"
+bash "$SCRIPT_DIR/recovery-image.sh" cnode "$UKAMA_ROOT" \
+    "$PRIMARY_MOUNT" "$BOOT_MOUNT" "$DATA_MOUNT"
+STAGE="initramfs"
+bash "$SCRIPT_DIR/arm-initramfs.sh" cnode "$PRIMARY_MOUNT" "$BOOT_MOUNT"
 
 sync
 release_image

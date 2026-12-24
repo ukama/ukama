@@ -3,370 +3,379 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Copyright (c) 2024-present, Ukama Inc.
+# Copyright (c) 2026-present, Ukama Inc.
 
+# Build the controller eMMC image. The two U-Boot environment slots are
+# part of the board's qualified reserve, between the partition table and B.
 set -euo pipefail
+export LC_ALL=C
 
-# all tools available?
-for cmd in losetup parted kpartx mkfs.vfat mkfs.ext4 mkswap truncate make bc flex bison arm-linux-gnueabihf-gcc; do
-    command -v $cmd >/dev/null || { echo "ERROR: '$cmd' not found in PATH"; exit 1; }
-done
+SCRIPT_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+cd "$SCRIPT_DIR"
+source "$SCRIPT_DIR/pkg-utils.sh"
+source "$SCRIPT_DIR/recovery-image.sh"
 
-# Load helper utilities
-PKG_UTILS="$(dirname "$0")/pkg-utils.sh"
-if [[ ! -f "$PKG_UTILS" ]]; then
-    echo "ERROR: Missing $PKG_UTILS"
-    exit 1
-fi
-source "$PKG_UTILS"
+UKAMA_ROOT=$(realpath ../../..)
+UKAMA_OS="$UKAMA_ROOT/nodes/ukamaOS"
+UKAMA_REPO_APP_PKG="$UKAMA_ROOT/build/pkgs"
+UKAMA_REPO_LIB_PKG="$UKAMA_ROOT/build/libs"
+COMMON_CONFIG_FILE="$UKAMA_ROOT/builder/boards/common.config"
+AMPLIFIER_CONFIG_FILE="$UKAMA_ROOT/builder/boards/controller.config"
+APP_CONFIGS_DIR="$UKAMA_ROOT/nodes/configs/apps"
+BOOTSTRAP_SERVER=${BOOTSTRAP_SERVER:-dev.bootstrap.ukama.com}
+ROOTFS_DIR="$SCRIPT_DIR/rootfs"
+MISC_FILES_DIR="$SCRIPT_DIR/amplifier"
+FIRMWARE_DIR="$UKAMA_OS/firmware"
+BOOT1_BIN="$FIRMWARE_DIR/build/boot/at91bootstrap/at91bootstrap.bin"
+KERNEL_SRC="$UKAMA_OS/kernel/linux"
+BOOTCTL_DIR="$UKAMA_OS/distro/system/bootctl"
+SELECTOR="$BOOTCTL_DIR/selectors/anode/build-selector.sh"
+CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
+AT91_CONFIG=${AT91_CONFIG:-sama5d27_ukama_emmc_uboot_defconfig}
+UBOOT_CONFIG=${UBOOT_CONFIG:-sama5d27_ukama_anode_emmc_defconfig}
 
-# Mount points and image path
-BOOT_MNT="/media/boot"
-PRIMARY_MNT="/media/primary"
-PASSIVE_MNT="/media/passive"
-RAW_IMG="ukama-amplifier-image.img"
+# Existing eMMC boot addresses from the ANode U-Boot board configuration.
+export ANODE_MMC=${ANODE_MMC:-0}
+export ANODE_ENV_SIZE=${ANODE_ENV_SIZE:-0x4000}
+export ANODE_P1_START=${ANODE_P1_START:-1048576}
+export ANODE_KERNEL=${ANODE_KERNEL:-0x22000000}
+export ANODE_DTB=${ANODE_DTB:-0x21000000}
 
-DIR="$(pwd)"
-UKAMA_OS=$(realpath ../../../nodes/ukamaOS)
-UKAMA_ROOT=$(realpath ../../../)
-UKAMA_REPO_APP_PKG="${UKAMA_ROOT}/build/pkgs"
-UKAMA_REPO_LIB_PKG="${UKAMA_ROOT}/build/libs"
-COMMON_CONFIG_FILE="${UKAMA_ROOT}/builder/boards/common.config"
-AMPLIFIER_CONFIG_FILE="${UKAMA_ROOT}/builder/boards/controller.config"
-BOOT1_BIN="${UKAMA_OS}/firmware/build/boot/at91bootstrap/at91bootstrap.bin"
-BOOT2_BIN="${UKAMA_OS}/firmware/build/boot/uboot/u-boot.bin"
-FIRMWARE_DIR="${UKAMA_OS}/firmware"
-KERNEL_SRC="${UKAMA_OS}/kernel/linux"
-KERNEL_OUT=""
-CROSS_COMPILE="arm-linux-gnueabihf-"
-AT91_CONFIG="sama5d27_ukama_emmc_uboot_defconfig"
-UBOOT_CONFIG="sama5d27_ukama_anode_emmc_defconfig"
-
-ROOTFS_DIR=${UKAMA_ROOT}/builder/scripts/build-system/rootfs
-MISC_FILES_DIR=${UKAMA_ROOT}/builder/scripts/build-system/amplifier
-APP_CONFIGS_DIR="${UKAMA_ROOT}/nodes/configs/apps"
-BOOTSTRAP_SERVER="${BOOTSTRAP_SERVER:-dev.bootstrap.ukama.com}"
-APP_NAMES=()
-
-# Alpine parameters
-ALPINE_URL="http://dl-cdn.alpinelinux.org/alpine"
-ALPINE_VERSION="3.21"
-ALPINE_ARCH="x86_64"
-
-# Loop device handle
+OUTPUT="$SCRIPT_DIR/ukama-amplifier-image.img"
 LOOPDEV=""
+APPS=()
 
-# Logging and status helpers
-test -n "\${LOG_LEVEL-}" || LOG_LEVEL=INFO
 log() {
-    local type="$1" msg="$2"
-    local color
-    case "$type" in
-        INFO)    color="\033[1;34m";;
-        SUCCESS) color="\033[1;32m";;
-        ERROR)   color="\033[1;31m";;
-        *)       color="\033[1;37m";;
-    esac
-    echo -e "${color}${type}: ${msg}\033[0m"
+    printf '%s: %s\n' "$1" "$2"
 }
 
-check_status() {
-    local code=$1 msg=$2 stage=$3
-    if [[ $code -ne 0 ]]; then
-        log ERROR "Stage '${stage}' failed"
-        exit 1
-    fi
-    log SUCCESS "$msg"
+die() {
+    log ERROR "$1" >&2
+    exit 1
 }
 
 check_pre_requisite() {
-    if [ -d "${ROOTFS_DIR}" ] && [ "$(ls -A ${ROOTFS_DIR})" ]; then
-        log "INFO" "ROOTFS exist."
-    else
-        log "INFO"  "Make sure you have ran build-env-setup and rootfs-env-setup.sh scripts"
-        log "ERROR" "${ROOTFS_DIR} does not exist"
-        exit 1
+    local cmd=""
+    local key=""
+    local config="$KERNEL_SRC/arch/arm/configs/ukama_anode_defconfig"
+
+    if [ "$EUID" -ne 0 ]; then
+        die "Run the amplifier image build as root with board settings set"
+    fi
+    for cmd in losetup sfdisk mkfs.vfat mkfs.ext4 mkswap truncate make bc flex \
+               bison "${CROSS_COMPILE}gcc" mkimage readelf flock rsync \
+               chroot cpio gzip mountpoint od cmp; do
+        command -v "$cmd" >/dev/null || die "Missing $cmd"
+    done
+
+    if [ ! -f "$FIRMWARE_DIR/Makefile" ] || [ ! -f "$config" ]; then
+        die "Initialize the ukamaOS kernel and firmware submodules"
+    fi
+    if [ ! -x "$ROOTFS_DIR/usr/sbin/bootctl" ]; then
+        die "Build armv7 apps and rootfs with recovery support first"
+    fi
+    if ! readelf -h "$ROOTFS_DIR/usr/sbin/bootctl" |
+            grep -E 'Machine: +ARM$' >/dev/null; then
+        die "Build the armv7 rootfs before packaging the amplifier"
+    fi
+    if [ ! -f "$SELECTOR" ]; then
+        die "Missing the bootctl ANode selector"
     fi
 
-    if [ ! -f "${FIRMWARE_DIR}/Makefile" ] || [ ! -f "${KERNEL_SRC}/arch/arm/configs/ukama_anode_defconfig" ]; then
-        log "ERROR" "firmware or kernel source missing, run: git submodule update --init nodes/ukamaOS/firmware nodes/ukamaOS/kernel"
-        exit 1
+    # The selector checks all ranges and overlaps before using these values.
+    for key in ANODE_ENV_START ANODE_ENV0 ANODE_ENV1 ANODE_RAMDISK; do
+        if [ -z "${!key:-}" ]; then
+            die "Supply the board's $key (see $SELECTOR --help)"
+        fi
+    done
+    if [ "${ANODE_DEVICE:-/dev/mmcblk0}" != /dev/mmcblk0 ]; then
+        die "This ANode image expects eMMC at /dev/mmcblk0"
     fi
 }
 
 build_emmc_firmware() {
-    STAGE="build_emmc_firmware"
-    log INFO "Building at91bootstrap (${AT91_CONFIG}) and u-boot (${UBOOT_CONFIG})"
+    local envtool="$SELECTOR_OUT/fw_printenv"
+    local build="$FIRMWARE_DIR/build"
 
-    make -C "${FIRMWARE_DIR}" distclean TARGET=amplifier ROOTFSPATH="${FIRMWARE_DIR}/build" > /dev/null 2>&1 || true
-    make -C "${FIRMWARE_DIR}" TARGET=amplifier ROOTFSPATH="${FIRMWARE_DIR}/build" \
-         AT91CONFIG="${AT91_CONFIG}" UBOOTCONFIG="${UBOOT_CONFIG}"
+    log INFO "Building AT91Bootstrap and the bootctl U-Boot selector"
+    make -C "$FIRMWARE_DIR" TARGET=amplifier ROOTFSPATH="$build" \
+        AT91CONFIG="$AT91_CONFIG" at91bootstrap
+    [ -s "$BOOT1_BIN" ] || die "Missing eMMC bootstrap"
 
-    for f in "${BOOT1_BIN}" "${BOOT2_BIN}" "${FIRMWARE_DIR}/u-boot/tools/mkenvimage"; do
-        [[ -f "$f" ]] || { log ERROR "Firmware build did not produce ${f}"; exit 1; }
-    done
-    log SUCCESS "eMMC boot firmware built"
+    # Use only the selector's U-Boot, envtools and matching device layout.
+    ANODE_DEVICE=/dev/mmcblk0 CROSS_COMPILE="$CROSS_COMPILE" \
+    UBOOT_CONFIG="$UBOOT_CONFIG" ANODE_INIT=/init \
+    ANODE_A_KERNEL=/boot/zImage ANODE_A_DTB=/boot/ukama_anode.dtb \
+    ANODE_B_KERNEL=zImage ANODE_B_DTB=ukama_anode.dtb \
+    ANODE_B_RAMDISK=uInitrd \
+        bash "$SELECTOR" "$FIRMWARE_DIR/u-boot" "$SELECTOR_OUT"
+
+    readelf -h "$envtool" > "$WORK_DIR/header"
+    grep -Eq 'Machine: +ARM$' "$WORK_DIR/header" || die "Expected ARM envtools"
+    readelf -l "$envtool" > "$WORK_DIR/headers"
+    if grep -q INTERP "$WORK_DIR/headers"; then
+        die "ANode fw_printenv must be statically linked"
+    fi
 }
 
-build_envtools() {
-    STAGE="build_envtools"
-    log INFO "Building static fw_printenv/fw_setenv from u-boot (${UBOOT_CONFIG})"
-
-    if [[ ! -f "$("${CROSS_COMPILE}gcc" -print-file-name=libc.a)" ]]; then
-        log ERROR "static armhf libc not found, install libc6-dev-armhf-cross"
-        exit 1
-    fi
-    make -C "${FIRMWARE_DIR}/u-boot" CROSS_COMPILE="${CROSS_COMPILE}" HOSTLDFLAGS=-static envtools
-    [[ -f "${FIRMWARE_DIR}/u-boot/tools/env/fw_printenv" ]] || { log ERROR "u-boot did not produce tools/env/fw_printenv"; exit 1; }
-    log SUCCESS "fw_printenv built"
+kernel_make() {
+    make -C "$KERNEL_SRC" O="$KERNEL_OUT" ARCH=arm \
+        CROSS_COMPILE="$CROSS_COMPILE" "$@"
 }
 
 build_kernel() {
-    STAGE="build_kernel"
-    KERNEL_OUT=$(mktemp -d)
-    local kmake=(make -C "${KERNEL_SRC}" O="${KERNEL_OUT}" ARCH=arm CROSS_COMPILE="${CROSS_COMPILE}")
+    local config="$KERNEL_OUT/.config"
+    local option=""
+    local drivers=(BLK_DEV_INITRD RD_GZIP BLK_DEV_LOOP DEVTMPFS TMPFS
+                   PROC_FS SYSFS EXT4_FS FAT_FS VFAT_FS NLS_CODEPAGE_437
+                   NLS_ISO8859_1 SQUASHFS SQUASHFS_ZLIB MMC MMC_BLOCK
+                   MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_OF_AT91
+                   WATCHDOG GPIO_WATCHDOG SAMA5D4_WATCHDOG)
 
-    log INFO "Building the Ukama amplifier kernel in ${KERNEL_OUT}"
-    "${kmake[@]}" ukama_anode_defconfig
-    "${kmake[@]}" -j"$(nproc)" zImage modules dtbs
-    "${kmake[@]}" INSTALL_MOD_PATH="${KERNEL_OUT}/modroot" modules_install
-
-    log SUCCESS "Kernel $(ls "${KERNEL_OUT}/modroot/lib/modules") built"
+    log INFO "Building the amplifier kernel with early storage drivers"
+    kernel_make ukama_anode_defconfig
+    for option in "${drivers[@]}"; do
+        "$KERNEL_SRC/scripts/config" --file "$config" -e "$option"
+    done
+    "$KERNEL_SRC/scripts/config" --file "$config" \
+        --set-val BLK_DEV_LOOP_MIN_COUNT 8 --set-str INITRAMFS_SOURCE ""
+    kernel_make olddefconfig
+    for option in "${drivers[@]}"; do
+        grep -Fxq "CONFIG_$option=y" "$config" || die "Cannot enable $option"
+    done
+    kernel_make -j"$(nproc)" zImage modules dtbs
+    kernel_make INSTALL_MOD_PATH="$KERNEL_OUT/modroot" modules_install
 }
 
-# Cleanup function ensures mounts and loop are detached
+release_image() {
+    local mount=""
+
+    for mount in "$DATA_MNT" "$PRIMARY_MNT" "$BOOT_MNT"; do
+        if mountpoint -q "$mount"; then
+            umount "$mount" || return 1
+        fi
+    done
+    if [ -n "$LOOPDEV" ]; then
+        losetup -d "$LOOPDEV" || return 1
+        LOOPDEV=""
+    fi
+}
+
 cleanup() {
-    log INFO "Cleaning up mounts and loop device"
-    sudo umount "$BOOT_MNT"     2>/dev/null || true
-    sudo umount "$PASSIVE_MNT"  2>/dev/null || true
-    sudo umount "$PRIMARY_MNT"  2>/dev/null || true
-    if [[ -n "$LOOPDEV" ]]; then
-        sudo kpartx -dv "$LOOPDEV" 2>/dev/null || true
-        sudo losetup -d "$LOOPDEV"  2>/dev/null || true
+    if ! release_image; then
+        log ERROR "Unmount failed, retaining $WORK_DIR" >&2
+        return 1
     fi
-    if [[ -n "$KERNEL_OUT" ]]; then
-        sudo rm -rf "$KERNEL_OUT"
-    fi
+    rm -rf -- "$WORK_DIR"
 }
-trap cleanup EXIT
 
 create_disk_image() {
-    log INFO "Creating sparse image ${RAW_IMG} (28 GiB)"
-    rm -f "$RAW_IMG"
-    sudo rm -f "${DIR}/boot.tgz" "${DIR}/rootfsA.tgz" "${DIR}/rootfsB.tgz"
+    local start=$((ANODE_P1_START / 512))
+    local size=$((28674 * 2048))
+    local b_size=$((2048 * 2048))
+    local a_size=$((8192 * 2048))
+    local swap_size=$((1023 * 2048))
+    local data_size=$((size - start - b_size - a_size - swap_size))
+
+    if ((data_size < a_size + 2048 * 1024)); then
+        die "DATA must fit a complete A image plus staging space"
+    fi
+    log INFO "Creating the 28 GiB B, A, DATA and swap image"
     truncate -s 28674MiB "$RAW_IMG"
-    check_status $? "Raw image ready" "create_disk_image"
+    sfdisk "$RAW_IMG" <<EOF
+label: dos
+unit: sectors
+
+start=$start, size=$b_size, type=c, bootable
+start=$((start + b_size)), size=$a_size, type=83
+start=$((start + b_size + a_size)), size=$data_size, type=83
+start=$((size - swap_size)), size=$swap_size, type=82
+EOF
+    sfdisk --verify "$RAW_IMG"
+    sfdisk --json "$RAW_IMG" > "$WORK_DIR/layout.json"
+    jq -e --argjson start "$start" --argjson swap "$swap_size" '
+        .partitiontable as $pt |
+        $pt.label == "dos" and $pt.sectorsize == 512 and
+        ($pt.partitions | length) == 4 and $pt.partitions[0].start == $start and
+        $pt.partitions[3].type == "82" and $pt.partitions[3].size == $swap
+    ' "$WORK_DIR/layout.json" >/dev/null
 }
 
-attach_loop() {
-    log INFO "Attaching ${RAW_IMG} to loop device"
-    LOOPDEV=$(sudo losetup --show --find --partscan "$RAW_IMG")
-    if [[ -z "$LOOPDEV" ]]; then
-        log ERROR "Failed to attach loop device"
-        exit 1
-    fi
-    check_status 0 "Loop device: $LOOPDEV" "attach_loop"
-}
+attach_image() {
+    local part=""
+    local wait=0
 
-partition_image() {
-    log INFO "Partitioning $LOOPDEV: boot, recovery, primary, passive, data, swap"
-    sudo parted -s "$LOOPDEV" mklabel msdos \
-         mkpart primary fat32      1MiB     1025MiB  \
-         mkpart primary ext4       1025MiB  5121MiB  \
-         mkpart extended           5121MiB  28673MiB \
-         mkpart logical ext4       5122MiB  11265MiB \
-         mkpart logical ext4       11266MiB 17409MiB \
-         mkpart logical ext4       17410MiB 27649MiB \
-         mkpart logical linux-swap 27650MiB 28673MiB \
-         set 1 boot on
-    check_status $? "Partitions created" "partition_image"
-}
-
-map_partitions() {
-    log INFO "Mapping partitions for $LOOPDEV"
-    sudo kpartx -av "$LOOPDEV" | tee /dev/stderr
-    sleep 1
-    check_status $? "Partitions mapped" "map_partitions"
-}
-
-format_partitions() {
-    log INFO "Formatting partitions"
-    STAGE="format_partitions"
-    local part="/dev/mapper/$(basename "$LOOPDEV")p"
-
-    sudo mkfs.vfat -F32 -n boot "${part}1"
-    check_status $? "boot formatted" "${STAGE}"
-
-    for p in 2:recovery 5:primary 6:passive 7:data; do
-        sudo mkfs.ext4 -L "${p#*:}" \
-             -O ^64bit,^metadata_csum \
-             "${part}${p%%:*}"
-        check_status $? "${p#*:} formatted" "${STAGE}"
+    LOOPDEV=$(losetup --find --show --partscan "$RAW_IMG")
+    for part in "${LOOPDEV}p"{1,2,3,4}; do
+        wait=0
+        while [ ! -b "$part" ]; do
+            ((wait < 50)) || die "Missing $part"
+            sleep 0.1
+            wait=$((wait + 1))
+        done
     done
-
-    sudo mkswap -L swap "${part}8"
-    check_status $? "swap created" "${STAGE}"
-}
-
-mount_partition() {
-    local part=$1 mp=$2
-    log INFO "Mounting $part → $mp"
-    sudo mkdir -p "$mp"
-    sudo mount "$part" "$mp"
-    check_status $? "Mounted $part" "mount_partition"
-}
-
-write_uboot_env() {
-    local dst="$1"
-    local work env_txt
-    STAGE="write_uboot_env"
-
-    work=$(mktemp -d)
-    env_txt="${work}/uboot-env.txt"
-    (cd "$work" && CROSS_COMPILE="${CROSS_COMPILE}" \
-        "${FIRMWARE_DIR}/u-boot/scripts/get_default_envs.sh" "${FIRMWARE_DIR}/u-boot") |
-        awk -F= '!($1 in v) { k[++n] = $1 } { v[$1] = $0 } END { for (i = 1; i <= n; i++) print v[k[i]] }' \
-        > "$env_txt"
-
-    if ! grep -q '^bootcmd=run emmc_boot;' "$env_txt"; then
-        log ERROR "u-boot default env has no A/B bootcmd (run emmc_boot)"
-        rm -rf "$work"
-        exit 1
-    fi
-
-    sudo "${FIRMWARE_DIR}/u-boot/tools/mkenvimage" -s 0x4000 -o "${dst}/uboot.env" "$env_txt"
-    check_status $? "uboot.env written with $(grep '^bootcmd=' "$env_txt")" "${STAGE}"
-    rm -rf "$work"
-}
-
-copy_boot() {
-    STAGE="copy_boot"
-    log INFO "Copying eMMC firmware and uboot.env → ${BOOT_MNT}"
-
-    local dst="${BOOT_MNT}"
-
-    # 1) Clean out anything already on the boot partition
-    sudo rm -rf "${dst:?}/"*
-    check_status $? "Cleared old files on boot partition" "${STAGE}"
-
-    sudo cp "${BOOT1_BIN}" "${dst}/BOOT.BIN"
-    sudo cp "${BOOT2_BIN}" "${dst}/u-boot.bin"
-    check_status $? "Copied BOOT.BIN and u-boot.bin" "${STAGE}"
-
-    write_uboot_env "${dst}"
-
-    log SUCCESS "Boot partition populated"
+    mkfs.vfat -F32 -n UKAMA_B "${LOOPDEV}p1"
+    mkfs.ext4 -F -L UKAMA_A -O '^64bit,^metadata_csum' "${LOOPDEV}p2"
+    mkfs.ext4 -F -L UKAMA_DATA "${LOOPDEV}p3"
+    mkswap -L swap "${LOOPDEV}p4"
+    mkdir "$BOOT_MNT" "$PRIMARY_MNT" "$DATA_MNT"
+    mount "${LOOPDEV}p1" "$BOOT_MNT"
+    mount "${LOOPDEV}p2" "$PRIMARY_MNT"
+    mount "${LOOPDEV}p3" "$DATA_MNT"
 }
 
 copy_rootfs() {
-    STAGE="copy_rootfs"
-    log INFO "Copying rootfs → primary (${PRIMARY_MNT}) and passive (${PASSIVE_MNT}) partitions"
-
-    # Common rsync exclude list
     local excludes=(
-        --exclude=/dev/*
-        --exclude=/proc/*
-        --exclude=/sys/* 
-        --exclude=/run/*
-        --exclude=/tmp/*
-        --exclude=/boot
-        --exclude=/lib/modules
-        --exclude=/efi
-        --exclude=/ukamarepo
-        --exclude=/passive
-        --exclude=/recovery
-        --exclude=/data
-        --exclude=/destroy
-        --exclude=/enter-chroot
-        --exclude=env.sh
-        --exclude=setup.log
+        '--exclude=/dev/*' '--exclude=/proc/*' '--exclude=/sys/*'
+        '--exclude=/run/*' '--exclude=/tmp/*' --exclude=/boot
+        --exclude=/lib/modules --exclude=/efi --exclude=/ukamarepo
+        --exclude=/passive --exclude=/recovery --exclude=/data
+        --exclude=/destroy --exclude=/enter-chroot
+        --exclude=env.sh --exclude=setup.log
     )
 
-    # ---- Primary partition ----
-    # 1) Clear old data
-    sudo rm -rf "${PRIMARY_MNT:?}/"*
-    check_status $? "Cleared ${PRIMARY_MNT}" "${STAGE}"
+    log INFO "Staging production on A"
+    rsync -aAX "${excludes[@]}" "$ROOTFS_DIR/" "$PRIMARY_MNT/"
+    mkdir -p "$PRIMARY_MNT"/{boot,dev,proc,sys,run,tmp,ukama/data,lib/modules}
+    cp -a "$KERNEL_OUT/modroot/lib/modules/." "$PRIMARY_MNT/lib/modules/"
+    rsync -aAX --exclude=ukama-bootcount --exclude=fw_env.config \
+        "$MISC_FILES_DIR/" "$PRIMARY_MNT/"
+    install -m 0755 "$SELECTOR_OUT/fw_printenv" "$PRIMARY_MNT/usr/sbin/"
+    ln -sfn fw_printenv "$PRIMARY_MNT/usr/sbin/fw_setenv"
+    install -m 0644 "$SELECTOR_OUT/fw_env.config" "$PRIMARY_MNT/etc/"
 
-    # 2) Copy rootfs into PRIMARY
-    sudo rsync -aAX --delete "${excludes[@]}" \
-         "${ROOTFS_DIR}/" "${PRIMARY_MNT}/"
-    check_status $? "Rootfs copied to ${PRIMARY_MNT}" "${STAGE}"
-
-    # 3) Recreate mount-point dirs
-    sudo mkdir -p \
-         "${PRIMARY_MNT}/boot" \
-         "${PRIMARY_MNT}/dev" \
-         "${PRIMARY_MNT}/proc" \
-         "${PRIMARY_MNT}/sys" \
-         "${PRIMARY_MNT}/run" \
-         "${PRIMARY_MNT}/tmp"
-
-    # ---- Passive partition ----
-    sudo rm -rf "${PASSIVE_MNT:?}/"*
-    check_status $? "Cleared ${PASSIVE_MNT}" "${STAGE}"
-
-    sudo rsync -aAX --delete "${excludes[@]}" \
-         "${ROOTFS_DIR}/" "${PASSIVE_MNT}/"
-    check_status $? "Rootfs copied to ${PASSIVE_MNT}" "${STAGE}"
-
-    sudo mkdir -p \
-         "${PASSIVE_MNT}/boot" \
-         "${PASSIVE_MNT}/dev" \
-         "${PASSIVE_MNT}/proc" \
-         "${PASSIVE_MNT}/sys" \
-         "${PASSIVE_MNT}/run" \
-         "${PASSIVE_MNT}/tmp"
-
-    sync
-    log SUCCESS "Rootfs deployed to primary & passive" "${STAGE}"
+    cat > "$PRIMARY_MNT/etc/fstab" <<'EOF'
+/dev/mmcblk0p2 /           ext4  rw,errors=remount-ro     0 0
+/dev/mmcblk0p3 /ukama/data ext4  rw,nosuid,nodev,noexec  0 0
+/dev/mmcblk0p4 none        swap  sw,nofail               0 0
+tmpfs          /tmp        tmpfs mode=1777,nosuid,nodev  0 0
+EOF
 }
 
-install_kernel() {
-    local rootfs="$1"
-    sudo cp "${KERNEL_OUT}/arch/arm/boot/zImage" "${rootfs}/boot/zImage"
-    sudo cp "${KERNEL_OUT}/arch/arm/boot/dts/microchip/ukama_anode.dtb" "${rootfs}/boot/ukama_anode.dtb"
-    sudo mkdir -p "${rootfs}/lib/modules"
-    sudo cp -a "${KERNEL_OUT}/modroot/lib/modules/." "${rootfs}/lib/modules/"
-    check_status $? "zImage, ukama_anode.dtb and modules installed in ${rootfs}" "install_kernel"
+# The DEV01 selector reads zImage and DTB from the selected partition.
+# A boots without an external ramdisk, so put the same /init in its kernel.
+install_boot_files() {
+    local boot="$KERNEL_OUT/arch/arm/boot"
+    local dtb="$boot/dts/microchip/ukama_anode.dtb"
+    local archive="$KERNEL_OUT/ukama.cpio.gz"
+    local release=""
+
+    log INFO "Installing protected recovery files"
+    cp "$BOOT1_BIN" "$BOOT_MNT/BOOT.BIN"
+    cp "$SELECTOR_OUT/u-boot.bin" "$BOOT_MNT/"
+    cp "$boot/zImage" "$dtb" "$BOOT_MNT/"
+    cp "$dtb" "$PRIMARY_MNT/boot/"
+
+    bash "$SCRIPT_DIR/arm-initramfs.sh" anode "$PRIMARY_MNT" "$BOOT_MNT"
+    mv "$BOOT_MNT/ukama-initramfs.gz" "$archive"
+    mkimage -A arm -O linux -T ramdisk -C gzip -n Ukama \
+        -d "$archive" "$BOOT_MNT/uInitrd"
+
+    release=$(cat "$KERNEL_OUT/include/config/kernel.release")
+    "$KERNEL_SRC/scripts/config" --file "$KERNEL_OUT/.config" \
+        --set-str INITRAMFS_SOURCE "$archive"
+    kernel_make olddefconfig
+    kernel_make -j"$(nproc)" zImage
+    grep -Fxq "CONFIG_INITRAMFS_SOURCE=\"$archive\"" "$KERNEL_OUT/.config" ||
+        die "Missing built-in production initramfs"
+    grep -Fxq "$release" "$KERNEL_OUT/include/config/kernel.release" ||
+        die "Kernel module release changed during build"
+    cp "$boot/zImage" "$PRIMARY_MNT/boot/"
 }
 
-install_envtools() {
-    local rootfs="$1"
-    sudo install -m 0755 "${FIRMWARE_DIR}/u-boot/tools/env/fw_printenv" "${rootfs}/usr/sbin/fw_printenv"
-    sudo ln -sfn fw_printenv "${rootfs}/usr/sbin/fw_setenv"
-    check_status $? "fw_printenv and fw_setenv installed in ${rootfs}" "install_envtools"
+check_boot_files() {
+    local kernel_size=0
+    local dtb_size=0
+    local ramdisk_size=0
+    local file=""
+
+    for file in BOOT.BIN u-boot.bin zImage ukama_anode.dtb uInitrd \
+                recovery.squashfs; do
+        [ -s "$BOOT_MNT/$file" ] || die "Missing boot file: $file"
+    done
+    mkimage -l "$BOOT_MNT/uInitrd"
+    dtb_size=$(stat -c %s "$BOOT_MNT/ukama_anode.dtb")
+    ramdisk_size=$(stat -c %s "$BOOT_MNT/uInitrd")
+    for file in "$BOOT_MNT/zImage" "$PRIMARY_MNT/boot/zImage"; do
+        kernel_size=$(stat -c %s "$file")
+        if ((ANODE_KERNEL < ANODE_DTB + dtb_size &&
+             ANODE_DTB < ANODE_KERNEL + kernel_size)); then
+            die "Kernel and DTB load regions overlap"
+        fi
+    done
+    kernel_size=$(stat -c %s "$BOOT_MNT/zImage")
+    if ((ANODE_RAMDISK < ANODE_KERNEL + kernel_size &&
+         ANODE_KERNEL < ANODE_RAMDISK + ramdisk_size)); then
+        die "Ramdisk and kernel load regions overlap"
+    fi
+    if ((ANODE_RAMDISK < ANODE_DTB + dtb_size &&
+         ANODE_DTB < ANODE_RAMDISK + ramdisk_size)); then
+        die "Ramdisk and DTB load regions overlap"
+    fi
 }
 
-update_fstab() {
-    local rootfs_dir="$1"
-    local root_part="$2"
-    local fstab="${rootfs_dir}/etc/fstab"
-    STAGE="update_fstab"
+# Run the target tools in a private tree containing only regular files.
+# Never pass the deployed fw_env.config or a host device to factory init.
+init_environment() {
+    local seed="$WORK_DIR/seed"
+    local id="$seed/proc/sys/kernel/random"
+    local tools="$seed/usr/sbin"
+    local size=$((ANODE_ENV_SIZE))
 
-    log INFO "Writing fstab with root on mmcblk0p${root_part} in ${fstab}"
+    log INFO "Initializing the redundant eMMC boot records"
+    mkdir -p "$tools" "$seed"/{etc,run,lib} "$id"
+    cp "$PRIMARY_MNT/usr/sbin/bootctl" "$SELECTOR_OUT/fw_printenv" "$tools/"
+    ln -s fw_printenv "$tools/fw_setenv"
+    cp -L "$PRIMARY_MNT"/lib/ld-musl-*.so.1 "$seed/lib/"
+    cp -a "$PRIMARY_MNT"/lib/libc.musl-*.so.1 "$seed/lib/"
+    cp "$SELECTOR_OUT"/env[01].bin "$seed/"
+    printf 'ukama.board=anode\n' > "$seed/proc/cmdline"
+    cat /proc/sys/kernel/random/uuid > "$id/boot_id"
+    printf '/env0.bin 0x0 0x%x\n/env1.bin 0x0 0x%x\n' "$size" "$size" \
+        > "$seed/etc/fw_env.config"
 
-    sudo mkdir -p "${rootfs_dir}/media/boot" "${rootfs_dir}/data"
-    sudo tee "${fstab}" > /dev/null <<FSTAB
-# pseudo-file systems
-devtmpfs        /dev        devtmpfs    defaults    0 0
-proc            /proc       proc        defaults    0 0
-sysfs           /sys        sysfs       defaults    0 0
-devpts          /dev/pts    devpts      defaults    0 0
-tmpfs           /tmp        tmpfs       defaults    0 0
+    chroot "$seed" /usr/sbin/bootctl init "$UKAMA_RELEASE"
+    chroot "$seed" /usr/sbin/bootctl status > "$WORK_DIR/status"
+    grep -Fxq 'mode=ready' "$WORK_DIR/status"
+    grep -Fxq 'tries=2' "$WORK_DIR/status"
+    grep -Fxq "release=$UKAMA_RELEASE" "$WORK_DIR/status"
 
-# eMMC partitions
-/dev/mmcblk0p${root_part}  /            ext4   defaults           0 1
-/dev/mmcblk0p1  /media/boot  vfat   defaults,nofail    0 0
-/dev/mmcblk0p7  /data        ext4   defaults,nofail    0 0
-/dev/mmcblk0p8  none         swap   sw,nofail          0 0
-FSTAB
+    # init advances the second slot to 2. Keep an initialized copy in
+    # slot 0 with serial 1. Byte four is outside the environment CRC.
+    if [ "$(od -An -tu1 -j4 -N1 "$seed/env1.bin")" -ne 2 ]; then
+        die "Expected U-Boot to initialize the second environment"
+    fi
+    cp "$seed/env1.bin" "$seed/env0.bin"
+    printf '\001' | dd of="$seed/env0.bin" bs=1 seek=4 \
+        conv=notrunc status=none
+    chroot "$seed" /usr/sbin/bootctl status > "$WORK_DIR/mirrored"
+    cmp "$WORK_DIR/status" "$WORK_DIR/mirrored"
+}
 
-    check_status $? "fstab written" "${STAGE}"
+write_environment() {
+    local seed="$WORK_DIR/seed"
+    local slot=""
+    local offset=0
+    local size=$((ANODE_ENV_SIZE))
+
+    for slot in env0.bin env1.bin; do
+        if [ "$slot" = env0.bin ]; then
+            offset=$((ANODE_ENV0))
+        else
+            offset=$((ANODE_ENV1))
+        fi
+        [ "$(stat -c %s "$seed/$slot")" -eq "$size" ] ||
+            die "Invalid environment size for $slot"
+        dd if="$seed/$slot" of="$RAW_IMG" bs=512 seek=$((offset / 512)) \
+            conv=notrunc,fsync status=none
+        cmp -n "$size" "$seed/$slot" "$RAW_IMG" 0 "$offset"
+    done
 }
 
 setup_network() {
     local rootfs="$1"
-    sudo tee "${rootfs}/etc/dhcpcd.conf" > /dev/null <<EOF
+
+    cat > "${rootfs}/etc/dhcpcd.conf" <<EOF
 hostname
 clientid
 persistent
@@ -375,21 +384,23 @@ option classless_static_routes
 option interface_mtu
 require dhcp_server_identifier
 EOF
-    sudo ln -sfn /etc/init.d/loopback "${rootfs}/etc/runlevels/boot/loopback"
-    sudo ln -sfn /etc/init.d/ntpd "${rootfs}/etc/runlevels/default/ntpd"
-    check_status $? "DHCP, loopback and ntpd in ${rootfs}" "setup_network"
+    ln -sfn /etc/init.d/loopback "${rootfs}/etc/runlevels/boot/loopback"
+    ln -sfn /etc/init.d/ntpd "${rootfs}/etc/runlevels/default/ntpd"
 }
 
 setup_serial_console() {
     local rootfs="$1"
-    grep -q '^ttyS0:' "${rootfs}/etc/inittab" || \
-        echo 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100' | sudo tee -a "${rootfs}/etc/inittab" > /dev/null
-    check_status $? "Serial login on ttyS0 in ${rootfs}" "setup_serial_console"
+
+    if ! grep -q '^ttyS0:' "${rootfs}/etc/inittab"; then
+        echo 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100' \
+            >> "${rootfs}/etc/inittab"
+    fi
 }
 
 setup_noded_sysfs() {
     local rootfs="$1"
-    sudo tee "${rootfs}/etc/init.d/ukama-sysfs" > /dev/null <<'EOF'
+
+    cat > "${rootfs}/etc/init.d/ukama-sysfs" <<'EOF'
 #!/sbin/openrc-run
 
 description="Link noded sysfs data into /tmp/sys"
@@ -409,128 +420,86 @@ start() {
     eend 0
 }
 EOF
-    sudo chmod 0755 "${rootfs}/etc/init.d/ukama-sysfs"
-    sudo ln -sfn /etc/init.d/ukama-sysfs "${rootfs}/etc/runlevels/boot/ukama-sysfs"
-    sudo mkdir -p "${rootfs}/ukama/mocksysfs"
-    sudo ln -sfn /sys "${rootfs}/ukama/mocksysfs/sys"
-    check_status $? "ukama-sysfs boot service in ${rootfs}" "setup_noded_sysfs"
+    chmod 0755 "${rootfs}/etc/init.d/ukama-sysfs"
+    ln -sfn /etc/init.d/ukama-sysfs "${rootfs}/etc/runlevels/boot/ukama-sysfs"
+    mkdir -p "${rootfs}/ukama/mocksysfs"
+    ln -sfn /sys "${rootfs}/ukama/mocksysfs/sys"
 }
 
 deploy_to_rootfs() {
     local rootfs="$1"
+    local app=""
 
     log INFO "Deploying apps/libs + manifest into ${rootfs}"
 
-    # ensure dirs exist
-    sudo mkdir -p "${rootfs}/ukama/apps/pkgs" \
-                     "${rootfs}/ukama/logs" \
-                     "${rootfs}/ukama/state/starterd/log-spool" \
-                     "${rootfs}/lib"
+    # Ensure the Starter package and log directories exist.
+    mkdir -p "${rootfs}/ukama/apps/pkgs" \
+        "${rootfs}/ukama/logs" \
+        "${rootfs}/ukama/state/starterd/log-spool" \
+        "${rootfs}/lib"
 
-    # copy apps
     copy_all_apps      "$UKAMA_REPO_APP_PKG" "${rootfs}/ukama/apps/pkgs"
-    check_status $? "copy_all_apps to ${rootfs}" "deploy_to_rootfs"
-
-    # copy libs
     copy_required_libs "$UKAMA_REPO_LIB_PKG" "${rootfs}/lib"
-    check_status $? "copy_required_libs to ${rootfs}" "deploy_to_rootfs"
-
-    # create manifest
     create_manifest_file "${rootfs}/ukama/manifest.json" "${APPS[@]}"
-    check_status $? "create_manifest_file in ${rootfs}" "deploy_to_rootfs"
 
-    sudo mkdir -p "${rootfs}/ukama/configs/metricsd" \
-                  "${rootfs}/ukama/configs/aggregator"
+    mkdir -p "${rootfs}/ukama/configs/metricsd" \
+        "${rootfs}/ukama/configs/aggregator"
     for app in bootstrap meshd notifyd femd; do
-        sudo cp -r "${APP_CONFIGS_DIR}/${app}" "${rootfs}/ukama/configs/"
+        cp -r "${APP_CONFIGS_DIR}/${app}" "${rootfs}/ukama/configs/"
     done
-    sudo cp "${APP_CONFIGS_DIR}/metricsd/amplifier_config.toml" \
-            "${rootfs}/ukama/configs/metricsd/config.toml"
-    sudo cp -r "${APP_CONFIGS_DIR}/metricsd/anode" "${rootfs}/ukama/configs/metricsd/"
-    sudo cp "${APP_CONFIGS_DIR}/aggregator/anode_config.toml" \
-            "${rootfs}/ukama/configs/aggregator/config.toml"
-    check_status $? "App configs copied to ${rootfs}" "deploy_to_rootfs"
+    cp "${APP_CONFIGS_DIR}/metricsd/amplifier_config.toml" \
+        "${rootfs}/ukama/configs/metricsd/config.toml"
+    cp -r "${APP_CONFIGS_DIR}/metricsd/anode" \
+        "${rootfs}/ukama/configs/metricsd/"
+    cp "${APP_CONFIGS_DIR}/aggregator/anode_config.toml" \
+        "${rootfs}/ukama/configs/aggregator/config.toml"
 
-    echo "${BOOTSTRAP_SERVER}" | sudo tee "${rootfs}/ukama/bootstrap" > /dev/null
-    check_status $? "Bootstrap server ${BOOTSTRAP_SERVER} set in ${rootfs}" "deploy_to_rootfs"
+    echo "${BOOTSTRAP_SERVER}" > "${rootfs}/ukama/bootstrap"
 }
 
-pack_tarballs() {
-    STAGE="pack_tarballs"
-    log INFO "Packing boot.tgz, rootfsA.tgz and rootfsB.tgz into ${DIR}"
+main() {
+    recovery_config anode "$UKAMA_ROOT"
+    check_pre_requisite
+    get_enabled_apps "$COMMON_CONFIG_FILE" "$AMPLIFIER_CONFIG_FILE"
+    [ "${#APPS[@]}" -gt 0 ] || die "No apps enabled"
+
+    exec 9<"$SCRIPT_DIR"
+    flock -n 9 || die "Another builder is using this checkout"
+    WORK_DIR=$(mktemp -d "$SCRIPT_DIR/.anode.XXXXXXXX")
+    SELECTOR_OUT="$WORK_DIR/selector"
+    KERNEL_OUT="$WORK_DIR/kernel"
+    RAW_IMG="$WORK_DIR/image.img"
+    BOOT_MNT="$WORK_DIR/boot"
+    PRIMARY_MNT="$WORK_DIR/primary"
+    DATA_MNT="$WORK_DIR/data"
+    trap cleanup EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    build_emmc_firmware
+    build_kernel
+    create_disk_image
+    attach_image
+    copy_rootfs
+    setup_serial_console "$PRIMARY_MNT"
+    setup_network "$PRIMARY_MNT"
+    setup_noded_sysfs "$PRIMARY_MNT"
+    deploy_to_rootfs "$PRIMARY_MNT"
+    install_boot_files
+    bash "$SCRIPT_DIR/recovery-image.sh" \
+        anode "$UKAMA_ROOT" "$PRIMARY_MNT" "$BOOT_MNT" "$DATA_MNT"
+    check_boot_files
+    init_environment
     sync
+    release_image
+    write_environment
 
-    sudo tar -czf "${DIR}/boot.tgz" -C "${BOOT_MNT}" .
-    check_status $? "boot.tgz packed" "${STAGE}"
-
-    sudo tar --xattrs --xattrs-include='*' --acls -czf "${DIR}/rootfsA.tgz" -C "${PRIMARY_MNT}" .
-    check_status $? "rootfsA.tgz packed" "${STAGE}"
-
-    sudo tar --xattrs --xattrs-include='*' --acls -czf "${DIR}/rootfsB.tgz" -C "${PASSIVE_MNT}" .
-    check_status $? "rootfsB.tgz packed" "${STAGE}"
+    # Legacy partition tarballs would omit the environment reserve.
+    mv -fT "$RAW_IMG" "$OUTPUT"
+    log SUCCESS "Amplifier eMMC image ready: $OUTPUT"
 }
 
-copy_misc_files() {
-	DEST_DIR=$1
-	# MISC FILES Copy
-	if [ -d "${MISC_FILES_DIR}" ] && [ "$(ls -A ${MISC_FILES_DIR})" ]; then
-    	log "INFO" "${MISC_FILES_DIR} exist."
-		rsync -aAXv ${MISC_FILES_DIR}/* ${DEST_DIR}/
-	else
-    	log "Nothing to copy" "${MISC_FILES_DIR} does not exist"
-	fi
-	
-}
-
-# Main
-check_pre_requisite
-build_emmc_firmware
-build_envtools
-build_kernel
-
-mkdir -p "$BOOT_MNT" "$PASSIVE_MNT" "$PRIMARY_MNT"
-
-create_disk_image
-attach_loop
-partition_image
-map_partitions
-format_partitions
-mount_partition "/dev/mapper/$(basename ${LOOPDEV})p1" "$BOOT_MNT"
-mount_partition "/dev/mapper/$(basename ${LOOPDEV})p5" "$PRIMARY_MNT"
-mount_partition "/dev/mapper/$(basename ${LOOPDEV})p6" "$PASSIVE_MNT"
-
-# Signal success; cleanup trap will unmount and detach
-log SUCCESS "Disk image ${RAW_IMG} prepared successfully"
-
-copy_boot
-copy_rootfs
-install_kernel "${PRIMARY_MNT}"
-install_kernel "${PASSIVE_MNT}"
-install_envtools "${PRIMARY_MNT}"
-install_envtools "${PASSIVE_MNT}"
-update_fstab "${PRIMARY_MNT}" 5
-update_fstab "${PASSIVE_MNT}" 6
-setup_serial_console "${PRIMARY_MNT}"
-setup_serial_console "${PASSIVE_MNT}"
-setup_network "${PRIMARY_MNT}"
-setup_network "${PASSIVE_MNT}"
-setup_noded_sysfs "${PRIMARY_MNT}"
-setup_noded_sysfs "${PASSIVE_MNT}"
-
-# Gather the list of enabled apps
-get_enabled_apps "$COMMON_CONFIG_FILE" "$AMPLIFIER_CONFIG_FILE"
-if (( ${#APPS[@]} > 0 )); then
-    log INFO "Enabled apps: ${APPS[*]}"
-else
-    log ERROR "No apps enabled. Aborting."
-    exit 1
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    main "$@"
 fi
-
-deploy_to_rootfs "${PRIMARY_MNT}"
-deploy_to_rootfs "${PASSIVE_MNT}"
-copy_misc_files  "${PRIMARY_MNT}"
-copy_misc_files  "${PASSIVE_MNT}"
-pack_tarballs
-
-log "SUCCESS" "Disk image creation completed successfully! (bootstrap: ${BOOTSTRAP_SERVER})"
-exit 0
