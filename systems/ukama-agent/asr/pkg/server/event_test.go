@@ -82,11 +82,11 @@ func TestUkamaAgentEventServer_HandleSimAllocationEvent(t *testing.T) {
 			EndTime:   uint64(endDate.AsTime().Unix()),
 		}).Return(&server.Policy, nil).Once()
 		asrRepo.On("Add", mock.MatchedBy(func(a1 *db.Asr) bool {
-			return a1.Iccid == evt.Iccid
+			return a1.Iccid == evt.Iccid && a1.ServiceStatus == ukama.SimStatusServiceOff
 		})).Return(nil).Once()
 		pc.On("RunPolicyControl", evt.Imsi, false).Return(nil, false).Once()
 		pc.On("SyncProfile", mock.Anything, mock.MatchedBy(func(a1 *db.Asr) bool {
-			return a1.Iccid == evt.Iccid
+			return a1.Iccid == evt.Iccid && a1.ServiceStatus == ukama.SimStatusServiceOff
 		}), msgbus.ACTION_CRUD_CREATE, "activesubscriber", true).Return(nil, false).Once()
 
 		s := server.NewAsrEventServer(asrRepo, nil, nil, factory, network, pc, msgbusClient, server.Atos, server.Org)
