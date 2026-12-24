@@ -1,0 +1,197 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026-present, Ukama Inc.
+
+# CNode initramfs. Only the protected image supplies these settings.
+set -eu
+DATA_DIR=/ukama/data
+SBINDIR=/usr/sbin
+RELEASE_FILE=/etc/ukama/release-id
+ROOT_INIT=/sbin/init
+PARTITION=/dev/mmcblk0p
+TIME_LIMIT=30
+
+if [ -f /etc/bootctl-init.conf ]; then
+    . /etc/bootctl-init.conf
+fi
+
+export PATH="$SBINDIR:/sbin:/bin"
+
+valid_root() {
+    local root="$1"
+    local dir=""
+
+    [ -f "$root$ROOT_INIT" ] || return 1
+    [ -x "$root$ROOT_INIT" ] || return 1
+    for dir in /proc /sys /dev /run "${DATA_DIR%/*}" "$DATA_DIR"; do
+        [ -d "$root$dir" ] || return 1
+        [ ! -L "$root$dir" ] || return 1
+    done
+}
+
+production_ready() {
+    local release=""
+    local state=""
+    local file="/production$RELEASE_FILE"
+    local size=0
+
+    valid_root /production || return 1
+    [ -f "$file" ] || return 1
+    [ ! -L "$file" ] || return 1
+    size=$(wc -c < "$file") || return 1
+    [ "$size" -le 129 ] || return 1
+    IFS= read -r release < "$file" || return 1
+    [ "$size" -eq "$((${#release} + 1))" ] || return 1
+    state=$(bootctl status) || return 1
+    printf '%s\n' "$state" | grep -Fxq "release=$release"
+}
+
+prepare_production() {
+    mount -t ext4 -o rw "${PARTITION}2" /production || return 1
+    production_ready || return 1
+    mount -o move "$DATA_DIR" "/production$DATA_DIR"
+}
+
+recover() {
+    if ! bootctl fallback; then
+        echo "bootctl: could not persist B" >&2
+        rm -f /run/bootctl/root
+    fi
+    umount /production 2>/dev/null || true
+}
+
+select_root() {
+    local choice=""
+
+    mount -t ext4 -o rw,nosuid,nodev,noexec "${PARTITION}3" "$DATA_DIR" ||
+        return 1
+
+    choice=$(bootctl select) || choice=invalid
+    if [ "$choice" = A ] && prepare_production; then
+        return 0
+    fi
+
+    if [ "$choice" != B ]; then
+        recover
+    fi
+    if [ -f /run/rescue-ready ]; then
+        mount -o move "$DATA_DIR" "/rescue$DATA_DIR" || return 1
+    fi
+    return 1
+}
+
+# Keep PID 1 independent of blocked A or DATA I/O. Never wait for a
+# process stuck in the kernel after the deadline.
+choose() {
+    local worker=0
+    local left="$TIME_LIMIT"
+
+    setsid sh "$0" select &
+    worker=$!
+    while [ ! -s /run/selected ]; do
+        if [ "$left" -eq 0 ]; then
+            echo "bootctl: selection timed out, starting B" >&2
+            kill -KILL "-$worker" 2>/dev/null || true
+            rm -f /run/bootctl/root
+            return 1
+        fi
+        sleep 1
+        left=$((left - 1))
+    done
+    grep -Fxq A /run/selected
+}
+
+wait_boot() {
+    local left=15
+
+    while [ ! -b "${PARTITION}1" ]; do
+        [ "$left" -gt 0 ] || return 1
+        sleep 1
+        left=$((left - 1))
+    done
+}
+
+# Cache B before other eMMC I/O. The checksum in the initramfs covers
+# /run/recovery.squashfs. A working A can still boot if B is damaged.
+prepare_recovery() {
+    local options=ro,nosuid,nodev,noexec,codepage=437,iocharset=iso8859-1
+
+    wait_boot || return 1
+    mount -t vfat -o "$options" "${PARTITION}1" /boot || return 1
+    if ! cp /boot/recovery.squashfs /run/recovery.squashfs; then
+        umount /boot
+        return 1
+    fi
+    umount /boot || return 1
+    sha256sum -c /recovery.sha256 || return 1
+    mount -t squashfs -o ro,loop /run/recovery.squashfs /rescue || return 1
+    valid_root /rescue || return 1
+    touch /run/rescue-ready
+}
+
+undo_moves() {
+    local root="$1"
+    local dir=""
+
+    shift
+    for dir in "$@"; do
+        mount -o move "$root$dir" "$dir" || exit 1
+    done
+}
+
+move_mounts() {
+    local root="$1"
+    local dir=""
+    local moved=""
+
+    for dir in /run /dev /sys /proc; do
+        if ! mount -o move "$dir" "$root$dir"; then
+            undo_moves "$root" $moved
+            return 1
+        fi
+        moved="$dir $moved"
+    done
+}
+
+if [ "$$" -ne 1 ]; then
+    [ "$PPID" -eq 1 ] || exit 1
+    [ "${1:-}" = select ] || exit 1
+    if select_root; then
+        echo A > /run/selected
+    else
+        echo B > /run/selected
+    fi
+    exit 0
+fi
+
+mkdir -p /dev /sys /proc /run /boot /production /rescue "$DATA_DIR"
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+
+if [ -f /modules ]; then
+    while read -r module; do
+        insmod "$module" || echo "bootctl: failed to load $module" >&2
+    done < /modules
+fi
+
+prepare_recovery || echo "bootctl: recovery image unavailable" >&2
+rm -f /run/recovery.squashfs
+if choose; then
+    if move_mounts /production; then
+        umount /rescue || true
+        exec switch_root /production "$ROOT_INIT"
+    fi
+    if mount -o move "/production$DATA_DIR" "$DATA_DIR"; then
+        recover
+        mount -o move "$DATA_DIR" "/rescue$DATA_DIR" || true
+    else
+        rm -f /run/bootctl/root
+    fi
+fi
+
+[ -f /run/rescue-ready ] || exit 1
+move_mounts /rescue
+exec switch_root /rescue "$ROOT_INIT"

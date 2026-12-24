@@ -1,0 +1,122 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
+# Embedded in BOOTX64.EFI. Only the counter and record come from DATA.
+set a_uuid=@A_UUID@
+set b_uuid=@B_UUID@
+set data_uuid=@DATA_UUID@
+set a_kernel=@A_KERNEL@
+set a_initrd=@A_INITRD@
+set b_kernel=@B_KERNEL@
+set b_initrd=@B_INITRD@
+set b_init=@B_INIT@
+set readable=no
+set saved=no
+set next=recovery0
+
+function read_state {
+    set readable=no
+    set ukama_state=
+    set ukama_mirror=
+    set ukama_record=
+    if load_env -f "$envfile" ukama_state ukama_mirror ukama_record; then
+        if [ "$ukama_state" = "$ukama_mirror" ]; then
+            set readable=yes
+        fi
+    fi
+}
+
+# Hex UKB1 record. Check the header, mode, tries and field lengths.
+# Linux checks the full record checksum before accepting this boot.
+function choose {
+    set header='^554b4231203[1-9](3[0-9]){0,19}20'
+    set repair='20(3[0-9]){1,20}20'
+    set boot_id='([0-9a-f]{2}){1,64}20'
+    set release='([0-9a-f]{2}){1,128}20'
+    set tail='2d20(3[0-9]|6[1-6]){8}0a$'
+    set target=recovery0
+    set pair=
+    if [ "$ukama_state" = ready2 ]; then
+        set pair=312032
+        set target=normal1
+    elif [ "$ukama_state" = confirmed2 ]; then
+        set pair=362032
+        set target=normal1
+    elif [ "$ukama_state" = normal1 ]; then
+        # A reset can precede Linux binding the first attempt to a boot ID.
+        set pair='(312032|362032|322031)'
+        set target=normal0
+    elif [ "$ukama_state" = armed1 ]; then
+        set pair=342031
+        set target=trial0
+    fi
+    set pattern="${header}${pair}${repair}${boot_id}${release}${tail}"
+    if regexp "$pattern" "$ukama_record"; then
+        set next="$target"
+    fi
+}
+
+function spend {
+    set saved=no
+    set ukama_state="$next"
+    set ukama_mirror="$next"
+    set original="$ukama_record"
+    if save_env -f "$envfile" ukama_state ukama_mirror; then
+        read_state
+        set saved="$readable"
+        if [ "$ukama_state" != "$next" ]; then
+            set saved=no
+        fi
+        if [ "$ukama_record" != "$original" ]; then
+            set saved=no
+        fi
+    fi
+}
+
+function start_a {
+    if linux "($a_disk)$a_kernel" root=UUID=$a_uuid rootfstype=ext4 \
+        rw panic=10 ukama.board=com ukama.root=A ukama.state=$next \
+        console=tty1 console=ttyS0,115200n8; then
+        if initrd "($a_disk)$a_initrd"; then
+            boot
+        fi
+    fi
+}
+
+# P1 contains the recovery kernel and self-contained recovery initramfs.
+function start_b {
+    if linux "($b_disk)$b_kernel" rdinit=$b_init ro panic=10 \
+        ukama.board=com ukama.root=B ukama.state=recovery0 \
+        console=tty1 console=ttyS0,115200n8; then
+        if initrd "($b_disk)$b_initrd"; then
+            boot
+        fi
+    fi
+}
+
+if search --no-floppy --fs-uuid --set=data_disk "$data_uuid"; then
+    set envfile="($data_disk)@GRUBENV@"
+    read_state
+fi
+if [ "$readable" = yes ]; then
+    choose
+fi
+if [ "$next" != recovery0 ]; then
+    spend
+fi
+if [ "$saved" = yes ]; then
+    if search --no-floppy --fs-uuid --set=a_disk "$a_uuid"; then
+        start_a
+    fi
+    # GRUB could not load A. Do not retry it while B is repairing it.
+    set next=recovery0
+    spend
+fi
+if search --no-floppy --fs-uuid --set=b_disk "$b_uuid"; then
+    start_b
+fi
+echo "Recovery kernel or initramfs unavailable"
+halt
