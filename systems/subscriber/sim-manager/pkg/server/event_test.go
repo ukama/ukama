@@ -987,7 +987,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 		simType   ukama.SimType
 		status    ukama.SimStatus
 		reason    sims.ServiceOffReason
-		resume    bool
+		get       bool
 		getErr    error
 		update    bool
 		updateErr error
@@ -996,21 +996,23 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 	}{
 		{name: "NewSimTurnsOn", simType: ukama.SimTypeUkamaData,
 			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
-			resume: true, update: true, publish: true},
+			get: true, update: true, publish: true},
 		{name: "OperatorPausedSimStaysOff", simType: ukama.SimTypeUkamaData,
 			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonOperator,
-			resume: true},
+			get: true},
 		{name: "SimAlreadyOnResendsServiceOn", simType: ukama.SimTypeUkamaData,
-			status: ukama.SimStatusServiceOn, publish: true},
+			status: ukama.SimStatusServiceOn, get: true, publish: true},
+		{name: "SimAlreadyOnGetError", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOn, get: true, getErr: errDb, wantErr: true},
 		{name: "ResumeLosesRace", simType: ukama.SimTypeUkamaData,
 			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
-			resume: true, update: true, updateErr: gorm.ErrRecordNotFound},
+			get: true, update: true, updateErr: gorm.ErrRecordNotFound},
 		{name: "ResumeDbError", simType: ukama.SimTypeUkamaData,
 			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
-			resume: true, update: true, updateErr: errDb, wantErr: true},
+			get: true, update: true, updateErr: errDb, wantErr: true},
 		{name: "ResumeSimGetError", simType: ukama.SimTypeUkamaData,
 			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
-			resume: true, getErr: errDb, wantErr: true},
+			get: true, getErr: errDb, wantErr: true},
 		{name: "SimListError", listErr: errDb, wantErr: true},
 		{name: "SimNotFound", noSim: true, wantErr: true},
 		{name: "SimNotUkamaData", simType: ukama.SimTypeTest,
@@ -1033,6 +1035,9 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 				Package:          sims.Package{Id: uuid.NewV4()},
 			}
 
+			inUse := sim
+			inUse.Package = sims.Package{Id: uuid.NewV4()}
+
 			found := []sims.Sim{sim}
 			if tt.noSim {
 				found = []sims.Sim{}
@@ -1042,10 +1047,10 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 				ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
 				Return(found, tt.listErr).Once()
 
-			if tt.resume {
+			if tt.get {
 				var got *sims.Sim
 				if tt.getErr == nil {
-					got = &sim
+					got = &inUse
 				}
 
 				simRepo.On("Get", simId).Return(got, tt.getErr).Once()
@@ -1071,7 +1076,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 					mock.MatchedBy(func(m protoreflect.ProtoMessage) bool {
 						e, ok := m.(*epb.EventSimServiceOn)
 
-						return ok && e.Id == simId.String() && e.Iccid == testIccid
+						return ok && e.Id == simId.String() && e.Iccid == testIccid &&
+							e.PackageId == inUse.Package.Id.String()
 					})).Return(nil).Once()
 			}
 

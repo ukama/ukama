@@ -325,6 +325,11 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key strin
 	}
 
 	if sim.Status == ukama.SimStatusServiceOn {
+		sim, err = getSim(sim.Id.String(), es.simRepo)
+		if err != nil {
+			return err
+		}
+
 		publishSimServiceOn(sim, es.msgbus, es.baseRoutingKey)
 
 		return nil
