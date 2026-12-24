@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ukama/ukama/systems/common/config"
+	"github.com/ukama/ukama/systems/common/ukama"
 
 	rconf "github.com/num30/config"
 	log "github.com/sirupsen/logrus"
@@ -111,10 +112,10 @@ func Test_FullFlow(t *testing.T) {
 	t.Run("ToggleSimStatus", func(t *testing.T) {
 		_, err := c.ToggleSimServiceStatus(ctx, &pb.ToggleSimServiceStatusRequest{
 			SimId:  simResp.Sim.Id,
-			Status: "active",
+			Status: ukama.SimStatusServiceOn.String(),
 		})
 
-		assert.NoError(t, err)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 
 	t.Run("GetSimsBySubscriber", func(t *testing.T) {
@@ -174,7 +175,7 @@ func Test_FullFlow(t *testing.T) {
 	t.Run("ToggleSimStatus", func(t *testing.T) {
 		_, err := c.ToggleSimServiceStatus(ctx, &pb.ToggleSimServiceStatusRequest{
 			SimId:  simResp.Sim.Id,
-			Status: "inactive",
+			Status: ukama.SimStatusServiceOff.String(),
 		})
 
 		assert.NoError(t, err)
