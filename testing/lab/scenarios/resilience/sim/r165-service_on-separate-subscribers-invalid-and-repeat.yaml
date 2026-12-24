@@ -97,17 +97,17 @@ phases:
         ues: ue-000001
         status: service_on
         expect:
-          result: any
+          result: failure
       - type: toggle_sim_status
         ues: ue-000001
         status: service_on
         expect:
-          result: any
+          result: failure
       - type: toggle_sim_status
         ues: ue-000001
         status: service_on
         expect:
-          result: any
+          result: failure
       - type: wait_sim_status
         ues: ue-000001
         status: service_on
