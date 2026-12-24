@@ -14,6 +14,7 @@
 #include "starterd.h"
 
 #include "space.h"
+#include "policy.h"
 #include "update.h"
 
 typedef struct App {
@@ -52,15 +53,15 @@ typedef struct App {
     time_t lastExitTime;
 
     int restartCount;
-    time_t restartWindowStart;
+    bool restartExhausted;
+    time_t stableSince;
     int nextBackoffSec;
     time_t restartAt;
 
     char *lastGoodTag;
 
-    bool healthEnabled;
-    bool recoverOnFailure;
-    bool afterUpdate;
+    HealthPolicy health;
+    UpdatePolicy updatePolicy;
     Update update;
     Stage *stage;
     bool intentionallyStopped;
@@ -68,6 +69,8 @@ typedef struct App {
     bool localAlive;
     unsigned localMisses;
     time_t localChecked;
+    time_t lastMiss;
+    bool initialProbe;
     time_t localStart;
 
     bool readinessRequired;

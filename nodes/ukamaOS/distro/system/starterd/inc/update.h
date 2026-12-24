@@ -17,7 +17,6 @@
 #define UPDATE_ID_SIZE 97
 #define UPDATE_TAG_SIZE 128
 #define UPDATE_SHA_SIZE 65
-#define UPDATE_RESTORE_STARTS 4
 
 typedef enum {
     UPDATE_NONE,
@@ -41,6 +40,8 @@ typedef struct {
     UpdatePhase phase;
     bool committed;
     unsigned attempts;
+    unsigned restoreLimit;
+    bool recoveryAllowed;
     int64_t started;
     int64_t until;
 
@@ -65,6 +66,7 @@ bool update_digest_valid(const char *digest);
 json_t *update_json(const App *app);
 bool update_decode(App *app, json_t *object);
 bool update_busy(const App *app);
+void update_init(Update *u, const App *app, const Action *action);
 void update_begin(StarterContext *ctx, App *app, Action *action);
 bool update_step(StarterContext *ctx, App *app);
 bool update_fault(StarterContext *ctx, App *app, const char *reason);

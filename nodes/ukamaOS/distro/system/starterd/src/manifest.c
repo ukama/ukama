@@ -21,7 +21,7 @@
 #include "usys_api.h"
 #include "usys_file.h"
 
-/* forward decleration */
+/* Forward declaration */
 static void m_free_app(App *a);
 
 static bool m_is_valid_name(const char *s) {
@@ -174,48 +174,8 @@ static void m_free_envp(char **envp) {
     free(envp);
 }
 
-/* A legacy readiness setting alone never authorizes partition B. */
-static bool m_health(App *app, json_t *object) {
-
-    json_t *enabled = NULL;
-    json_t *mode = NULL;
-    const char *value = NULL;
-
-    app->healthEnabled = app->readinessRequired;
-    if (!object) {
-        return true;
-    }
-    if (!json_is_object(object)) {
-        return false;
-    }
-
-    enabled = json_object_get(object, "enabled");
-    mode = json_object_get(object, "recoveryMode");
-    if (enabled && !json_is_boolean(enabled)) {
-        return false;
-    }
-    app->healthEnabled = !enabled || json_is_true(enabled);
-    if (!mode) {
-        return true;
-    }
-
-    value = json_string_value(mode);
-    if (!value || strlen(value) != json_string_length(mode)) {
-        return false;
-    }
-
-    if (!strcmp(value, "always")) {
-        app->recoverOnFailure = app->healthEnabled;
-        return true;
-    }
-    if (!strcmp(value, "afterUpdate")) {
-        app->afterUpdate = app->healthEnabled;
-        return true;
-    }
-    return !strcmp(value, "never");
-}
-
-static App* m_parse_app(const char *spaceName, json_t *j) {
+static App* m_parse_app(const Config *config, const char *spaceName,
+                        json_t *j) {
 
     App *a = NULL;
     json_t *v = NULL;
@@ -319,7 +279,10 @@ static App* m_parse_app(const char *spaceName, json_t *j) {
         a->port = svcPort;
     } else {
         v = json_object_get(j, "port");
-        a->port = json_is_integer(v) ? (int)json_integer_value(v) : 0;
+        if (json_is_integer(v) && json_integer_value(v) > 0 &&
+            json_integer_value(v) <= 65535) {
+            a->port = (int)json_integer_value(v);
+        }
         if (a->port <= 0) {
             usys_log_warn("manifest: app %s service %s has no port",
                           a->name,
@@ -349,14 +312,7 @@ static App* m_parse_app(const char *spaceName, json_t *j) {
                  "waiting for startup");
     }
 
-    if (!m_health(a, json_object_get(j, "health"))) {
-        usys_log_error("manifest: invalid health policy for %s/%s",
-                       spaceName, name);
-        m_free_app(a);
-        return NULL;
-    }
-
-    if (!a->lastGoodTag) {
+    if (!a->lastGoodTag || !policy_load(config, a, j)) {
         m_free_app(a);
         return NULL;
     }
@@ -457,47 +413,44 @@ bool manifest_load(Config *config, Space **spaceListOut) {
     for (i = 0; i < n; i++) {
 
         js = json_array_get(spaces, i);
-        if (!json_is_object(js)) {
-            continue;
+        spaceName = json_string_value(json_object_get(js, "name"));
+        if (!m_is_valid_name(spaceName) || space_find(head, spaceName)) {
+            usys_log_error("manifest: invalid or duplicate space name");
+            goto error;
         }
 
-        spaceName = NULL;
-        if (json_is_string(json_object_get(js, "name"))) {
-            spaceName = json_string_value(json_object_get(js, "name"));
+        apps = json_object_get(js, "apps");
+        capps = json_object_get(js, "capps");
+        arr = apps ? apps : capps;
+        if (!json_is_array(arr) || (apps && capps)) {
+            usys_log_error("manifest: expected one app list for %s",
+                           spaceName);
+            goto error;
         }
-
-        if (!m_is_valid_name(spaceName)) {
-            usys_log_error("manifest: invalid space name");
+        if (!json_array_size(arr)) {
             continue;
         }
 
         s = calloc(1, sizeof(*s));
         if (!s) {
-            continue;
+            goto error;
         }
-
         s->name = strdup(spaceName);
-        s->appList = NULL;
-        s->next = NULL;
-
-        apps = json_object_get(js, "apps");
-        capps = json_object_get(js, "capps");
-        arr = json_is_array(apps) ? apps : capps;
-        if (!json_is_array(arr)) {
-            usys_log_error("manifest: space %s missing apps/capps array",
-                           spaceName);
-            m_free_space(s);
-            continue;
+        if (!s->name) {
+            goto error;
         }
 
         alast = NULL;
         for (j = 0; j < json_array_size(arr); j++) {
-            a = m_parse_app(spaceName, json_array_get(arr, j));
+            a = m_parse_app(config, spaceName, json_array_get(arr, j));
             if (!a) {
-                m_free_space(s);
-                manifest_free(head);
-                json_decref(root);
-                return false;
+                goto error;
+            }
+            if (app_find(s, spaceName, a->name)) {
+                usys_log_error("manifest: duplicate app %s/%s",
+                               spaceName, a->name);
+                m_free_app(a);
+                goto error;
             }
 
             if (!s->appList) {
@@ -509,12 +462,6 @@ bool manifest_load(Config *config, Space **spaceListOut) {
             alast = a;
         }
 
-        if (!s->appList) {
-            usys_log_error("manifest: space %s has no valid apps", spaceName);
-            m_free_space(s);
-            continue;
-        }
-
         if (!head) {
             head = s;
         }
@@ -522,6 +469,7 @@ bool manifest_load(Config *config, Space **spaceListOut) {
             tail->next = s;
         }
         tail = s;
+        s = NULL;
     }
 
     json_decref(root);
@@ -533,6 +481,12 @@ bool manifest_load(Config *config, Space **spaceListOut) {
 
     *spaceListOut = head;
     return true;
+
+error:
+    m_free_space(s);
+    manifest_free(head);
+    json_decref(root);
+    return false;
 }
 
 void manifest_free(Space *spaceList) {

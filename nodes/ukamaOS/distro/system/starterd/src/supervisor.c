@@ -32,8 +32,6 @@
 
 #include "usys_log.h"
 
-#define MAX_APP_RESTARTS 3
-
 struct Supervisor {
     Config         *config;
     Space          *spaceList;
@@ -265,18 +263,26 @@ static void supervisor_stop_all_apps(Supervisor *s) {
 static bool repair_available(Supervisor *s, App *app) {
 
     restart_policy_on_exit(s->config, app, health_now());
-    if (!app->healthEnabled || app->restartCount <= MAX_APP_RESTARTS) {
+    if (app->restartCount <= app->health.maxRestarts) {
         return true;
     }
 
-    if (app->recoverOnFailure) {
+    if (policy_can_recover(app, false)) {
         app->recoveryRequested = true;
         app->restartAt = 0;
         health_request(&s->ctx->health, app->space, app->name);
         return false;
     }
 
-    /* Ordinary services keep retrying on A at the capped backoff. */
+    if (app->health.limitRestarts) {
+        app->restartAt = 0;
+        app->restartExhausted = true;
+        usys_log_warn("health: restart limit reached for %s/%s",
+                      app->space, app->name);
+        return false;
+    }
+
+    /* Legacy services keep retrying on A at the capped backoff. */
     app->nextBackoffSec = s->config->restartMaxBackoffSec;
     return true;
 }
@@ -363,7 +369,7 @@ static void restart_stalled(Supervisor *s, App *app) {
     if (!app_restart(s, app) && !app->pid) {
         /* The failed launch is a new fault. Reserve the next retry. */
         schedule_restart(s, app);
-    } else if (app->restartCount > MAX_APP_RESTARTS) {
+    } else if (app->restartCount > app->health.maxRestarts) {
         app->restartAt = health_now() + s->config->restartMaxBackoffSec;
     }
     lifecycle_guard_end(app);
@@ -372,6 +378,8 @@ static void restart_stalled(Supervisor *s, App *app) {
 
 static void supervise_app(Supervisor *s, App *app) {
 
+    bool alive = false;
+
     if (update_step(s->ctx, app)) {
         return;
     }
@@ -379,8 +387,16 @@ static void supervise_app(Supervisor *s, App *app) {
         return;
     }
 
+    if (app->pid > 0 && app->restartCount) {
+        alive = !app->health.enabled || !app->port ||
+                readiness_local_alive(s->ctx->readiness, app, false);
+        restart_policy_on_check(s->config, app, health_now(), alive);
+    }
+    if (app->restartExhausted) {
+        return;
+    }
     if (app->pid > 0) {
-        if (app->healthEnabled && app->state == APP_STATE_RUNNING) {
+        if (app->health.enabled && app->state == APP_STATE_RUNNING) {
             restart_stalled(s, app);
         }
         return;
@@ -491,7 +507,7 @@ static bool run_space(Supervisor *supervisor,
         ok = supervisor_start_app(supervisor, a);
         if (!ok) {
             usys_log_error("space: start failed %s/%s", a->space, a->name);
-            if (a->healthEnabled) {
+            if (a->health.enabled) {
                 schedule_restart(supervisor, a);
             }
             allOk = false;
@@ -676,7 +692,7 @@ static bool local_boot_complete(Supervisor *s) {
                 readiness_local_alive(ctx->readiness, app, false)) {
                 observed = true;
             }
-            if (!app->recoverOnFailure) {
+            if (!policy_can_recover(app, false)) {
                 continue;
             }
             if (!trial && (app->intentionallyStopped ||
@@ -918,7 +934,7 @@ int supervisor_update(Supervisor *s, Action *action, json_t **receipt) {
     busy = !s->running || !ctx->bootCompleted || ctx->updateInProgress ||
            ctx->terminateRequested || ctx->restartRequested ||
            ctx->switchRequested;
-    code = state_store_accept(action, busy, receipt);
+    code = state_store_accept(action, app, busy, receipt);
     if (code == 202) {
         ctx->updateInProgress = true;
         actions_enqueue(s->queue, action);

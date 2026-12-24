@@ -105,12 +105,12 @@ static bool start_stage(StarterContext *ctx, App *app, Action *action) {
         return false;
     }
     atomic_init(&stage->done, false);
-    stage->config       = ctx->config;
+    stage->config = ctx->config;
     stage->target.space = app->space;
-    stage->target.name  = app->name;
-    stage->target.cmd   = app->cmd;
-    stage->target.tag   = u->requested;
-    stage->hub          = action->hub;
+    stage->target.name = app->name;
+    stage->target.cmd = app->cmd;
+    stage->target.tag = u->requested;
+    stage->hub = action->hub;
     if (*u->digest) {
         stage->digest = u->digest;
     }
@@ -159,15 +159,24 @@ static bool healthy(Config *config, App *app) {
     return running(app);
 }
 
-void update_begin(StarterContext *ctx, App *app, Action *action) {
-
-    Update *u = &app->update;
+void update_init(Update *u, const App *app, const Action *action) {
 
     memset(u, 0, sizeof(*u));
     u->phase = UPDATE_STAGING;
     strcpy(u->id, action->operationId);
     strcpy(u->requested, action->tag);
     strcpy(u->digest, action->digest);
+
+    /* The first start restores the old release even with zero retries. */
+    u->restoreLimit = app->health.maxRestarts + 1;
+    u->recoveryAllowed = policy_can_recover(app, true);
+}
+
+void update_begin(StarterContext *ctx, App *app, Action *action) {
+
+    Update *u = &app->update;
+
+    update_init(u, app, action);
     u->generation = app->generation;
     u->pid = app->pid;
     if (app->recoveryRequested || !running(app) ||
@@ -249,8 +258,6 @@ static void activate(StarterContext *ctx, App *app, char *version) {
     free(app->lastGoodTag);
     app->lastGoodTag = previous;
     u->phase = UPDATE_TRIAL;
-    u->started = time(NULL);
-    u->until = u->started + config->commitTimeoutSec;
     if (!save(ctx, app)) {
         free(version);
         finish(ctx, app, UPDATE_FAILED, "trial-write-failed");
@@ -274,7 +281,10 @@ static void activate(StarterContext *ctx, App *app, char *version) {
         rollback(ctx, app, "launch-failed");
         return;
     }
-    watch_instance(app, now + config->commitTimeoutSec);
+    /* Stopping the predecessor must not consume the trial window. */
+    u->started = time(NULL);
+    u->until = u->started + app->updatePolicy.trialSec;
+    watch_instance(app, health_now() + app->updatePolicy.trialSec);
     if (!save(ctx, app)) {
         rollback(ctx, app, "trial-write-failed");
     }
@@ -292,11 +302,19 @@ static void commit(StarterContext *ctx, App *app) {
     }
 
     app->lastGoodTag = version;
-    u->phase = UPDATE_OBSERVING;
     u->committed = true;
     u->started = time(NULL);
-    u->until = u->started + ctx->config->observeSec;
-    u->deadline = health_now() + ctx->config->observeSec;
+
+    /* Disabling rollback only skips observation after a proven trial. */
+    if (app->updatePolicy.rollback) {
+        u->phase = UPDATE_OBSERVING;
+        u->until = u->started + app->updatePolicy.observeSec;
+        u->deadline = health_now() + app->updatePolicy.observeSec;
+    } else {
+        u->phase = UPDATE_COMPLETED;
+        u->until = u->started;
+        u->deadline = 0;
+    }
     if (!save(ctx, app)) {
         app->lastGoodTag = previous;
         free(version);
@@ -315,7 +333,8 @@ static void restore_failed(StarterContext *ctx, App *app,
                            const char *reason, bool local) {
 
     finish(ctx, app, UPDATE_ROLLBACK_FAILED, reason);
-    if (local && (app->afterUpdate || app->recoverOnFailure)) {
+    if (local && app->update.recoveryAllowed &&
+        policy_can_recover(app, true)) {
         app->recoveryRequested = true;
         health_request(&ctx->health, app->space, app->name);
     }
@@ -324,13 +343,18 @@ static void restore_failed(StarterContext *ctx, App *app,
 static void retry_restore(StarterContext *ctx, App *app) {
 
     Update *u = &app->update;
+    int delay = 0;
 
     u->restoring = false;
-    if (u->attempts >= UPDATE_RESTORE_STARTS) {
+    if (u->attempts >= u->restoreLimit) {
         restore_failed(ctx, app, "previous-launch-failed", true);
         return;
     }
-    u->deadline = health_now() + (1U << u->attempts);
+    delay = 1U << u->attempts;
+    if (delay > ctx->config->restartMaxBackoffSec) {
+        delay = ctx->config->restartMaxBackoffSec;
+    }
+    u->deadline = health_now() + delay;
 }
 
 /* One restoration per operation. Retries can only start the pinned release. */
@@ -342,7 +366,7 @@ static void restore(StarterContext *ctx, App *app) {
     if (health_now() < u->deadline) {
         return;
     }
-    if (u->attempts >= UPDATE_RESTORE_STARTS) {
+    if (u->attempts >= u->restoreLimit) {
         restore_failed(ctx, app, "interrupted-restore", false);
         return;
     }
@@ -392,7 +416,7 @@ static void restore(StarterContext *ctx, App *app) {
     }
 
     u->restoring = true;
-    watch_instance(app, health_now() + ctx->config->commitTimeoutSec);
+    watch_instance(app, health_now() + app->updatePolicy.trialSec);
 }
 
 bool update_fault(StarterContext *ctx, App *app, const char *reason) {
@@ -440,7 +464,7 @@ static void verify(StarterContext *ctx, App *app) {
         }
 
         stalled = readiness_local_stalled(ctx->readiness, app);
-        if (stalled && u->attempts < UPDATE_RESTORE_STARTS) {
+        if (stalled && u->attempts < u->restoreLimit) {
             retry_restore(ctx, app);
             return;
         }

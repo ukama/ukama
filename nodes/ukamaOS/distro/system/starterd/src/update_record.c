@@ -97,7 +97,7 @@ json_t *update_json(const App *app) {
     }
 
     return json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:s,"
-                     "s:s,s:b,s:s,s:i,s:I,s:I,s:b}",
+                     "s:s,s:b,s:s,s:i,s:I,s:I,s:b,s:i,s:b}",
                      "operationId", u->id,
                      "space", app->space,
                      "name", app->name,
@@ -114,7 +114,9 @@ json_t *update_json(const App *app) {
                      "attempts", (int)u->attempts,
                      "started", (json_int_t)u->started,
                      "until", (json_int_t)u->until,
-                     "reportPending", report);
+                     "reportPending", report,
+                     "restoreLimit", (int)u->restoreLimit,
+                     "recoveryAllowed", u->recoveryAllowed);
 }
 
 static bool read_text(json_t *object, const char *key, char *out, size_t size) {
@@ -130,6 +132,27 @@ static bool read_text(json_t *object, const char *key, char *out, size_t size) {
     return true;
 }
 
+static bool read_limits(Update *u, json_t *object) {
+
+    json_t *limit = json_object_get(object, "restoreLimit");
+    json_t *allowed = json_object_get(object, "recoveryAllowed");
+
+    /* Older records did not grant explicit recovery permission. */
+    if (!limit && !allowed) {
+        u->restoreLimit = DEFAULT_RESTARTS + 1;
+        u->recoveryAllowed = false;
+        return true;
+    }
+    if (!json_is_integer(limit) || json_integer_value(limit) < 1 ||
+        json_integer_value(limit) > MAX_RESTARTS + 1 ||
+        !json_is_boolean(allowed)) {
+        return false;
+    }
+    u->restoreLimit = json_integer_value(limit);
+    u->recoveryAllowed = json_is_true(allowed);
+    return true;
+}
+
 static bool read_phase(Update *u, json_t *object) {
 
     char phase[32] = {0};
@@ -139,11 +162,12 @@ static bool read_phase(Update *u, json_t *object) {
     json_t *until = json_object_get(object, "until");
     int i = 0;
 
-    if (!read_text(object, "phase", phase, sizeof(phase)) ||
+    if (!read_limits(u, object) ||
+        !read_text(object, "phase", phase, sizeof(phase)) ||
         !json_is_boolean(commit) ||
         !json_is_integer(started) || !json_is_integer(until) ||
         !json_is_integer(attempts) || json_integer_value(attempts) < 0 ||
-        json_integer_value(attempts) > UPDATE_RESTORE_STARTS) {
+        json_integer_value(attempts) > u->restoreLimit) {
         return false;
     }
 
@@ -208,7 +232,7 @@ bool update_decode(App *app, json_t *object) {
     }
     if (u->phase == UPDATE_OBSERVING) {
         if (u->started <= 0 || u->until <= u->started ||
-            u->until - u->started > 86400) {
+            u->until - u->started > MAX_OBSERVE_SEC) {
             return false;
         }
         if (now < u->started) {

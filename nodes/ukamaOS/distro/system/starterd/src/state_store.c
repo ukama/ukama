@@ -170,7 +170,8 @@ static bool pinned(const Action *action, json_t *ops) {
 }
 
 /* A duplicate is a status lookup. It never enqueues a second install. */
-static int reserve(const Action *action, bool busy, json_t **receipt) {
+static int reserve(const Action *action, const App *app,
+                   bool busy, json_t **receipt) {
 
     const char *id = action->operationId;
     json_t *ops = json_object_get(saved, "operations");
@@ -189,16 +190,21 @@ static int reserve(const Action *action, bool busy, json_t **receipt) {
         return *receipt ? 200 : 503;
     }
 
+    /* Policy applies to new work. Keep existing receipts replayable. */
+    if (!app->updatePolicy.enabled) {
+        return 403;
+    }
+    if (app->updatePolicy.requireBackend) {
+        /* No authenticated trial confirmation is available yet. */
+        return 503;
+    }
     if (busy || pinned(action, ops)) {
         return 423;
     }
 
     target.space = action->space;
     target.name = action->name;
-    target.update.phase = UPDATE_STAGING;
-    strcpy(target.update.id, id);
-    strcpy(target.update.requested, action->tag);
-    strcpy(target.update.digest, action->digest);
+    update_init(&target.update, app, action);
     *receipt = update_json(&target);
 
     next = json_deep_copy(saved);
@@ -211,11 +217,12 @@ static int reserve(const Action *action, bool busy, json_t **receipt) {
     return persist(next) ? 202 : 503;
 }
 
-int state_store_accept(const Action *action, bool busy, json_t **receipt) {
+int state_store_accept(const Action *action, const App *app,
+                       bool busy, json_t **receipt) {
 
     int code = 0;
 
-    if (!action || !receipt || !action->space || !action->name ||
+    if (!action || !app || !receipt || !action->space || !action->name ||
         !update_id_valid(action->operationId) ||
         (*action->digest && !update_digest_valid(action->digest)) ||
         !installer_valid_tag(action->tag) ||
@@ -224,7 +231,7 @@ int state_store_accept(const Action *action, bool busy, json_t **receipt) {
     }
 
     pthread_mutex_lock(&lock);
-    code = reserve(action, busy, receipt);
+    code = reserve(action, app, busy, receipt);
     pthread_mutex_unlock(&lock);
     return code;
 }

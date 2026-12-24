@@ -21,7 +21,6 @@
 #include "usys_log.h"
 #include "usys_services.h"
 
-#define LOCAL_FAILURES 3
 #define LOCAL_GRACE_SEC 15
 
 struct ReadinessMonitor {
@@ -33,6 +32,7 @@ struct ReadinessMonitor {
     pthread_mutex_t mutex;
     pthread_cond_t condition;
     bool running;
+    bool rescan;
     bool enabled;
     bool bootEnabled;
     bool bootStarted;
@@ -107,6 +107,34 @@ static void app_set_pending(App *app,
                 reason);
 }
 
+/* Faster startup polls must not spend the runtime failure budget early. */
+static void local_update(App *app, LocalState local) {
+
+    time_t now = health_now();
+
+    app->localChecked = now;
+    if (!app->health.enabled) {
+        return;
+    }
+
+    app->localAlive = local == LOCAL_ALIVE;
+    if (local != LOCAL_UNREACHABLE) {
+        app->localMisses = 0;
+        return;
+    }
+
+    if (now - app->localStart < LOCAL_GRACE_SEC ||
+        app->localMisses >= app->health.failureThreshold) {
+        return;
+    }
+    if (app->localMisses && now - app->lastMiss < app->health.intervalSec) {
+        return;
+    }
+
+    app->lastMiss = now;
+    app->localMisses++;
+}
+
 static void app_update(ReadinessMonitor *monitor,
                        App *app,
                        const AppReadyResponse *result,
@@ -122,15 +150,10 @@ static void app_update(ReadinessMonitor *monitor,
         return;
     }
 
-    if (app->healthEnabled) {
-        app->localChecked = health_now();
-        app->localAlive = local == LOCAL_ALIVE;
-        if (local != LOCAL_UNREACHABLE) {
-            app->localMisses = 0;
-        } else if (app->localChecked - app->localStart >= LOCAL_GRACE_SEC &&
-                   app->localMisses < LOCAL_FAILURES) {
-            app->localMisses++;
-        }
+    local_update(app, local);
+    if (local == LOCAL_ALIVE &&
+        (!app->readinessRequired || (result->status == 200 && result->ready))) {
+        app->initialProbe = false;
     }
     if (!app->readinessRequired) {
         pthread_mutex_unlock(&monitor->mutex);
@@ -191,7 +214,7 @@ static void aggregate_boot(ReadinessMonitor *monitor) {
     reason = "ready";
     appReason[0] = '\0';
     pendingApp = NULL;
-    now = time(NULL);
+    now = health_now();
 
     pthread_mutex_lock(&monitor->mutex);
 
@@ -280,7 +303,7 @@ static void aggregate(ReadinessMonitor *monitor) {
     reason = "ready";
     appReason[0] = '\0';
     pendingApp = NULL;
-    now = time(NULL);
+    now = health_now();
 
     pthread_mutex_lock(&monitor->mutex);
 
@@ -351,19 +374,43 @@ static void aggregate(ReadinessMonitor *monitor) {
     pthread_mutex_unlock(&monitor->mutex);
 }
 
+/* Keep the normal startup cadence until a slow service first responds. */
+static int poll_interval(ReadinessMonitor *monitor, App *app) {
+
+    int normal = monitor->config->readyPollSec;
+    int interval = app->health.intervalSec;
+
+    if (!app->health.enabled) {
+        return normal;
+    }
+    if (interval > normal && app->initialProbe &&
+        health_now() - app->localStart < monitor->config->readyTimeoutSec) {
+        return normal;
+    }
+    return interval;
+}
+
 /* Poll outside the lock. A stop or restart invalidates this generation. */
-static void poll_one(ReadinessMonitor *monitor, App *app) {
+static time_t poll_one(ReadinessMonitor *monitor, App *app) {
 
     AppReadyResponse result = {0};
     uint32_t generation = 0;
     bool responded = false;
     LocalState local = LOCAL_UNKNOWN;
+    time_t checked = 0;
+    int interval = 0;
 
     pthread_mutex_lock(&monitor->mutex);
     generation = app->readinessGeneration;
+    checked = app->localChecked;
+    interval = poll_interval(monitor, app);
     pthread_mutex_unlock(&monitor->mutex);
     if (!generation) {
-        return;
+        return 0;
+    }
+
+    if (checked && health_now() - checked < interval) {
+        return checked + interval;
     }
 
     if (app->readinessRequired) {
@@ -373,7 +420,7 @@ static void poll_one(ReadinessMonitor *monitor, App *app) {
     /* A pending or degraded service can still be locally responsive. */
     if (responded) {
         local = LOCAL_ALIVE;
-    } else if (app->healthEnabled) {
+    } else if (app->health.enabled) {
         local = wc_app_local(monitor->config, app);
         if (result.status && local == LOCAL_UNREACHABLE) {
             local = LOCAL_UNKNOWN;
@@ -381,34 +428,41 @@ static void poll_one(ReadinessMonitor *monitor, App *app) {
     }
 
     app_update(monitor, app, &result, responded, local, generation, time(NULL));
+    return health_now() + interval;
 }
 
-static void poll_apps(ReadinessMonitor *monitor) {
+static time_t poll_apps(ReadinessMonitor *monitor) {
 
     Space *space = NULL;
     App *app = NULL;
     bool bootStarted = false;
+    time_t next = 0;
+    time_t due = 0;
 
     pthread_mutex_lock(&monitor->mutex);
     bootStarted = monitor->bootStarted;
+    monitor->rescan = false;
     pthread_mutex_unlock(&monitor->mutex);
 
     if (!bootStarted && !monitor->ctx->bootCompleted) {
-        return;
+        return 0;
     }
 
+    /* Launch signals can arrive before bootCompleted. A nonzero generation
+     * identifies an app the supervisor has already started.
+     */
     for (space = monitor->spaceList; space; space = space->next) {
-        if (!monitor->ctx->bootCompleted &&
-            strcmp(space->name, monitor->config->bootSpace)) {
-            continue;
-        }
-
         for (app = space->appList; app; app = app->next) {
-            if (app->readinessRequired || app->healthEnabled) {
-                poll_one(monitor, app);
+            if (!app->readinessRequired && !app->health.enabled) {
+                continue;
+            }
+            due = poll_one(monitor, app);
+            if (due && (!next || due < next)) {
+                next = due;
             }
         }
     }
+    return next;
 }
 
 static void poll_mesh(ReadinessMonitor *monitor) {
@@ -455,16 +509,17 @@ static void poll_mesh(ReadinessMonitor *monitor) {
     pthread_mutex_unlock(&monitor->mutex);
 }
 
-static bool wait_for_next_poll(ReadinessMonitor *monitor) {
+static bool wait_for_next_poll(ReadinessMonitor *monitor, time_t next) {
 
     struct timespec deadline = {0};
     bool running = false;
 
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_sec += monitor->config->readyPollSec;
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
+    deadline.tv_sec = next;
 
+    /* A generation may have changed while a probe was in flight. */
     pthread_mutex_lock(&monitor->mutex);
-    if (monitor->running) {
+    if (monitor->running && !monitor->rescan) {
         pthread_cond_timedwait(&monitor->condition,
                                &monitor->mutex,
                                &deadline);
@@ -477,18 +532,40 @@ static bool wait_for_next_poll(ReadinessMonitor *monitor) {
 
 static void *readiness_thread(void *arg) {
 
-    ReadinessMonitor *monitor = NULL;
-
-    monitor = (ReadinessMonitor *)arg;
+    ReadinessMonitor *monitor = arg;
+    time_t next = 0;
+    time_t meshDue = 0;
 
     do {
-        poll_apps(monitor);
+        next = poll_apps(monitor);
         aggregate_boot(monitor);
-        poll_mesh(monitor);
+        if (health_now() >= meshDue) {
+            poll_mesh(monitor);
+            meshDue = health_now() + monitor->config->readyPollSec;
+        }
+        if (!next || meshDue < next) {
+            next = meshDue;
+        }
         aggregate(monitor);
-    } while (wait_for_next_poll(monitor));
+    } while (wait_for_next_poll(monitor, next));
 
     return NULL;
+}
+
+static bool init_condition(ReadinessMonitor *monitor) {
+
+    pthread_condattr_t attr = {0};
+    int rc = 0;
+
+    if (pthread_condattr_init(&attr)) {
+        return false;
+    }
+    rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (!rc) {
+        rc = pthread_cond_init(&monitor->condition, &attr);
+    }
+    pthread_condattr_destroy(&attr);
+    return rc == 0;
 }
 
 ReadinessMonitor *readiness_start(Config *config,
@@ -539,8 +616,15 @@ ReadinessMonitor *readiness_start(Config *config,
         space = space->next;
     }
 
-    pthread_mutex_init(&monitor->mutex, NULL);
-    pthread_cond_init(&monitor->condition, NULL);
+    if (pthread_mutex_init(&monitor->mutex, NULL)) {
+        free(monitor);
+        return NULL;
+    }
+    if (!init_condition(monitor)) {
+        pthread_mutex_destroy(&monitor->mutex);
+        free(monitor);
+        return NULL;
+    }
 
     if (pthread_create(&monitor->thread,
                        NULL,
@@ -623,6 +707,7 @@ void readiness_boot_started(ReadinessMonitor *monitor) {
     pthread_mutex_lock(&monitor->mutex);
     monitor->bootStarted = true;
     monitor->bootDeadline = 0;
+    monitor->rescan = true;
     pthread_cond_signal(&monitor->condition);
     pthread_mutex_unlock(&monitor->mutex);
 }
@@ -635,6 +720,8 @@ void readiness_app_started(ReadinessMonitor *monitor, App *app) {
 
     pthread_mutex_lock(&monitor->mutex);
     app->readinessGeneration = app->generation;
+    monitor->rescan = true;
+    app->initialProbe = true;
     app->localStart = health_now();
     app->localChecked = 0;
     app->localAlive = false;
@@ -647,16 +734,17 @@ void readiness_app_started(ReadinessMonitor *monitor, App *app) {
     pthread_mutex_unlock(&monitor->mutex);
 }
 
-static bool local_fresh(ReadinessMonitor *monitor, App *app) {
+static bool local_fresh(App *app) {
 
     time_t age = health_now() - app->localChecked;
-    time_t limit = 3L * monitor->config->readyPollSec;
+    time_t limit = 3L * app->health.intervalSec;
 
     if (limit < 30) {
         limit = 30;
     }
 
-    return app->readinessGeneration && app->localChecked &&
+    return app->health.enabled && app->readinessGeneration &&
+           app->localChecked &&
            age >= 0 && age <= limit;
 }
 
@@ -668,7 +756,7 @@ bool readiness_local_alive(ReadinessMonitor *monitor, App *app, bool trial) {
         return false;
     }
     pthread_mutex_lock(&monitor->mutex);
-    alive = app->localAlive && local_fresh(monitor, app);
+    alive = app->localAlive && local_fresh(app);
     if (trial && app->readinessRequired &&
         app->readinessState != APP_READINESS_READY) {
         alive = false;
@@ -685,7 +773,8 @@ bool readiness_local_stalled(ReadinessMonitor *monitor, App *app) {
         return false;
     }
     pthread_mutex_lock(&monitor->mutex);
-    stalled = app->localMisses >= LOCAL_FAILURES && local_fresh(monitor, app);
+    stalled = app->localMisses >= app->health.failureThreshold &&
+              local_fresh(app);
     pthread_mutex_unlock(&monitor->mutex);
     return stalled;
 }
@@ -700,6 +789,7 @@ void readiness_app_exited(ReadinessMonitor *monitor, App *app) {
 
     pthread_mutex_lock(&monitor->mutex);
     app->readinessGeneration = 0;
+    app->localChecked = 0;
     app->localAlive = false;
     app->localMisses = 0;
     if (!app->readinessRequired) {
@@ -716,6 +806,7 @@ void readiness_app_exited(ReadinessMonitor *monitor, App *app) {
                 sizeof(app->readinessReason),
                 "application exited; restart pending");
     app->readinessRequestId[0] = '\0';
+    monitor->rescan = true;
     pthread_cond_signal(&monitor->condition);
     pthread_mutex_unlock(&monitor->mutex);
 }
@@ -727,6 +818,7 @@ json_t *readiness_status_json(ReadinessMonitor *monitor) {
     json_t *entry = NULL;
     Space *space = NULL;
     App *app = NULL;
+    time_t deadline = 0;
 
     root = json_object();
     apps = json_array();
@@ -760,11 +852,12 @@ json_t *readiness_status_json(ReadinessMonitor *monitor) {
     json_object_set_new(root,
                         "timeoutSec",
                         json_integer(monitor->config->readyTimeoutSec));
-    json_object_set_new(root,
-                        "deadline",
-                        monitor->readinessDeadline > 0 ?
-                        json_integer(monitor->readinessDeadline) :
-                        json_null());
+    /* The public deadline is a wall-clock timestamp. */
+    if (monitor->readinessDeadline) {
+        deadline = time(NULL) + (monitor->readinessDeadline - health_now());
+    }
+    json_object_set_new(root, "deadline",
+                        deadline ? json_integer(deadline) : json_null());
     space = monitor->spaceList;
     while (space) {
         app = space->appList;

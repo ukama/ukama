@@ -112,6 +112,11 @@ json_t* jserdes_status_json(Space *spaceList) {
             json_object_set_new(ja, "lastGoodTag",
                                 json_string(a->lastGoodTag ?
                                             a->lastGoodTag : ""));
+            json_object_set_new(ja, "policy", policy_json(a));
+            json_object_set_new(ja, "restartLimited",
+                                json_boolean(a->health.limitRestarts));
+            json_object_set_new(ja, "restartExhausted",
+                                json_boolean(a->restartExhausted));
             if (a->update.dirty) {
                 json_object_set_new(ja, "updateStatePending", json_true());
             } else if (a->update.phase != UPDATE_NONE) {
