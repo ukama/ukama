@@ -36,9 +36,7 @@ LIVE_PROC   ?= /proc
 A_DEVICE    ?= /dev/disk/by-partlabel/UKAMA_A
 A_UUID      ?= $(COM_A_UUID)
 NODE_ID_FILE ?= /ukama/nodeid
-PUBLIC_KEY  ?= /etc/ukama/recovery.pub
 LOCAL_DIR   ?= $(PREFIX)/share/ukama/recovery
-CA_FILE     ?=
 REBOOT      ?= /sbin/reboot
 OPENRC_RUN  ?= /sbin/openrc-run
 OPENRC_DIR  ?= /etc/init.d
@@ -59,7 +57,7 @@ DOWNLOAD_SEC  ?= 3600
 RESERVE_BYTES ?= 67108864
 
 PATHS = ROOT_DIR RUN_DIR DATA_DIR SYS_DIR A_DEVICE A_UUID REBOOT
-PATHS += NODE_ID_FILE PUBLIC_KEY LOCAL_DIR CA_FILE RELEASE_FILE
+PATHS += NODE_ID_FILE LOCAL_DIR RELEASE_FILE
 PATHS += MANIFEST_FILE APPS_DIR STATE_DIR LIVE_PROC
 LIMITS = INTERVAL_SEC POLL_SEC RETRY_SEC CONNECT_SEC DOWNLOAD_SEC RESERVE_BYTES
 
@@ -68,6 +66,7 @@ INCLUDES += $(addprefix -I,$(VENDOR_INC) $(PLATFORM_INC_SYS))
 LIBPATHS = $(addprefix -L,$(VENDOR_LIB) $(VENDOR_LIB64))
 WARNINGS = -Wall -Wextra -Wdeclaration-after-statement
 DEFINES = -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64
+DEFINES += -DUKAMA_DATA_DIR='"$(DATA_DIR)"'
 OBJECTS = build/main.o build/files.o build/request.o build/artifact.o
 OBJECTS += build/target.o build/app.o build/app_unpack.o build/repair.o
 OBJECTS += build/backend.o build/report.o

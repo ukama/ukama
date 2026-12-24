@@ -321,7 +321,7 @@ static int ws_parse_update(StarterContext *ctx, json_t *body, Action **out) {
     return HttpStatus_OK;
 }
 
-/* The authenticated poller uses the same validation and action queue. */
+/* The backend poller uses the same validation and action queue. */
 int web_service_update(StarterContext *ctx, json_t *body) {
 
     Action *action = NULL;

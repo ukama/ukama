@@ -13,8 +13,7 @@ pidfile="@RUN@/recovery.pid"
 
 if [ -r "@BACKEND_ENV@" ]; then
     . "@BACKEND_ENV@"
-    export UKAMA_BACKEND_URL UKAMA_BACKEND_CA
-    export UKAMA_BACKEND_CERT UKAMA_BACKEND_KEY
+    export UKAMA_BACKEND_URL
 fi
 
 depend() {

@@ -155,7 +155,7 @@ bool target_write(int source, const Repair *job) {
         return false;
     }
 
-    /* The signed artifact is a partition image, never a whole disk. */
+    /* The artifact is a partition image, never a whole disk. */
     if (!ioctl(fd, BLKROGET, &readonly) && !readonly &&
         !ioctl(fd, BLKGETSIZE64, &bytes) && bytes == job->size &&
         copy_image(source, fd, bytes) && !fsync(fd) &&

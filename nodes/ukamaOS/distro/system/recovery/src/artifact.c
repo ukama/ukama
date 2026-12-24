@@ -16,6 +16,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "backend.h"
 #include "recovery.h"
 
 #if REC_CONNECT_SEC < 1 || REC_DOWNLOAD_SEC < 1
@@ -134,22 +135,10 @@ static int waiting(void *arg, curl_off_t total, curl_off_t done,
     return 0;
 }
 
-static bool configure(CURL *curl, const Repair *job, Transfer *out) {
+static bool configure(CURL *curl, const Repair *job, Transfer *out,
+                      struct curl_slist **headers) {
 
-    if (*REC_CA_FILE && curl_easy_setopt(curl, CURLOPT_CAINFO, REC_CA_FILE)) {
-        return false;
-    }
-#if LIBCURL_VERSION_NUM >= 0x075500
-    if (curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https")) {
-#else
-    if (curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS)) {
-#endif
-        return false;
-    }
-    return !curl_easy_setopt(curl, CURLOPT_URL, job->url) &&
-           !curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) &&
-           !curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) &&
-           !curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) &&
+    return backend_artifact(curl, job->url, job->sha256, headers) &&
            !curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L) &&
            !curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT,
                              (long)REC_CONNECT_SEC) &&
@@ -168,6 +157,7 @@ static bool download(int fd, const Repair *job) {
 
     Transfer transfer = {.fd = fd, .left = job->size};
     CURL *curl = curl_easy_init();
+    struct curl_slist *headers = NULL;
     CURLcode result = CURLE_FAILED_INIT;
     long status = 0;
 
@@ -175,14 +165,16 @@ static bool download(int fd, const Repair *job) {
         errno = ENOMEM;
         return false;
     }
-    if (!configure(curl, job, &transfer)) {
+    if (!configure(curl, job, &transfer, &headers)) {
         curl_easy_cleanup(curl);
+        curl_slist_free_all(headers);
         errno = EINVAL;
         return false;
     }
     result = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
 
     if (transfer.error) {
         errno = transfer.error;

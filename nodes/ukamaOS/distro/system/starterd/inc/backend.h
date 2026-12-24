@@ -10,15 +10,18 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <curl/curl.h>
 #include <jansson.h>
 
 typedef struct {
     char data[16385];
     size_t size;
-    char signature[129];
 } BackendReply;
 
 bool backend_enabled(void);
+bool backend_artifact_url(const char *url, const char *digest);
+bool backend_artifact(CURL *curl, const char *url, const char *digest,
+                      struct curl_slist **headers);
 int backend_call(const char *path, json_t *body, BackendReply *reply);
 bool backend_repair(json_t *receipt, const char *phase, const char *reason);
 bool backend_post(const char *path, json_t *body);

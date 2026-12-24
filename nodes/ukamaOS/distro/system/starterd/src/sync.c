@@ -17,7 +17,7 @@
 typedef struct {
     char id[UPDATE_ID_SIZE];
     char nonce[UPDATE_ID_SIZE];
-    char challenge[129];
+    char challenge[UPDATE_ID_SIZE];
     bool verified;
 } Probe;
 
@@ -58,12 +58,13 @@ bool sync_challenge(json_t *body) {
     bool accepted = false;
 
     if (json_unpack(body, "{s:s,s:s!}", "operationId", &id,
-                    "challenge", &value) || !*id || strlen(value) != 128 ||
-        strspn(value, "0123456789abcdef") != 128) {
+                    "challenge", &value) || !*id || strlen(value) != 32 ||
+        strspn(value, "0123456789abcdef") != 32) {
         return false;
     }
     pthread_mutex_lock(&lock);
-    if (!strcmp(probe.id, id) && !probe.verified) {
+    if (!strcmp(probe.id, id) && !strcmp(probe.nonce, value) &&
+        !probe.verified) {
         strcpy(probe.challenge, value);
         accepted = true;
     }
