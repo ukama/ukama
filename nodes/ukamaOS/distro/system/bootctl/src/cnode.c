@@ -25,12 +25,6 @@ static bool absent(int dir, const char *name) {
     return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
 }
 
-bool cnode_empty(int dir) {
-
-    return absent(dir, pending) && absent(dir, slots[0]) &&
-           absent(dir, slots[1]);
-}
-
 static bool read_slot(int dir, const char *name, BootState *state) {
 
     char data[RECORD_SIZE + 1] = {0};
@@ -116,7 +110,8 @@ static bool publish(int dir, const char *name, const BootState *state) {
     char data[RECORD_SIZE] = {0};
     int size = record_encode(state, data);
     int fd = -1;
-    bool ok = false;
+    ssize_t written = 0;
+    int error = 0;
 
     if (size <= 0) {
         errno = EINVAL;
@@ -127,12 +122,88 @@ static bool publish(int dir, const char *name, const BootState *state) {
         return false;
     }
 
-    ok = !fsync(dir) && write(fd, data, size) == size && !fsync(fd);
-    if (close(fd) || !ok) {
-        return false;
+    if (fsync(dir)) {
+        error = errno;
+    } else {
+        written = write(fd, data, size);
+        if (written != size) {
+            error = written < 0 ? errno : EIO;
+        } else if (fsync(fd)) {
+            error = errno;
+        }
+    }
+    if (close(fd) && !error) {
+        error = errno;
     }
 
-    return !renameat(dir, pending, dir, name) && !fsync(dir);
+    if (!error && !renameat(dir, pending, dir, name)) {
+        /* The rename is visible. Never roll it back on a sync error. */
+        return !fsync(dir);
+    }
+
+    if (!error) {
+        error = errno;
+    }
+    if (!unlinkat(dir, pending, 0)) {
+        fsync(dir);
+    }
+    errno = error;
+    return false;
+}
+
+/* Only factory init may resume an interrupted generation-one write.
+ * A partial pending record must be a prefix of this exact request.
+ */
+static bool clear_initial(int dir, const BootState *state) {
+
+    int flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC;
+    char expected[RECORD_SIZE] = {0};
+    char data[RECORD_SIZE] = {0};
+    struct stat st = {0};
+    int size = record_encode(state, expected);
+    int fd = -1;
+    ssize_t n = 0;
+    bool match = false;
+
+    fd = openat(dir, pending, flags);
+    if (fd < 0) {
+        return errno == ENOENT;
+    }
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+        st.st_uid == geteuid() && (st.st_mode & 07777) == 0600 &&
+        size > 0 && st.st_size >= 0 && st.st_size <= size) {
+        n = read(fd, data, sizeof(data));
+        match = n == st.st_size && !memcmp(data, expected, n);
+    }
+    close(fd);
+    if (!match) {
+        errno = EEXIST;
+        return false;
+    }
+    return !unlinkat(dir, pending, 0) && !fsync(dir);
+}
+
+bool cnode_init(int dir, const BootState *state) {
+
+    BootState even = {0};
+    bool fresh = absent(dir, slots[0]);
+
+    if (state->generation != 1 || state->mode != BOOT_READY ||
+        !absent(dir, slots[1])) {
+        errno = EEXIST;
+        return false;
+    }
+    if (!fresh && (!read_slot(dir, slots[0], &even) || !same(&even, state))) {
+        errno = EEXIST;
+        return false;
+    }
+    if (!clear_initial(dir, state)) {
+        return false;
+    }
+    if (fresh && !publish(dir, slots[0], state)) {
+        return false;
+    }
+    return cnode_save(dir, state);
 }
 
 bool cnode_save(int dir, const BootState *state) {
@@ -140,9 +211,6 @@ bool cnode_save(int dir, const BootState *state) {
     BootState check = {0};
     unsigned slot = state->generation & 1;
 
-    if (state->generation == 1 && !publish(dir, slots[0], state)) {
-        return false;
-    }
     if (!publish(dir, slots[slot], state)) {
         return false;
     }

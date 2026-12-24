@@ -40,7 +40,7 @@ const char *boot_mode(BootMode mode);
 int record_encode(const BootState *state, char *out);
 bool record_decode(const char *buf, ssize_t length, BootState *state);
 
-bool cnode_empty(int dir);
+bool cnode_init(int dir, const BootState *state);
 bool cnode_load(int dir, BootState *state);
 bool cnode_save(int dir, const BootState *state);
 

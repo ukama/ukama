@@ -107,7 +107,6 @@ int bootctl_init(const char *release) {
 
     Board board = {0};
     BootState state = {0};
-    bool empty = false;
     bool ok = false;
 
     if (!boot_token(state.release, sizeof(state.release), release)) {
@@ -122,12 +121,7 @@ int bootctl_init(const char *release) {
         return finish(&board, false);
     }
 
-    if (board.cnode) {
-        empty = cnode_empty(board.dir);
-    } else {
-        empty = env_empty(&board);
-    }
-    if (!empty) {
+    if (!board.cnode && !env_empty(&board)) {
         errno = EEXIST;
         return finish(&board, false);
     }
@@ -136,7 +130,12 @@ int bootctl_init(const char *release) {
     state.tries = BOOT_ATTEMPTS;
     strcpy(state.bootId, "-");
     strcpy(state.reason, "-");
-    ok = save(&board, &state);
+    if (board.cnode) {
+        state.generation = 1;
+        ok = cnode_init(board.dir, &state);
+    } else {
+        ok = save(&board, &state);
+    }
     return finish(&board, ok);
 }
 
