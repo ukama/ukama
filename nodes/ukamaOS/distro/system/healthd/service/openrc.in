@@ -1,0 +1,26 @@
+#!@OPENRC@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
+description="Ukama local health supervisor"
+command="@SBINDIR@/healthd"
+command_args="@ROOT@ --@MODE@"
+command_background=yes
+pidfile="@RUN@/healthd.pid"
+
+depend() {
+    after localmount
+    before @SERVICE@
+}
+
+start_pre() {
+    if [ "@MODE@" = active ] && [ "@BOARD@" != cnode ]; then
+        if ! "@BOOTCTL@" adopt; then
+            ewarn "Unable to adopt boot state, A cannot be confirmed"
+        fi
+    fi
+    return 0
+}
