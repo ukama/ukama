@@ -58,6 +58,10 @@ static int recovery(Health *health, Monitor *state, const char *reason) {
     bool confirmed = health->platform.boot.mode == BOOT_CONFIRMED;
 
     fprintf(stderr, "healthd: requesting B (%s)\n", reason);
+    /* A trial already has zero tries. Keep its failure visible to B. */
+    if (health->platform.boot.mode == BOOT_TRIAL) {
+        return reboot_board(health);
+    }
     while (control(health, REQUEST_B, reason)) {
         fprintf(stderr, "healthd: cannot verify B, deferring reboot\n");
         /* A failed write cannot extend an unconfirmed boot forever. */

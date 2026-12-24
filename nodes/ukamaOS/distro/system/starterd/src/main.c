@@ -17,6 +17,7 @@
 #include "config.h"
 #include "manifest.h"
 #include "state_store.h"
+#include "sync.h"
 #include "actions.h"
 #include "supervisor.h"
 #include "network.h"
@@ -193,6 +194,7 @@ int main(int argc, char **argv) {
                   config.httpAddr, config.httpPort);
 
     while (!gTerminate && !ctx.switchRequested) {
+        sync_poll(&ctx);
         sleep(1);
     }
 

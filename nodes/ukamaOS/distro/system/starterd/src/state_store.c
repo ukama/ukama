@@ -18,6 +18,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "backend.h"
+#include "bootctl.h"
 #include "installer.h"
 #include "state_store.h"
 #include "usys_log.h"
@@ -84,44 +86,50 @@ static bool write_all(int fd, const char *data) {
     return fsync(fd) == 0;
 }
 
-/* Take ownership of next even on failure. Never truncate the last record. */
-static bool persist(json_t *next) {
+static bool write_record(int dir, const char *name, const char *temp,
+                         json_t *object) {
 
     int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
     int fd = -1;
-    char *data = json_dumps(next, JSON_COMPACT);
+    char *data = json_dumps(object, JSON_COMPACT);
     bool ok = false;
 
     if (!data || strlen(data) > MAX_STATE_BYTES ||
-        (unlinkat(directory, STATE_TEMP, 0) && errno != ENOENT)) {
+        (unlinkat(dir, temp, 0) && errno != ENOENT)) {
         goto done;
     }
 
-    fd = openat(directory, STATE_TEMP, flags, 0600);
+    fd = openat(dir, temp, flags, 0600);
     if (fd < 0) {
         goto done;
     }
     ok = write_all(fd, data);
     if (close(fd) || !ok ||
-        renameat(directory, STATE_TEMP, directory, STATE_FILE)) {
-        unlinkat(directory, STATE_TEMP, 0);
+        renameat(dir, temp, dir, name)) {
+        unlinkat(dir, temp, 0);
         ok = false;
         goto done;
     }
 
-    ok = fsync(directory) == 0;
+    ok = fsync(dir) == 0;
+
+done:
+    free(data);
+    return ok;
+}
+
+/* Take ownership of next even on failure. Never truncate the last record. */
+static bool persist(json_t *next) {
+
+    bool ok = write_record(directory, STATE_FILE, STATE_TEMP, next);
+
     if (ok) {
         json_decref(saved);
         saved = next;
-        next = NULL;
-    }
-
-done:
-    if (!ok) {
+    } else {
+        json_decref(next);
         usys_log_error("state: unable to persist update state");
     }
-    free(data);
-    json_decref(next);
     return ok;
 }
 
@@ -150,6 +158,102 @@ json_t *state_store_get(const char *id) {
     }
     pthread_mutex_unlock(&lock);
     return copy;
+}
+
+/* Report final decisions only. Rotate past unrelated legacy receipts. */
+json_t *state_store_pending(void) {
+
+    static size_t cursor = 0;
+    const char *key = NULL;
+    json_t *ops = NULL;
+    json_t *row = NULL;
+    json_t *first = NULL;
+    json_t *copy = NULL;
+    size_t index = 0;
+
+    pthread_mutex_lock(&lock);
+    ops = json_object_get(saved, "operations");
+    json_object_foreach(ops, key, row) {
+        if (!json_is_true(json_object_get(row, "reportPending")) ||
+            !(matches(row, "phase", "completed") ||
+              matches(row, "phase", "rolledBack") ||
+              matches(row, "phase", "rollbackFailed") ||
+              matches(row, "phase", "failed") ||
+              matches(row, "phase", "rejected"))) {
+            continue;
+        }
+        if (!first) {
+            first = row;
+        }
+        if (index++ >= cursor) {
+            copy = json_deep_copy(row);
+            break;
+        }
+    }
+    if (!copy && first) {
+        copy = json_deep_copy(first);
+        index = 1;
+    }
+    cursor = index;
+    pthread_mutex_unlock(&lock);
+    return copy;
+}
+
+void state_store_ack(json_t *receipt) {
+
+    const char *id = json_string_value(json_object_get(receipt, "operationId"));
+    json_t *next = NULL;
+    json_t *row = NULL;
+
+    if (!update_id_valid(id)) {
+        return;
+    }
+    pthread_mutex_lock(&lock);
+    next = json_deep_copy(saved);
+    row = json_object_get(json_object_get(next, "operations"), id);
+    if (row && json_equal(row, receipt) &&
+        !json_object_set_new(row, "reportPending", json_false())) {
+        persist(next);
+    } else {
+        json_decref(next);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+/* Persist pre-admission denials as well. A busy node retries instead. */
+void state_store_reject(json_t *command, int code) {
+
+    const char *id = NULL;
+    const char *name = NULL;
+    const char *tag = NULL;
+    const char *sha = NULL;
+    char reason[32] = {0};
+    json_t *record = NULL;
+    json_t *next = NULL;
+    json_t *ops = NULL;
+
+    if (json_unpack(command, "{s:s,s:s,s:s,s:s}", "operationId", &id,
+                    "name", &name, "tag", &tag, "sha256", &sha)) {
+        return;
+    }
+    snprintf(reason, sizeof(reason), "admission-%d", code);
+    record = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:b}",
+                       "operationId", id, "name", name, "requestedTag", tag,
+                       "sha256", sha, "phase", "rejected", "result", "failed",
+                       "reason", reason, "reportPending", 1);
+    if (!record) {
+        return;
+    }
+    pthread_mutex_lock(&lock);
+    next = json_deep_copy(saved);
+    ops = json_object_get(next, "operations");
+    if (ops && !json_object_get(ops, id) && !json_object_set(ops, id, record)) {
+        persist(next);
+    } else {
+        json_decref(next);
+    }
+    pthread_mutex_unlock(&lock);
+    json_decref(record);
 }
 
 /* Keep the predecessor pinned through the observation period. */
@@ -195,8 +299,7 @@ static int reserve(const Action *action, const App *app,
     if (!app->updatePolicy.enabled) {
         return 403;
     }
-    if (app->updatePolicy.requireBackend) {
-        /* No authenticated trial confirmation is available yet. */
+    if (app->updatePolicy.requireBackend && !backend_enabled()) {
         return 503;
     }
     if (busy || pinned(action, ops)) {
@@ -247,6 +350,7 @@ static bool app_key(App *app, char *key, size_t size) {
 static bool save_app(json_t *apps, json_t *ops, App *app) {
 
     Update *u = &app->update;
+    json_t *last = json_object_get(ops, u->id);
     const char *tag = app->tag;
     const char *good = app->lastGoodTag;
     char key[512] = {0};
@@ -268,6 +372,14 @@ static bool save_app(json_t *apps, json_t *ops, App *app) {
         return false;
     }
 
+    /* A later health snapshot must not reopen an acknowledged operation. */
+    if (last && json_is_false(json_object_get(last, "reportPending")) &&
+        (matches(last, "phase", "completed") ||
+         matches(last, "phase", "rolledBack") ||
+         matches(last, "phase", "rollbackFailed") ||
+         matches(last, "phase", "failed"))) {
+        return true;
+    }
     if (u->phase != UPDATE_NONE &&
         json_object_set_new(ops, u->id, update_json(app))) {
         return false;
@@ -407,6 +519,66 @@ static json_t *read_record(int dir, const char *name, size_t limit) {
     free(data);
     fclose(file);
     return object;
+}
+
+/* Only healthd confirms a trial. Record that decision locally before
+ * contacting the backend, including after an offline normal reboot.
+ */
+bool state_store_confirm(void) {
+
+    const char *path = getenv("STARTERD_RECOVERY_DIR");
+    BootState boot = {0};
+    struct stat st = {0};
+    char file[48] = {0};
+    char temp[56] = {0};
+    const char *reason = NULL;
+    json_t *record = NULL;
+    int dir = -1;
+    bool ok = false;
+
+    if (!path || *path != '/' || bootctl_status(&boot) ||
+        boot.current != 'A' || boot.mode != BOOT_CONFIRMED ||
+        !boot.repair || boot.repair > INT64_MAX) {
+        return false;
+    }
+    dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0) {
+        return false;
+    }
+    if (fstat(dir, &st) || st.st_uid != geteuid() || (st.st_mode & 0022)) {
+        goto done;
+    }
+    snprintf(file, sizeof(file), "repair-%" PRIu64 ".json", boot.repair);
+    snprintf(temp, sizeof(temp), ".%s.new", file);
+    record = read_record(dir, file, 16384);
+    if (!record || !matches(record, "board", boot.board) ||
+        !matches(record, "release", boot.release) ||
+        json_integer_value(json_object_get(record, "repairId")) !=
+        (json_int_t)boot.repair) {
+        goto done;
+    }
+    if (matches(record, "phase", "prepared") ||
+        matches(record, "phase", "trial-armed")) {
+        if (json_object_set_new(record, "phase", json_string("confirmed")) ||
+            json_object_set_new(record, "reportPending", json_true()) ||
+            !write_record(dir, file, temp, record)) {
+            goto done;
+        }
+    }
+    if (!matches(record, "phase", "confirmed") ||
+        !json_is_true(json_object_get(record, "reportPending"))) {
+        goto done;
+    }
+    reason = json_string_value(json_object_get(record, "reason"));
+    if (backend_repair(record, "confirmed", reason) &&
+        !json_object_set_new(record, "reportPending", json_false())) {
+        ok = write_record(dir, file, temp, record);
+    }
+
+done:
+    json_decref(record);
+    close(dir);
+    return ok;
 }
 
 /* The independent receipt on DATA prevents a lost app marker in A

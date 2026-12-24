@@ -16,6 +16,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "backend.h"
 #include "recovery.h"
 
 /* Never create a replacement DATA directory on the active filesystem. */
@@ -113,6 +114,9 @@ static bool record_phase(int data, const char *file, json_t *record,
     }
     if (!strcmp(phase, "artifact-unavailable")) {
         old = read_json(data, file, 16384);
+        if (old && json_is_false(json_object_get(old, "reportPending"))) {
+            json_object_set_new(old, "reportPending", json_true());
+        }
         same = old && json_equal(old, record);
         json_decref(old);
     }
@@ -122,7 +126,8 @@ static bool record_phase(int data, const char *file, json_t *record,
 /* A crash may interrupt a repair. A completed trial consumes the ID in
  * bootctl. A failed installation stays in B until a new action or boot.
  */
-static bool can_resume(int data, const char *file, json_t *record) {
+static bool can_resume(int data, const char *file, json_t *record,
+                       bool remote) {
 
     json_t *old = read_json(data, file, 16384);
     const char *phase = NULL;
@@ -133,11 +138,16 @@ static bool can_resume(int data, const char *file, json_t *record) {
     }
     phase = json_string_value(json_object_get(old, "phase"));
     if (!phase || !strcmp(phase, "trial-armed") ||
-        (!strcmp(phase, "failed") &&
-         json_equal(json_object_get(old, "bootId"),
-                    json_object_get(record, "bootId")))) {
+        !strcmp(phase, "trial-failed") || !strcmp(phase, "confirmed")) {
         goto done;
     }
+    if (!strcmp(phase, "failed")) {
+        if (remote || json_equal(json_object_get(old, "bootId"),
+                                 json_object_get(record, "bootId"))) {
+            goto done;
+        }
+    }
+    json_object_set_new(old, "reportPending", json_true());
     json_object_del(old, "phase");
     json_object_set(old, "bootId", json_object_get(record, "bootId"));
     json_object_set(old, "reason", json_object_get(record, "reason"));
@@ -166,7 +176,7 @@ static Result execute(int dir, int data, BootState *boot, const Repair *job) {
     int source = -1;
 
     snprintf(file, sizeof(file), "repair-%" PRIu64 ".json", job->id);
-    if (!record || !can_resume(data, file, record)) {
+    if (!record || !can_resume(data, file, record, job->remote)) {
         result = REJECTED;
         goto done;
     }
@@ -268,10 +278,12 @@ static int request_dir(int data) {
     return local;
 }
 
-Result repair_step(BootState *boot, uint64_t *id) {
+Result repair_step(BootState *boot, uint64_t *id, bool run, bool poll) {
 
     Repair job = {0};
     Result result = WAITING;
+    bool ready = false;
+    bool enabled = run && backend_enabled();
     int data = -1;
     int dir = -1;
 
@@ -286,6 +298,9 @@ Result repair_step(BootState *boot, uint64_t *id) {
     if (boot->mode == BOOT_ARMED) {
         *id = boot->repair;
         result = pending(data, boot) ? TRIAL_PENDING : UNAVAILABLE;
+        if (poll && result == TRIAL_PENDING) {
+            report_pending(data, boot);
+        }
         close(data);
         return result;
     }
@@ -293,16 +308,29 @@ Result repair_step(BootState *boot, uint64_t *id) {
         close(data);
         return UNAVAILABLE;
     }
+    if (run) {
+        report_trial(data, boot);
+    }
     dir = request_dir(data);
     if (dir >= 0) {
-        if (request_load(dir, boot, &job)) {
-            *id = job.id;
-            result = execute(dir, data, boot, &job);
-        } else {
+        ready = request_load(dir, boot, &job);
+        if (!ready) {
+            json_decref(job.request);
+            memset(&job, 0, sizeof(job));
             result = REJECTED;
         }
     } else if (errno != ENOENT) {
         result = UNAVAILABLE;
+    }
+    if (enabled && request_remote(data, boot, poll, &job)) {
+        ready = true;
+    }
+    if (ready) {
+        *id = job.id;
+        result = execute(job.remote ? data : dir, data, boot, &job);
+    }
+    if (poll || (enabled && result == TRIAL_ARMED)) {
+        report_pending(data, boot);
     }
 
     json_decref(job.request);

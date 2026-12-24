@@ -11,6 +11,12 @@ command_args="run"
 command_background=yes
 pidfile="@RUN@/recovery.pid"
 
+if [ -r "@BACKEND_ENV@" ]; then
+    . "@BACKEND_ENV@"
+    export UKAMA_BACKEND_URL UKAMA_BACKEND_CA
+    export UKAMA_BACKEND_CERT UKAMA_BACKEND_KEY
+fi
+
 depend() {
     want healthd
     after localmount healthd

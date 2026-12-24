@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "backend.h"
 #include "recovery.h"
 
 #define REQUEST_LIMIT 8192
@@ -131,14 +133,10 @@ static bool decode(json_t *object, const BootState *boot, Repair *job) {
     return matches(job, boot);
 }
 
-bool request_load(int dir, const BootState *boot, Repair *job) {
+static bool verify(const BootState *boot, Repair *job, const void *data,
+                   size_t size, const unsigned char *signature) {
 
-    unsigned char data[REQUEST_LIMIT] = {0};
-    unsigned char signature[64] = {0};
-    size_t size = load(dir, "request.json", data, sizeof(data));
-
-    if (!size || load(dir, "request.sig", signature, sizeof(signature)) !=
-        sizeof(signature) || !authorized(data, size, signature)) {
+    if (!size || size > REQUEST_LIMIT || !authorized(data, size, signature)) {
         errno = EACCES;
         return false;
     }
@@ -154,4 +152,106 @@ bool request_load(int dir, const BootState *boot, Repair *job) {
         return false;
     }
     return true;
+}
+
+bool request_load(int dir, const BootState *boot, Repair *job) {
+
+    unsigned char data[REQUEST_LIMIT] = {0};
+    unsigned char signature[64] = {0};
+    size_t size = load(dir, "request.json", data, sizeof(data));
+
+    if (load(dir, "request.sig", signature, sizeof(signature)) !=
+        sizeof(signature)) {
+        errno = EACCES;
+        return false;
+    }
+    return verify(boot, job, data, size, signature);
+}
+
+/* Keep the signed bytes intact. Serializing the decoded job changes them. */
+static bool signed_job(const BootState *boot, Repair *job,
+                       const char *data, const char *hex) {
+
+    const char *digits = "0123456789abcdef";
+    unsigned char signature[64] = {0};
+    size_t i = 0;
+    int high = 0;
+    int low = 0;
+
+    if (strlen(hex) != 128 || strspn(hex, digits) != 128) {
+        return false;
+    }
+    for (i = 0; i < sizeof(signature); i++) {
+        high = strchr(digits, hex[2 * i]) - digits;
+        low = strchr(digits, hex[2 * i + 1]) - digits;
+        signature[i] = (high << 4) | low;
+    }
+    return verify(boot, job, data, strlen(data), signature);
+}
+
+static bool download_job(int data, const BootState *boot, Repair *job) {
+
+    char path[128] = {0};
+    BackendReply reply = {0};
+    Repair next = {0};
+    json_t *cache = NULL;
+    int status = 0;
+    int n = 0;
+
+    n = snprintf(path, sizeof(path), "/v1/repairs/next?board=%s&after=%"
+                 PRIu64, boot->board, boot->repair);
+    if (n <= 0 || (size_t)n >= sizeof(path)) {
+        return false;
+    }
+
+    health_progress();
+    status = backend_call(path, NULL, &reply);
+    health_progress();
+    if (status != 200 || !reply.size || reply.size > REQUEST_LIMIT ||
+        strlen(reply.data) != reply.size ||
+        !signed_job(boot, &next, reply.data, reply.signature) ||
+        next.id <= job->id) {
+        json_decref(next.request);
+        return false;
+    }
+
+    /* Publish the body and signature together, apart from local requests. */
+    cache = json_pack("{s:s,s:s}", "body", reply.data,
+                      "signature", reply.signature);
+    if (!cache || !write_json(data, "remote.json", cache)) {
+        json_decref(cache);
+        json_decref(next.request);
+        return false;
+    }
+    json_decref(cache);
+    json_decref(job->request);
+    *job = next;
+    job->remote = true;
+    return true;
+}
+
+/* A new remote command can supersede a failed local repair. After an
+ * interruption, a cached command must pass every check again.
+ */
+bool request_remote(int data, const BootState *boot, bool poll, Repair *job) {
+
+    json_t *cache = read_json(data, "remote.json", 2 * REQUEST_LIMIT + 256);
+    Repair saved = {0};
+    const char *body = NULL;
+    const char *signature = NULL;
+
+    if (cache && !json_unpack(cache, "{s:s,s:s!}", "body", &body,
+                              "signature", &signature) &&
+        signed_job(boot, &saved, body, signature) && saved.id > job->id) {
+        json_decref(job->request);
+        *job = saved;
+        job->remote = true;
+    } else {
+        json_decref(saved.request);
+    }
+    json_decref(cache);
+    if (poll) {
+        download_job(data, boot, job);
+    }
+    return job->remote;
 }

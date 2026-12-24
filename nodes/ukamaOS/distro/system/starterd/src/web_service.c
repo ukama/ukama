@@ -26,6 +26,7 @@
 #include "readiness.h"
 #include "installer.h"
 #include "state_store.h"
+#include "sync.h"
 
 static int ws_reply_text(struct _u_response *resp,
                          int status,
@@ -320,6 +321,24 @@ static int ws_parse_update(StarterContext *ctx, json_t *body, Action **out) {
     return HttpStatus_OK;
 }
 
+/* The authenticated poller uses the same validation and action queue. */
+int web_service_update(StarterContext *ctx, json_t *body) {
+
+    Action *action = NULL;
+    json_t *receipt = NULL;
+    int status = ws_parse_update(ctx, body, &action);
+
+    if (status != HttpStatus_OK) {
+        return status;
+    }
+    status = supervisor_update(ctx->supervisor, action, &receipt);
+    if (status != HttpStatus_Accepted) {
+        action_free(action);
+    }
+    json_decref(receipt);
+    return status;
+}
+
 static int ws_update_cb(const struct _u_request *req,
                         struct _u_response *resp,
                         void *userData) {
@@ -337,6 +356,11 @@ static int ws_update_cb(const struct _u_request *req,
     }
 
     body = ws_load_json_body(req);
+    if (backend_enabled()) {
+        status = sync_challenge(body) ? HttpStatus_OK : 403;
+        json_decref(body);
+        return ws_reply_text(resp, status, HttpStatusStr(status));
+    }
     status = ws_parse_update(ctx, body, &action);
     json_decref(body);
     if (status != HttpStatus_OK) {

@@ -67,10 +67,11 @@ bool update_busy(const App *app) {
 
 static const char *outcome(const Update *update) {
 
-    if (update->committed) {
+    if (update->phase == UPDATE_COMPLETED && update->committed) {
         return "success";
     }
-    if (update->phase == UPDATE_STAGING || update->phase == UPDATE_TRIAL) {
+    if (update->phase == UPDATE_STAGING || update->phase == UPDATE_TRIAL ||
+        update->phase == UPDATE_OBSERVING || update->phase == UPDATE_ROLLBACK) {
         return "pending";
     }
     return "failed";
@@ -82,8 +83,9 @@ json_t *update_json(const App *app) {
     const char *result = outcome(u);
     const char *committed = u->previous;
     const char *active = "";
-    bool report = u->phase != UPDATE_ROLLBACK &&
-                  strcmp(result, "pending") != 0;
+    bool report = strcmp(result, "pending") != 0;
+    bool accepted = u->committed && u->phase != UPDATE_ROLLED_BACK &&
+                     u->phase != UPDATE_ROLLBACK_FAILED;
 
     if (app->pid > 0 && app->tag) {
         active = app->tag;
@@ -92,7 +94,7 @@ json_t *update_json(const App *app) {
         active = u->previous;
     }
 
-    if (u->committed) {
+    if (accepted) {
         committed = u->candidate;
     }
 
@@ -109,7 +111,7 @@ json_t *update_json(const App *app) {
                      "result", result,
                      "reason", u->reason,
                      "committedTag", committed,
-                     "committed", u->committed,
+                     "committed", accepted,
                      "activeTag", active,
                      "attempts", (int)u->attempts,
                      "started", (json_int_t)u->started,

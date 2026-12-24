@@ -17,6 +17,7 @@
 #include "lifecycle_guard.h"
 #include "readiness.h"
 #include "state_store.h"
+#include "sync.h"
 #include "supervisor.h"
 #include "update.h"
 #include "usys_log.h"
@@ -213,6 +214,7 @@ static void rollback(StarterContext *ctx, App *app, const char *reason) {
     Update *u = &app->update;
 
     ctx->updateInProgress = true;
+    sync_end(u->id);
     u->phase = UPDATE_ROLLBACK;
     u->restoring = false;
     u->deadline = 0;
@@ -481,6 +483,10 @@ static void verify(StarterContext *ctx, App *app) {
         return;
     }
     if (u->phase == UPDATE_TRIAL) {
+        if (app->updatePolicy.requireBackend && !sync_verified(u->id)) {
+            return;
+        }
+        sync_end(u->id);
         commit(ctx, app);
     } else {
         finish(ctx, app, UPDATE_ROLLED_BACK, NULL);

@@ -19,9 +19,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "backend.h"
 #include "recovery.h"
 
-#if REC_INTERVAL_SEC < 1 || REC_RETRY_SEC < 1
+#if REC_INTERVAL_SEC < 1 || REC_RETRY_SEC < 1 || REC_POLL_SEC < 1
 #error Recovery intervals must be positive
 #endif
 
@@ -152,12 +153,18 @@ static int work(int live, bool once) {
     json_t *state = NULL;
     uint64_t id = 0;
     time_t next = 0;
+    time_t check = 0;
+    bool poll = false;
     bool rebooted = false;
 
     while (!stopping) {
         health_progress();
         if (seconds() >= next) {
-            result = repair_step(&boot, &id);
+            poll = !once && backend_enabled() && seconds() >= check;
+            result = repair_step(&boot, &id, !once, poll);
+            if (poll) {
+                check = seconds() + REC_POLL_SEC;
+            }
             state = snapshot(&boot, states[result], id);
             if (!state || !write_json(live, "status.json", state)) {
                 fprintf(stderr, "recovery: cannot publish status\n");

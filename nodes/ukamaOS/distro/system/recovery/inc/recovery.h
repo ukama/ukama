@@ -33,6 +33,7 @@ typedef struct {
     uint64_t id;
     uint64_t size;
     json_t *request;
+    bool remote;
 } Repair;
 
 int open_dir(int root, const char *path);
@@ -46,6 +47,10 @@ bool read_bytes(int fd, void *data, size_t size);
 void health_progress(void);
 
 bool request_load(int dir, const BootState *boot, Repair *job);
+bool request_remote(int data, const BootState *boot, bool poll, Repair *job);
+void report_trial(int data, const BootState *boot);
+void report_pending(int data, const BootState *boot);
+
 int artifact_open(int dir, int data, const Repair *job);
 bool verify_digest(int fd, const Repair *job);
 
@@ -64,4 +69,4 @@ typedef enum {
     TRIAL_PENDING
 } Result;
 
-Result repair_step(BootState *boot, uint64_t *id);
+Result repair_step(BootState *boot, uint64_t *id, bool run, bool poll);

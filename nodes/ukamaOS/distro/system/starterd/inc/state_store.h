@@ -13,8 +13,12 @@
 #include "space.h"
 #include "actions.h"
 
-/* 202 reserves the operation, 200 replays an existing receipt. */
+json_t *state_store_pending(void);
+void state_store_ack(json_t *receipt);
+void state_store_reject(json_t *command, int code);
+bool state_store_confirm(void);
 json_t *state_store_get(const char *id);
+/* 202 reserves the operation, 200 replays an existing receipt. */
 int state_store_accept(const Action *action, const App *app,
                        bool busy, json_t **receipt);
 bool state_store_trial(Space *spaces, json_int_t id, App **target);

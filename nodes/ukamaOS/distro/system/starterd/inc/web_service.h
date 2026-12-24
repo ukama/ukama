@@ -37,5 +37,6 @@ typedef struct StarterContext {
     atomic_int exitCode;
 } StarterContext;
 
+int web_service_update(StarterContext *ctx, json_t *body);
 bool web_service_start(StarterContext *ctx);
 void web_service_stop(StarterContext *ctx);
