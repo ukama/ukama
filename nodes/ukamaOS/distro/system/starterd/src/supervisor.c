@@ -656,6 +656,7 @@ static bool local_boot_complete(Supervisor *s) {
     StarterContext *ctx = s->ctx;
     Space *space = NULL;
     App *app = NULL;
+    App *target = NULL;
     bool trial = false;
     bool boot = false;
     bool observed = false;
@@ -681,6 +682,10 @@ static bool local_boot_complete(Supervisor *s) {
     if (trial && (!s->applicationsStarted || !s->bootLaunchHealthy)) {
         return false;
     }
+    if (trial && !state_store_trial(s->spaceList, ctx->health.trial,
+                                    &target)) {
+        return false;
+    }
 
     for (space = s->spaceList; space; space = space->next) {
         boot = !strcmp(space->name, s->config->bootSpace);
@@ -692,7 +697,7 @@ static bool local_boot_complete(Supervisor *s) {
                 readiness_local_alive(ctx->readiness, app, false)) {
                 observed = true;
             }
-            if (!policy_can_recover(app, false)) {
+            if (app != target && !policy_can_recover(app, false)) {
                 continue;
             }
             if (!trial && (app->intentionallyStopped ||
@@ -701,6 +706,10 @@ static bool local_boot_complete(Supervisor *s) {
             }
             if (app->state != APP_STATE_RUNNING || app->pid <= 0 ||
                 !readiness_local_alive(ctx->readiness, app, trial)) {
+                return false;
+            }
+            if (app == target && (!installer_current(s->config, app) ||
+                !wc_app_version_matches(s->config, app, app->tag))) {
                 return false;
             }
         }

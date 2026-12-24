@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <inttypes.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -372,22 +373,24 @@ static bool load_app(App *app, json_t *apps, json_t *ops) {
     return true;
 }
 
-static json_t *read_state(void) {
+static json_t *read_record(int dir, const char *name, size_t limit) {
 
     int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
-    int fd = openat(directory, STATE_FILE, flags);
+    int fd = openat(dir, name, flags);
     struct stat st = {0};
     json_t *object = NULL;
     FILE *file = NULL;
     char *data = NULL;
 
     if (fd < 0) {
-        return errno == ENOENT ? json_pack("{s:{},s:{}}",
-                                          "apps", "operations") : NULL;
+        if (dir == directory && errno == ENOENT) {
+            return json_pack("{s:{},s:{}}", "apps", "operations");
+        }
+        return NULL;
     }
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
         st.st_uid != geteuid() || (st.st_mode & 0022) ||
-        (uintmax_t)st.st_size > MAX_STATE_BYTES) {
+        st.st_nlink != 1 || (uintmax_t)st.st_size > limit) {
         close(fd);
         return NULL;
     }
@@ -406,6 +409,88 @@ static json_t *read_state(void) {
     return object;
 }
 
+/* The independent receipt on DATA prevents a lost app marker in A
+ * from being accepted as a whole-image trial on a provisioned node.
+ */
+static bool trial_receipt(json_int_t id, const json_t *trial) {
+
+    const char *path = getenv("STARTERD_RECOVERY_DIR");
+    char file[48] = {0};
+    json_t *record = NULL;
+    json_int_t repair = 0;
+    struct stat st = {0};
+    int dir = -1;
+    bool ok = false;
+
+    /* Older images allow manual bootctl trials without a recovery agent. */
+    if (!path) {
+        return true;
+    }
+    if (*path != '/' || id <= 0) {
+        return false;
+    }
+    dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0) {
+        return false;
+    }
+    snprintf(file, sizeof(file), "repair-%" PRId64 ".json", (int64_t)id);
+    if (!fstat(dir, &st) && st.st_uid == geteuid() && !(st.st_mode & 0022)) {
+        record = read_record(dir, file, 16384);
+    }
+    close(dir);
+
+    repair = json_integer_value(json_object_get(record, "repairId"));
+    if (repair != id || (!matches(record, "phase", "trial-armed") &&
+                         !matches(record, "phase", "prepared"))) {
+        goto done;
+    }
+    if (!trial) {
+        ok = matches(record, "kind", "image");
+    } else {
+        ok = matches(record, "kind", "app") &&
+             json_equal(json_object_get(trial, "space"),
+                        json_object_get(record, "space")) &&
+             json_equal(json_object_get(trial, "app"),
+                        json_object_get(record, "app")) &&
+             json_equal(json_object_get(trial, "tag"),
+                        json_object_get(record, "tag"));
+    }
+
+done:
+    json_decref(record);
+    return ok;
+}
+
+bool state_store_trial(Space *spaces, json_int_t id, App **target) {
+
+    json_t *trial = NULL;
+    json_int_t repair = 0;
+    const char *space = NULL;
+    const char *name = NULL;
+    const char *tag = NULL;
+    App *app = NULL;
+    bool ok = false;
+
+    *target = NULL;
+    pthread_mutex_lock(&lock);
+    trial = json_incref(json_object_get(saved, "recoveryTrial"));
+    pthread_mutex_unlock(&lock);
+    if (!trial) {
+        ok = true;
+    } else if (!json_unpack(trial, "{s:I,s:s,s:s,s:s!}",
+                            "repairId", &repair, "space", &space,
+                            "app", &name, "tag", &tag) && repair == id) {
+        app = app_find(spaces, space, name);
+        if (app && app->health.enabled && !strcmp(app->tag, tag)) {
+            *target = app;
+            ok = true;
+        }
+    }
+    ok = ok && trial_receipt(id, trial);
+    json_decref(trial);
+    return ok;
+}
+
 bool state_store_load(Config *config, Space *spaceList) {
 
     json_t *apps = NULL;
@@ -419,7 +504,7 @@ bool state_store_load(Config *config, Space *spaceList) {
         return false;
     }
 
-    saved = read_state();
+    saved = read_record(directory, STATE_FILE, MAX_STATE_BYTES);
     apps = json_object_get(saved, "apps");
     if (!json_is_object(apps)) {
         return false;

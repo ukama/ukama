@@ -17,5 +17,6 @@
 json_t *state_store_get(const char *id);
 int state_store_accept(const Action *action, const App *app,
                        bool busy, json_t **receipt);
+bool state_store_trial(Space *spaces, json_int_t id, App **target);
 bool state_store_load(Config *config, Space *spaceList);
 bool state_store_save(Config *config, Space *spaceList);

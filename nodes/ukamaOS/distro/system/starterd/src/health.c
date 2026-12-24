@@ -71,8 +71,23 @@ bool health_trial(Health *health) {
 
     BootState boot = {0};
 
-    if (health->trialChecked) {
-        return health->trial > 0;
+    if (health->trialChecked && !health->trial) {
+        return false;
+    }
+
+    /* Stop enforcing the repaired version once healthd confirms A.
+     * A transient read failure must not relax an existing trial.
+     */
+    if (health->trial) {
+        if (!health->completed || bootctl_status(&boot) ||
+            boot.current != 'A' || boot.mode != BOOT_CONFIRMED ||
+            boot.repair != (uint64_t)health->trial) {
+            return true;
+        }
+        pthread_mutex_lock(&health->mutex);
+        health->trial = 0;
+        pthread_mutex_unlock(&health->mutex);
+        return false;
     }
 
     if (bootctl_status(&boot)) {
