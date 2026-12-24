@@ -26,6 +26,8 @@ RUN if echo "${TARGETPLATFORM}" | grep -q "alpine"; then \
         nettle-dev \
         p11-kit-dev \
         zlib-dev \
+        openssl-dev \
+        libarchive-dev \
         jansson-dev \
         zstd-dev \
         sqlite-dev \
@@ -46,6 +48,7 @@ RUN if echo "${TARGETPLATFORM}" | grep -q "alpine"; then \
         libtool \
         pkg-config \
         libssl-dev \
+        libarchive-dev \
         texinfo \
         cmake \
         tcl \
@@ -98,7 +101,8 @@ RUN git clone https://github.com/babelouest/ulfius.git && \
     cd ulfius && \
     mkdir build && \
     cd build && \
-    cmake -DWITH_YDER=off -DWITH_JOURNALD=off -DCMAKE_C_FLAGS="-Wno-stringop-overflow" .. && \
+    cmake -DWITH_YDER=off -DWITH_JOURNALD=off \
+        -DCMAKE_C_FLAGS="-Wno-stringop-overflow" .. && \
     make YDERFLAG=1 && \
     make install && \
     cd ../../ && rm -rf ulfius
@@ -135,7 +139,8 @@ RUN case "$(uname -m)" in \
         aarch64) GO_ARCH=arm64 ;; \
         *)       GO_ARCH=armv6l ;; \
     esac && \
-    wget -qO- "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | tar -C /usr/local -xzf - && \
+    wget -qO- "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | \
+        tar -C /usr/local -xzf - && \
     /usr/local/go/bin/go version
 ENV PATH="/usr/local/go/bin:${PATH}"
 
