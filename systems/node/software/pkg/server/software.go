@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package server
@@ -45,6 +45,7 @@ const DefaultUpdateWatchExpiry = 5 * time.Minute
 
 type SoftwareServer struct {
 	pb.UnimplementedSoftwareServiceServer
+	managed              *gorm.DB
 	sRepo                db.SoftwareRepo
 	appRepo              db.AppRepo
 	nodeRepo             db.NodeRepo
@@ -175,6 +176,16 @@ func (s *SoftwareServer) ResumeInProgressUpdates() {
 		return
 	}
 	for _, sw := range rows {
+		// A managed trial may report the new version before rollback.
+		if s.managed != nil {
+			var count int64
+			err = s.managed.Model(&db.ManagedUpdate{}).
+				Where("software_id = ?", sw.Id).
+				Count(&count).Error
+			if err != nil || count != 0 {
+				continue
+			}
+		}
 		expiry := time.Now().Add(DefaultUpdateWatchExpiry)
 		log.Infof("resume watch for record=%s node=%s app=%s -> %s", sw.Id, sw.NodeId,
 			sw.AppName, sw.DesiredVersion)
@@ -526,6 +537,10 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 	nId, err := ukama.ValidateNodeId(req.NodeId)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid node id: %s", err.Error())
+	}
+
+	if s.managed != nil {
+		return s.queueUpdate(ctx, nId.String(), req)
 	}
 
 	node, err := s.updatableNode(nId.String())

@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package main
@@ -152,6 +152,9 @@ func runGrpcServer(gormdb sql.Db) {
 		providers.NewHealthClientProvider(svcConf.Health),
 		mbClient, svcConf.DebugMode, svcConf.NodeGwIPs,
 		opMgr, opMon, svcConf.Operation.LeaseSecs, svcConf.Operation.DeadlineSecs, nodeClient)
+	if err := softServer.StartBackend(gormdb.GetGormDb()); err != nil {
+		log.Fatalf("Software backend startup failed: %v", err)
+	}
 	eventServer := server.NewSoftwareEventServer(svcConf.OrgName, softServer)
 
 	grpcServer := ugrpc.NewGrpcServer(*svcConf.Grpc, func(s *grpc.Server) {
