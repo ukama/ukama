@@ -61,12 +61,13 @@ const extractErrorMessage = (error: unknown): string => {
   };
   const body = err?.extensions?.response?.body;
   if (typeof body === "string" && body.trim()) return body;
-  if (
-    body &&
-    typeof body === "object" &&
-    typeof (body as { message?: unknown }).message === "string"
-  ) {
-    return (body as { message: string }).message;
+  if (body && typeof body === "object") {
+    const { message, error: reason } = body as {
+      message?: unknown;
+      error?: unknown;
+    };
+    if (typeof message === "string") return message;
+    if (typeof reason === "string") return reason;
   }
   return err?.message ?? "Failed to update SIM status";
 };

@@ -324,7 +324,19 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key strin
 			ukama.SimTypeUkamaData.String(), sim.Type.String())
 	}
 
-	return setSimServiceOn(sim, es.simRepo, es.orgId, es.metricsPusher, es.msgbus, es.baseRoutingKey)
+	if sim.Status == ukama.SimStatusServiceOn {
+		sim, err = getSim(sim.Id.String(), es.simRepo)
+		if err != nil {
+			return err
+		}
+
+		publishSimServiceOn(sim, es.msgbus, es.baseRoutingKey)
+
+		return nil
+	}
+
+	return resumeSimIfPackageInUse(sim.Id.String(), es.simRepo, es.orgId,
+		es.metricsPusher, es.msgbus, es.baseRoutingKey)
 }
 
 func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key string, asrProfile *epb.AsrProfileDeleted) error {

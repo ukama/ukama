@@ -17,6 +17,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/mock"
 	"github.com/tj/assert"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -972,6 +973,137 @@ func TestSimManagerEventServer_HandleUkamaAgentCdrCreateEvent(t *testing.T) {
 
 		assert.Error(t, err)
 	})
+}
+
+func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.T) {
+	routingKey := msgbus.PrepareRoute(OrgName,
+		"event.cloud.local.{{ .Org}}.ukamaagent.asr.activesubscriber.create")
+	errDb := errors.New("connection refused")
+
+	tests := []struct {
+		name      string
+		listErr   error
+		noSim     bool
+		simType   ukama.SimType
+		status    ukama.SimStatus
+		reason    sims.ServiceOffReason
+		get       bool
+		getErr    error
+		update    bool
+		updateErr error
+		publish   bool
+		wantErr   bool
+	}{
+		{name: "NewSimTurnsOn", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			get: true, update: true, publish: true},
+		{name: "OperatorPausedSimStaysOff", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonOperator,
+			get: true},
+		{name: "SimAlreadyOnResendsServiceOn", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOn, get: true, publish: true},
+		{name: "SimAlreadyOnGetError", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOn, get: true, getErr: errDb, wantErr: true},
+		{name: "ResumeLosesRace", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			get: true, update: true, updateErr: gorm.ErrRecordNotFound},
+		{name: "ResumeDbError", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			get: true, update: true, updateErr: errDb, wantErr: true},
+		{name: "ResumeSimGetError", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			get: true, getErr: errDb, wantErr: true},
+		{name: "SimListError", listErr: errDb, wantErr: true},
+		{name: "SimNotFound", noSim: true, wantErr: true},
+		{name: "SimNotUkamaData", simType: ukama.SimTypeTest,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			simId := uuid.NewV4()
+
+			sim := sims.Sim{
+				Id:               simId,
+				Iccid:            testIccid,
+				Type:             tt.simType,
+				Status:           tt.status,
+				ServiceOffReason: tt.reason,
+				Package:          sims.Package{Id: uuid.NewV4()},
+			}
+
+			inUse := sim
+			inUse.Package = sims.Package{Id: uuid.NewV4()}
+
+			found := []sims.Sim{sim}
+			if tt.noSim {
+				found = []sims.Sim{}
+			}
+
+			simRepo.On("List", testIccid, "", "", "", ukama.SimTypeUnknown,
+				ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
+				Return(found, tt.listErr).Once()
+
+			if tt.get {
+				var got *sims.Sim
+				if tt.getErr == nil {
+					got = &inUse
+				}
+
+				simRepo.On("Get", simId).Return(got, tt.getErr).Once()
+			}
+
+			if tt.update {
+				simRepo.On("UpdateWithPackageInUseGuard",
+					mock.MatchedBy(func(s *sims.Sim) bool {
+						return s.Id == simId && s.Status == ukama.SimStatusServiceOn
+					}), ukama.SimStatusServiceOff, tt.reason).
+					Return(tt.updateErr).Once()
+			}
+
+			if tt.update && tt.updateErr == nil {
+				simRepo.On("List", mock.Anything, mock.Anything, mock.Anything,
+					mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+					mock.Anything, mock.Anything, mock.Anything).
+					Return([]sims.Sim{}, nil).Twice()
+			}
+
+			if tt.publish {
+				msgbusClient.On("PublishRequest", mock.Anything,
+					mock.MatchedBy(func(m protoreflect.ProtoMessage) bool {
+						e, ok := m.(*epb.EventSimServiceOn)
+
+						return ok && e.Id == simId.String() && e.Iccid == testIccid &&
+							e.PackageId == inUse.Package.Id.String()
+					})).Return(nil).Once()
+			}
+
+			anyE, err := anypb.New(&epb.AsrProfileCreated{
+				Subscriber: &epb.Subscriber{Iccid: testIccid}})
+			assert.NoError(t, err)
+
+			s := server.NewSimManagerEventServer(OrgName, orgId, simRepo, nil, nil, nil,
+				nil, nil, nil, nil, msgbusClient, "")
+			_, err = s.EventNotification(context.TODO(),
+				&epb.Event{RoutingKey: routingKey, Msg: anyE})
+
+			if tt.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+
+			simRepo.AssertExpectations(t)
+			msgbusClient.AssertExpectations(t)
+			if !tt.publish {
+				msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+					mock.Anything)
+			}
+		})
+	}
 }
 
 func TestSimManagerEventServer_HandleUkamaAgentAsrProfileDeleteEvent(t *testing.T) {

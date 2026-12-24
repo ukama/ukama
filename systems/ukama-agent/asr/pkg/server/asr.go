@@ -627,7 +627,7 @@ func createProfile(iccid, imsi, packageId, dataPlanId, networkId string, policyI
 		Policy:                  *policy,
 		LastStatusChangeAt:      time.Now(),
 		AllowedTimeOfService:    allowedToS,
-		ServiceStatus:           ukama.SimStatusServiceOn,
+		ServiceStatus:           ukama.SimStatusServiceOff,
 		LastStatusChangeReasons: db.PROFILE_CREATION,
 	}
 

@@ -253,15 +253,16 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 	}
 
 	sim := &sims.Sim{
-		SubscriberId:  subscriberId,
-		NetworkId:     networkId,
-		Iccid:         poolSim.Iccid,
-		Msisdn:        poolSim.Msisdn,
-		Type:          simType,
-		Status:        ukama.SimStatusServiceOff,
-		IsPhysical:    poolSim.IsPhysical,
-		TrafficPolicy: trafficPolicy,
-		SyncStatus:    ukama.StatusTypePending,
+		SubscriberId:     subscriberId,
+		NetworkId:        networkId,
+		Iccid:            poolSim.Iccid,
+		Msisdn:           poolSim.Msisdn,
+		Type:             simType,
+		Status:           ukama.SimStatusServiceOff,
+		ServiceOffReason: sims.ServiceOffReasonNoPackage,
+		IsPhysical:       poolSim.IsPhysical,
+		TrafficPolicy:    trafficPolicy,
+		SyncStatus:       ukama.StatusTypePending,
 		Package: sims.Package{
 			PackageId:        packageId,
 			InitialData:      initialData,
@@ -822,55 +823,11 @@ func (s *SimManagerServer) setSimServiceOnForAgent(ctx context.Context, reqSimId
 	}
 
 	if sim.Status != ukama.SimStatusServiceOff {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"sim service state: %s is invalid for turning on", sim.Status)
+		return nil, status.Errorf(codes.FailedPrecondition, "sim %s is already on",
+			sim.Id)
 	}
 
-	if sim.Package.Id == uuid.Nil {
-		return s.liftOperatorPause(sim)
-	}
-
-	simAgent, ok := s.agentFactory.GetAgentAdapter(sim.Type)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"invalid sim type: %q for sim Id: %q while turning service on", sim.Type, reqSimId)
-	}
-
-	agentRequest := client.AgentRequestData{
-		Iccid:             sim.Iccid,
-		Imsi:              sim.Imsi,
-		NetworkId:         sim.NetworkId.String(),
-		PackageId:         sim.Package.PackageId.String(),
-		SimPackageId:      sim.Package.Id.String(),
-		IsServiceStatusOn: true,
-	}
-
-	err = simAgent.Update(ctx, agentRequest)
-	if err != nil {
-		return nil, err
-	}
-
-	err = setSimServiceOn(sim, s.simRepo, s.orgId, s.metricsPusher, s.msgbus,
-		s.baseRoutingKey)
-	if errors.Is(err, sims.ErrNoPackageInUse) {
-		log.Infof("Package %s ended on sim %s while its service was being turned on",
-			sim.Package.Id, sim.Id)
-
-		agentRequest.IsServiceStatusOn = false
-
-		err = simAgent.Update(ctx, agentRequest)
-		if err != nil {
-			return nil, err
-		}
-
-		return s.liftOperatorPause(sim)
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	return &pb.ToggleSimServiceStatusResponse{}, nil
+	return s.liftOperatorPause(sim)
 }
 
 func (s *SimManagerServer) liftOperatorPause(sim *sims.Sim) (
@@ -878,7 +835,7 @@ func (s *SimManagerServer) liftOperatorPause(sim *sims.Sim) (
 	if sim.ServiceOffReason != sims.ServiceOffReasonOperator {
 		return nil, status.Errorf(codes.FailedPrecondition,
 			"sim %s has no operator pause to lift: "+
-				"it is off because it has no package in use", sim.Id)
+				"it turns on by itself once a package is active", sim.Id)
 	}
 
 	err := setSimServiceOffReason(sim, sims.ServiceOffReasonNoPackage, s.simRepo)
@@ -1055,6 +1012,15 @@ func setSimServiceOn(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metricsP
 		log.Errorf("Error while pushing metrics on sim service-on operation: %s", err.Error())
 	}
 
+	publishSimServiceOn(sim, msgbus, baseRoutingKey)
+
+	log.Infof("Sim %s service turned on successfully", sim.Id)
+
+	return nil
+}
+
+func publishSimServiceOn(sim *sims.Sim, msgbus mb.MsgBusServiceClient,
+	baseRoutingKey msgbus.RoutingKeyBuilder) {
 	route := baseRoutingKey.SetAction("serviceon").SetObject("sim").MustBuild()
 
 	evtMsg := &epb.EventSimServiceOn{
@@ -1066,14 +1032,10 @@ func setSimServiceOn(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metricsP
 		PackageId:    sim.Package.Id.String(),
 	}
 
-	err = publishEventMessage(route, evtMsg, msgbus)
+	err := publishEventMessage(route, evtMsg, msgbus)
 	if err != nil {
 		log.Errorf(eventPublishErrorMsg, evtMsg, route, err)
 	}
-
-	log.Infof("Sim %s service turned on successfully", sim.Id)
-
-	return nil
 }
 
 func setSimServiceOff(sim *sims.Sim, reason sims.ServiceOffReason, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher,
