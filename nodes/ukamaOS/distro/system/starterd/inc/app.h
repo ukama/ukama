@@ -14,6 +14,7 @@
 #include "starterd.h"
 
 #include "space.h"
+#include "update.h"
 
 typedef struct App {
     char *space;
@@ -59,6 +60,9 @@ typedef struct App {
 
     bool healthEnabled;
     bool recoverOnFailure;
+    bool afterUpdate;
+    Update update;
+    Stage *stage;
     bool intentionallyStopped;
     bool recoveryRequested;
     bool localAlive;

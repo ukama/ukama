@@ -53,19 +53,6 @@ struct Supervisor {
     LifecycleGateState lifecycleGate;
 };
 
-static void action_free(Action *a) {
-
-    if (!a) {
-        return;
-    }
-
-    free(a->space);
-    free(a->name);
-    free(a->tag);
-    free(a->hub);
-    free(a);
-}
-
 static void ready_touch(Config *config) {
 
     FILE *f = NULL;
@@ -119,7 +106,7 @@ static char* app_exec_path(Config *config, App *app) {
     return p;
 }
 
-static bool app_start(Supervisor *s, App *app) {
+bool supervisor_start_app(Supervisor *s, App *app) {
 
     char *execPath = NULL;
     bool ok = false;
@@ -134,6 +121,11 @@ static bool app_start(Supervisor *s, App *app) {
     }
 
     config = s->config;
+    if (app->update.phase == UPDATE_ROLLBACK_FAILED &&
+        (strcmp(app->tag, app->update.previous) ||
+         !installer_current(config, app))) {
+        return false;
+    }
     app->intentionallyStopped = false;
 
     execPath = app_exec_path(config, app);
@@ -166,7 +158,7 @@ static bool app_start(Supervisor *s, App *app) {
     return ok;
 }
 
-static bool app_stop(Supervisor *s, App *app, AppReason reason) {
+bool supervisor_stop_app(Supervisor *s, App *app, AppReason reason) {
 
     bool ok = false;
 
@@ -215,12 +207,12 @@ static bool app_restart(Supervisor *s, App *app) {
         return false;
     }
 
-    if (!app_stop(s, app, APP_REASON_RESTART)) {
+    if (!supervisor_stop_app(s, app, APP_REASON_RESTART)) {
         app->reason = APP_REASON_RESTART_FAILED;
         return false;
     }
 
-    if (!app_start(s, app)) {
+    if (!supervisor_start_app(s, app)) {
         app->state = APP_STATE_FAILED;
         app->reason = APP_REASON_RESTART_FAILED;
         return false;
@@ -235,7 +227,9 @@ static bool app_is_self(const App *app) {
         return false;
     }
 
-    return strcmp(app->name, STARTERD_SERVICE_NAME) == 0;
+    return !strcmp(app->name, STARTERD_SERVICE_NAME) ||
+           !strcmp(app->name, "starterd") || !strcmp(app->name, "starter.d") ||
+           (app->service && !strcmp(app->service, STARTERD_SERVICE_NAME));
 }
 
 static void supervisor_stop_all_apps(Supervisor *s) {
@@ -251,12 +245,13 @@ static void supervisor_stop_all_apps(Supervisor *s) {
     while (sp) {
         a = sp->appList;
         while (a) {
+            update_shutdown(a);
             if (!app_is_self(a) &&
                 (a->state == APP_STATE_RUNNING ||
                  a->state == APP_STATE_STARTING ||
                  a->state == APP_STATE_FAILED)) {
                 usys_log_info("shutdown: stopping %s/%s", a->space, a->name);
-                app_stop(s, a, APP_REASON_TERMINATED);
+                supervisor_stop_app(s, a, APP_REASON_TERMINATED);
             }
             a = a->next;
         }
@@ -318,7 +313,10 @@ static void note_exit(Supervisor *s, App *app, int status) {
         app->reason = APP_REASON_EXITED;
     }
 
-    schedule_restart(s, app);
+    readiness_app_exited(s->ctx->readiness, app);
+    if (!update_fault(s->ctx, app, "process-exited")) {
+        schedule_restart(s, app);
+    }
     state_store_save(s->config, s->spaceList);
 }
 
@@ -374,6 +372,9 @@ static void restart_stalled(Supervisor *s, App *app) {
 
 static void supervise_app(Supervisor *s, App *app) {
 
+    if (update_step(s->ctx, app)) {
+        return;
+    }
     if (app->intentionallyStopped || app->recoveryRequested) {
         return;
     }
@@ -391,7 +392,7 @@ static void supervise_app(Supervisor *s, App *app) {
 
     app->restartAt = 0;
     usys_log_info("app: restarting %s/%s", app->space, app->name);
-    if (!app_start(s, app)) {
+    if (!supervisor_start_app(s, app)) {
         app->reason = APP_REASON_RESTART_FAILED;
         schedule_restart(s, app);
     }
@@ -406,65 +407,21 @@ static void supervisor_restart_due(Supervisor *s) {
 
     for (space = s->spaceList; space; space = space->next) {
         for (app = space->appList; app; app = app->next) {
-            supervise_app(s, app);
-        }
-    }
-}
-
-static bool app_skip_version_check(App *app) {
-
-    if (!app || !app->name) {
-        return false;
-    }
-
-    /* EMUs aren't version controlled - only for testing */
-    if (strcmp(app->name, "controlleremu") == 0 ||
-        strcmp(app->name, "switchemu") == 0) {
-        return true;
-    }
-
-    return false;
-}
-
-static bool app_wait_commit(Config *config, App *app) {
-
-    time_t start = 0;
-
-    if (!config || !app) {
-        return false;
-    }
-
-    start = health_now();
-    while (true) {
-
-        if (wc_app_ping(config, app)) {
-            if (app_skip_version_check(app)) {
-                return true;
-            }
-
-            if (wc_app_version_matches(config, app, app->tag)) {
-                return true;
+            if (s->applicationsStarted ||
+                !strcmp(space->name, s->config->bootSpace)) {
+                supervise_app(s, app);
             }
         }
-
-        health_progress();
-        if (!start || health_now() - start >= config->commitTimeoutSec) {
-            break;
-        }
-
-        usleep(200 * 1000);
     }
-
-    return false;
 }
 
 static bool run_space(Supervisor *supervisor,
                       const char *spaceName) {
 
     Space *s = NULL;
-    App   *a;
-    bool  ok;
-    bool  allOk;
+    App *a = NULL;
+    bool ok = false;
+    bool allOk = true;
     Config *config = NULL;
 
     if (!supervisor || !supervisor->config) {
@@ -481,6 +438,22 @@ static bool run_space(Supervisor *supervisor,
 
     a = s->appList;
     while (a) {
+
+        /* Finish interrupted work before any normal install or launch. */
+        if (a->update.phase == UPDATE_ROLLBACK) {
+            update_step(supervisor->ctx, a);
+            a = a->next;
+            continue;
+        }
+
+        if (a->update.phase == UPDATE_OBSERVING) {
+            if (!installer_switch_current(config, a) ||
+                !supervisor_start_app(supervisor, a)) {
+                update_fault(supervisor->ctx, a, "resume-failed");
+            }
+            a = a->next;
+            continue;
+        }
 
         ok = installer_ensure_installed(config, a, NULL);
         health_progress();
@@ -515,7 +488,7 @@ static bool run_space(Supervisor *supervisor,
             continue;
         }
 
-        ok = app_start(supervisor, a);
+        ok = supervisor_start_app(supervisor, a);
         if (!ok) {
             usys_log_error("space: start failed %s/%s", a->space, a->name);
             if (a->healthEnabled) {
@@ -533,200 +506,6 @@ static bool run_space(Supervisor *supervisor,
     return allOk;
 }
 
-static bool update_self(Supervisor *s,
-                        App *a,
-                        const char *tag,
-                        const char *hub) {
-
-    char *oldTag = NULL;
-    char *oldLastGood = NULL;
-
-    if (!s || !s->config || !a || !tag) {
-        return false;
-    }
-
-    oldTag = strdup(a->tag ? a->tag : "");
-    oldLastGood = strdup(a->lastGoodTag ? a->lastGoodTag : "");
-    if (!oldTag || !oldLastGood) {
-        free(oldTag);
-        free(oldLastGood);
-        return false;
-    }
-
-    usys_log_info("self-update: %s/%s -> %s", a->space, a->name, tag);
-
-    free(a->tag);
-    a->tag = strdup(tag);
-    if (!a->tag) {
-        a->tag = oldTag;
-        free(oldLastGood);
-        return false;
-    }
-
-    if (!installer_ensure_installed(s->config, a, hub)) {
-        usys_log_error("self-update: install failed %s/%s", a->space, a->name);
-        free(a->tag);
-        a->tag = oldTag;
-        free(oldLastGood);
-        return false;
-    }
-
-    if (!installer_switch_current(s->config, a)) {
-        usys_log_error("self-update: switch failed %s/%s", a->space, a->name);
-        free(a->tag);
-        a->tag = oldTag;
-        free(oldLastGood);
-        return false;
-    }
-
-    free(a->lastGoodTag);
-    a->lastGoodTag = strdup(a->tag);
-    if (!a->lastGoodTag) {
-        a->lastGoodTag = oldLastGood;
-        free(oldTag);
-        return false;
-    }
-
-    state_store_save(s->config, s->spaceList);
-
-    if (s->ctx) {
-        s->ctx->switchRequested = 1;
-        s->ctx->exitCode = 77;
-    }
-
-    free(oldTag);
-    free(oldLastGood);
-
-    usys_log_info("self-update: staged successfully, switch requested");
-    return true;
-}
-
-static bool perform_update(Supervisor *s,
-                           const char *space,
-                           const char *name,
-                           const char *tag,
-                           const char *hub) {
-
-    App *a = NULL;
-    char *oldTag = NULL;
-    char *oldLastGood = NULL;
-
-    if (!s || !space || !name || !tag) {
-        return false;
-    }
-
-    a = app_find(s->spaceList, space, name);
-    if (!a) {
-        return false;
-    }
-
-    if (app_is_self(a)) {
-        return update_self(s, a, tag, hub);
-    }
-
-    oldTag = strdup(a->tag ? a->tag : "");
-    oldLastGood = strdup(a->lastGoodTag ? a->lastGoodTag : "");
-    if (!oldTag || !oldLastGood) {
-        free(oldTag);
-        free(oldLastGood);
-        return false;
-    }
-
-    usys_log_info("update: %s/%s -> %s", space, name, tag);
-
-    if (!app_stop(s, a, APP_REASON_UPDATE)) {
-        free(oldTag);
-        free(oldLastGood);
-        return false;
-    }
-
-    free(a->tag);
-    a->tag = strdup(tag);
-    if (!a->tag) {
-        a->tag = oldTag;
-        free(oldLastGood);
-        return false;
-    }
-
-    if (!installer_ensure_installed(s->config, a, hub)) {
-        usys_log_error("update: install failed %s/%s", space, name);
-        free(a->tag);
-        a->tag = oldTag;
-        app_start(s, a);
-        free(oldLastGood);
-        return false;
-    }
-
-    if (!installer_switch_current(s->config, a)) {
-        usys_log_error("update: switch failed %s/%s", space, name);
-        free(a->tag);
-        a->tag = oldTag;
-        app_start(s, a);
-        free(oldLastGood);
-        return false;
-    }
-
-    if (!app_start(s, a)) {
-        usys_log_error("update: start failed %s/%s", space, name);
-        installer_revert_to_last_good(s->config, a);
-        free(a->tag);
-        a->tag = oldTag;
-        app_start(s, a);
-        free(oldLastGood);
-        return false;
-    }
-
-    if (!app_wait_commit(s->config, a)) {
-        usys_log_error("update: commit failed %s/%s auto-revert", space, name);
-        if (!app_stop(s, a, APP_REASON_UPDATE)) {
-            free(oldTag);
-            free(oldLastGood);
-            return false;
-        }
-        free(a->tag);
-        a->tag = oldTag;
-        installer_switch_current(s->config, a);
-        app_start(s, a);
-        free(oldLastGood);
-        return false;
-    }
-
-    free(a->lastGoodTag);
-    a->lastGoodTag = strdup(a->tag);
-
-    state_store_save(s->config, s->spaceList);
-
-    free(oldTag);
-    free(oldLastGood);
-    return true;
-}
-
-static bool update_one_app(Supervisor *s,
-                           const char *space,
-                           const char *name,
-                           const char *tag,
-                           const char *hub) {
-
-    App *app = app_find(s->spaceList, space, name);
-    bool ok = false;
-
-    if (!app || !lifecycle_guard_begin(app)) {
-        return false;
-    }
-
-    ok = perform_update(s, space, name, tag, hub);
-    if (!ok && app->state == APP_STATE_FAILED && !app->pid &&
-        !app->restartAt && !app->intentionallyStopped) {
-        schedule_restart(s, app);
-    }
-
-    if (!s->ctx || !s->ctx->switchRequested) {
-        lifecycle_guard_end(app);
-    }
-
-    return ok;
-}
-
 static void finish_guards(Supervisor *s) {
 
     Space *space = NULL;
@@ -738,52 +517,15 @@ static void finish_guards(Supervisor *s) {
 
     for (space = s->spaceList; space != NULL; space = space->next) {
         for (app = space->appList; app != NULL; app = app->next) {
+            if (update_busy(app)) {
+                continue;
+            }
             lifecycle_guard_end(app);
             if (app->lifecycleGuard) {
                 health_progress();
             }
         }
     }
-}
-
-static bool update_app(Supervisor *s,
-                       const char *space,
-                       const char *name,
-                       const char *tag,
-                       const char *hub) {
-
-    Space *sp =  NULL;
-    bool matched = false;
-    bool ok = false;
-
-    if (!s || !name || !tag) {
-        return false;
-    }
-
-    if (space) {
-        return update_one_app(s, space, name, tag, hub);
-    }
-
-    matched = false;
-    ok = true;
-
-    sp = s->spaceList;
-    while (sp) {
-        if (sp->name && app_find(s->spaceList, sp->name, name)) {
-            matched = true;
-            if (!update_one_app(s, sp->name, name, tag, hub)) {
-                ok = false;
-            }
-        }
-        sp = sp->next;
-    }
-
-    if (!matched) {
-        usys_log_error("update: app not found in any space: %s", name);
-        return false;
-    }
-
-    return ok;
 }
 
 static void run_all_spaces(Supervisor *s) {
@@ -802,6 +544,8 @@ static void run_all_spaces(Supervisor *s) {
         space = space->next;
     }
 
+    /* Pin versions resolved from "latest" before opening admission. */
+    state_store_save(s->config, s->spaceList);
     s->applicationsStarted = true;
     if (s->ctx) {
         s->ctx->bootCompleted = 1;
@@ -870,10 +614,6 @@ static void drive_lifecycle_gate(Supervisor *s) {
     if (!s->lifecycleCheckedIn) {
         /* Local contact is independent of a remote readiness decision. */
         s->lifecycleGate = wc_lifecycle_gate(s->config);
-        return;
-    }
-
-    if (s->ctx && s->ctx->updateInProgress) {
         return;
     }
 
@@ -976,9 +716,9 @@ static void run_action(Supervisor *s, Action *action) {
 
     case ACTION_TERMINATE_APP:
         app = app_find(s->spaceList, action->space, action->name);
-        if (app && lifecycle_guard_begin(app)) {
+        if (app && !update_busy(app) && lifecycle_guard_begin(app)) {
             usys_log_info("terminate: %s/%s", app->space, app->name);
-            app_stop(s, app, APP_REASON_TERMINATED);
+            supervisor_stop_app(s, app, APP_REASON_TERMINATED);
             lifecycle_guard_end(app);
             state_store_save(s->config, s->spaceList);
         }
@@ -987,11 +727,11 @@ static void run_action(Supervisor *s, Action *action) {
 
     case ACTION_RESTART_APP:
         app = app_find(s->spaceList, action->space, action->name);
-        if (!app || !lifecycle_guard_begin(app)) {
+        if (!app || update_busy(app) || !lifecycle_guard_begin(app)) {
             usys_log_error("restart: unavailable %s/%s",
                            action->space, action->name);
         } else if (!app_restart(s, app)) {
-            if (!app->pid) {
+            if (!app->pid && !update_fault(ctx, app, "restart-failed")) {
                 schedule_restart(s, app);
             }
             usys_log_error("restart: failed %s/%s",
@@ -1000,24 +740,39 @@ static void run_action(Supervisor *s, Action *action) {
             usys_log_info("restart: completed %s/%s", app->space, app->name);
         }
         state_store_save(s->config, s->spaceList);
-        if (app) {
+        if (app && !update_busy(app)) {
             lifecycle_guard_end(app);
         }
         ctx->restartRequested = false;
         break;
 
     case ACTION_UPDATE_APP:
-        if (!update_app(s, action->space, action->name,
-                        action->tag, action->hub)) {
-            usys_log_error("update: failed %s -> %s",
-                           action->name, action->tag);
-        }
-        ctx->updateInProgress = false;
+        app = app_find(s->spaceList, action->space, action->name);
+        update_begin(ctx, app, action);
         break;
 
     default:
         break;
     }
+}
+
+static bool updating(Supervisor *s) {
+
+    Space *space = NULL;
+    App *app = NULL;
+
+    for (space = s->spaceList; space; space = space->next) {
+        if (!s->applicationsStarted &&
+            strcmp(space->name, s->config->bootSpace)) {
+            continue;
+        }
+        for (app = space->appList; app; app = app->next) {
+            if (update_busy(app)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 static void *supervisor_thread(void *arg) {
@@ -1039,12 +794,18 @@ static void *supervisor_thread(void *arg) {
             health_publish(health, s->spaceList, false);
             run_action(s, action);
             action_free(action);
-        } else {
+        }
+        if (s->bootDone) {
             supervisor_restart_due(s);
             drive_lifecycle_gate(s);
             finish_guards(s);
         }
 
+        pthread_mutex_lock(&s->mu);
+        if (!s->queue->head) {
+            s->ctx->updateInProgress = updating(s);
+        }
+        pthread_mutex_unlock(&s->mu);
         completed = local_boot_complete(s);
         health_publish(health, s->spaceList, completed);
         pthread_mutex_lock(&s->mu);
@@ -1056,6 +817,7 @@ static void *supervisor_thread(void *arg) {
         pthread_cond_timedwait(&s->cv, &s->mu, &deadline);
     }
     pthread_mutex_unlock(&s->mu);
+    supervisor_stop_all_apps(s);
 
     return NULL;
 }
@@ -1123,8 +885,6 @@ void supervisor_stop(Supervisor *s) {
     pthread_mutex_unlock(&s->mu);
 
     pthread_join(s->thread, NULL);
-
-    supervisor_stop_all_apps(s);
     health_destroy(&s->ctx->health);
 
     pthread_mutex_destroy(&s->mu);
@@ -1133,12 +893,48 @@ void supervisor_stop(Supervisor *s) {
     free(s);
 }
 
+/* The HTTP thread only reads immutable manifest fields and saved receipts. */
+int supervisor_update(Supervisor *s, Action *action, json_t **receipt) {
+
+    StarterContext *ctx = NULL;
+    App *app = NULL;
+    bool busy = false;
+    int code = 0;
+
+    if (!s || !action || action->type != ACTION_UPDATE_APP || !receipt) {
+        return 400;
+    }
+
+    app = app_find(s->spaceList, action->space, action->name);
+    if (!app) {
+        return 404;
+    }
+    if (app_is_self(app) || *app->cmd == '/') {
+        return 409;
+    }
+
+    ctx = s->ctx;
+    pthread_mutex_lock(&s->mu);
+    busy = !s->running || !ctx->bootCompleted || ctx->updateInProgress ||
+           ctx->terminateRequested || ctx->restartRequested ||
+           ctx->switchRequested;
+    code = state_store_accept(action, busy, receipt);
+    if (code == 202) {
+        ctx->updateInProgress = true;
+        actions_enqueue(s->queue, action);
+        pthread_cond_signal(&s->cv);
+    }
+    pthread_mutex_unlock(&s->mu);
+
+    return code;
+}
+
 bool supervisor_submit(Supervisor *s, Action *action) {
 
     StarterContext *ctx = NULL;
     bool accepted = false;
 
-    if (!s || !action) {
+    if (!s || !action || action->type == ACTION_UPDATE_APP) {
         return false;
     }
 
@@ -1149,7 +945,6 @@ bool supervisor_submit(Supervisor *s, Action *action) {
         accepted = actions_enqueue(s->queue, action);
     }
     if (accepted) {
-        ctx->updateInProgress = action->type == ACTION_UPDATE_APP;
         ctx->terminateRequested = action->type == ACTION_TERMINATE_APP;
         ctx->restartRequested = action->type == ACTION_RESTART_APP;
         pthread_cond_signal(&s->cv);

@@ -6,194 +6,445 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
-#include "state_store.h"
-#include "app.h"
-#include "space.h"
-
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <jansson.h>
-
+#include "installer.h"
+#include "state_store.h"
 #include "usys_log.h"
 
-static bool ss_mkdir_p(const char *path) {
+#define STATE_FILE "state.json"
+#define STATE_TEMP "state.json.new"
+#define MAX_STATE_BYTES (8U << 20)
 
-    char tmp[512];
-    size_t len;
-    size_t i;
+/* One owner per state directory. Admission and supervisor writes serialize
+ * here. HTTP readers use the separate health snapshot.
+ */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static int directory = -1;
+static json_t *saved = NULL;
 
-    if (!path || !*path) return false;
+static bool open_directory(const char *path) {
 
-    snprintf(tmp, sizeof(tmp), "%s", path);
-    len = strlen(tmp);
+    char buffer[PATH_MAX] = {0};
+    char *p = NULL;
+    struct stat st = {0};
 
-    for (i = 1; i < len; i++) {
-        if (tmp[i] == '/') {
-            tmp[i] = '\0';
-            mkdir(tmp, 0755);
-            tmp[i] = '/';
+    if (!path || !*path || strlen(path) >= sizeof(buffer)) {
+        return false;
+    }
+
+    strcpy(buffer, path);
+    for (p = buffer + 1; *p; p++) {
+        if (*p != '/') {
+            continue;
         }
+        *p = '\0';
+        if (mkdir(buffer, 0750) && errno != EEXIST) {
+            return false;
+        }
+        *p = '/';
+    }
+    if (mkdir(buffer, 0750) && errno != EEXIST) {
+        return false;
     }
 
-    if (mkdir(tmp, 0755) != 0) {
-        /* ok if exists */
-    }
-
-    return true;
+    directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    return directory >= 0 && !fstat(directory, &st) &&
+           st.st_uid == geteuid() && !(st.st_mode & 0022) &&
+           !flock(directory, LOCK_EX | LOCK_NB);
 }
 
-static char* ss_state_path(Config *config) {
+static bool write_all(int fd, const char *data) {
 
-    char *p;
+    size_t left = strlen(data);
+    ssize_t n = 0;
 
-    p = NULL;
-    if (!config || !config->stateDir) return NULL;
-    if (asprintf(&p, "%s/state.json", config->stateDir) < 0) p = NULL;
-    return p;
+    while (left) {
+        n = write(fd, data, left);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return false;
+        }
+        data += n;
+        left -= n;
+    }
+
+    return fsync(fd) == 0;
 }
 
-bool state_store_load(Config *config, Space *spaceList) {
+/* Take ownership of next even on failure. Never truncate the last record. */
+static bool persist(json_t *next) {
 
-    char *path;
-    json_error_t err;
-    json_t *root;
-    json_t *apps;
-    const char *key;
-    json_t *val;
-    const char *space;
-    const char *name;
-    const char *desiredTag;
-    const char *lastGoodTag;
-    App *a;
+    int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+    int fd = -1;
+    char *data = json_dumps(next, JSON_COMPACT);
+    bool ok = false;
 
-    if (!config || !spaceList) return false;
-
-    path = ss_state_path(config);
-    if (!path) return false;
-
-    root = json_load_file(path, 0, &err);
-    free(path);
-
-    if (!root) {
-        return true;
+    if (!data || strlen(data) > MAX_STATE_BYTES ||
+        (unlinkat(directory, STATE_TEMP, 0) && errno != ENOENT)) {
+        goto done;
     }
 
-    apps = json_object_get(root, "apps");
-    if (!json_is_object(apps)) {
-        json_decref(root);
-        return true;
+    fd = openat(directory, STATE_TEMP, flags, 0600);
+    if (fd < 0) {
+        goto done;
+    }
+    ok = write_all(fd, data);
+    if (close(fd) || !ok ||
+        renameat(directory, STATE_TEMP, directory, STATE_FILE)) {
+        unlinkat(directory, STATE_TEMP, 0);
+        ok = false;
+        goto done;
     }
 
-    json_object_foreach(apps, key, val) {
+    ok = fsync(directory) == 0;
+    if (ok) {
+        json_decref(saved);
+        saved = next;
+        next = NULL;
+    }
 
-        if (!key || !val || !json_is_object(val)) continue;
+done:
+    if (!ok) {
+        usys_log_error("state: unable to persist update state");
+    }
+    free(data);
+    json_decref(next);
+    return ok;
+}
 
-        space = NULL;
-        name = NULL;
+static bool matches(json_t *object, const char *key, const char *expected) {
 
-        char *dot = strchr(key, '.');
-        if (!dot) continue;
+    const char *value = json_string_value(json_object_get(object, key));
 
-        char spaceBuf[128];
-        size_t slen = (size_t)(dot - key);
-        if (slen >= sizeof(spaceBuf)) continue;
-        memcpy(spaceBuf, key, slen);
-        spaceBuf[slen] = '\0';
+    return value && !strcmp(value, expected);
+}
 
-        space = spaceBuf;
-        name = dot + 1;
+json_t *state_store_get(const char *id) {
 
-        a = app_find(spaceList, space, name);
-        if (!a) continue;
+    json_t *ops = NULL;
+    json_t *entry = NULL;
+    json_t *copy = NULL;
 
-        desiredTag = json_is_string(json_object_get(val, "desiredTag")) ?
-                     json_string_value(json_object_get(val, "desiredTag")) : NULL;
+    if (!update_id_valid(id)) {
+        return NULL;
+    }
 
-        lastGoodTag = json_is_string(json_object_get(val, "lastGoodTag")) ?
-                      json_string_value(json_object_get(val, "lastGoodTag")) : NULL;
+    pthread_mutex_lock(&lock);
+    ops = json_object_get(saved, "operations");
+    entry = json_object_get(ops, id);
+    if (entry) {
+        copy = json_deep_copy(entry);
+    }
+    pthread_mutex_unlock(&lock);
+    return copy;
+}
 
-        if (desiredTag && *desiredTag) {
-            free(a->tag);
-            a->tag = strdup(desiredTag);
+/* Keep the predecessor pinned through the observation period. */
+static bool pinned(const Action *action, json_t *ops) {
+
+    const char *key = NULL;
+    json_t *entry = NULL;
+
+    json_object_foreach(ops, key, entry) {
+        if (matches(entry, "space", action->space) &&
+            matches(entry, "name", action->name) &&
+            (matches(entry, "phase", "observing") ||
+             matches(entry, "phase", "rollback") ||
+             matches(entry, "phase", "trial"))) {
+            return true;
         }
+    }
+    return false;
+}
 
-        if (lastGoodTag && *lastGoodTag) {
-            free(a->lastGoodTag);
-            a->lastGoodTag = strdup(lastGoodTag);
+/* A duplicate is a status lookup. It never enqueues a second install. */
+static int reserve(const Action *action, bool busy, json_t **receipt) {
+
+    const char *id = action->operationId;
+    json_t *ops = json_object_get(saved, "operations");
+    json_t *found = json_object_get(ops, id);
+    json_t *next = NULL;
+    App target = {0};
+
+    if (found) {
+        if (!matches(found, "space", action->space) ||
+            !matches(found, "name", action->name) ||
+            !matches(found, "requestedTag", action->tag) ||
+            !matches(found, "sha256", action->digest)) {
+            return 409;
         }
+        *receipt = json_deep_copy(found);
+        return *receipt ? 200 : 503;
     }
 
-    json_decref(root);
+    if (busy || pinned(action, ops)) {
+        return 423;
+    }
+
+    target.space = action->space;
+    target.name = action->name;
+    target.update.phase = UPDATE_STAGING;
+    strcpy(target.update.id, id);
+    strcpy(target.update.requested, action->tag);
+    strcpy(target.update.digest, action->digest);
+    *receipt = update_json(&target);
+
+    next = json_deep_copy(saved);
+    ops = json_object_get(next, "operations");
+    if (!*receipt || !ops ||
+        json_object_set_new(ops, id, json_deep_copy(*receipt))) {
+        json_decref(next);
+        return 503;
+    }
+    return persist(next) ? 202 : 503;
+}
+
+int state_store_accept(const Action *action, bool busy, json_t **receipt) {
+
+    int code = 0;
+
+    if (!action || !receipt || !action->space || !action->name ||
+        !update_id_valid(action->operationId) ||
+        (*action->digest && !update_digest_valid(action->digest)) ||
+        !installer_valid_tag(action->tag) ||
+        strlen(action->tag) >= UPDATE_TAG_SIZE) {
+        return 400;
+    }
+
+    pthread_mutex_lock(&lock);
+    code = reserve(action, busy, receipt);
+    pthread_mutex_unlock(&lock);
+    return code;
+}
+
+static bool app_key(App *app, char *key, size_t size) {
+
+    int n = snprintf(key, size, "%s.%s", app->space, app->name);
+
+    return n > 0 && (size_t)n < size;
+}
+
+static bool save_app(json_t *apps, json_t *ops, App *app) {
+
+    Update *u = &app->update;
+    const char *tag = app->tag;
+    const char *good = app->lastGoodTag;
+    char key[512] = {0};
+    json_t *row = NULL;
+
+    if (!app_key(app, key, sizeof(key)) || json_object_get(apps, key)) {
+        return false;
+    }
+    if (u->phase == UPDATE_TRIAL || u->phase == UPDATE_ROLLBACK ||
+        u->phase == UPDATE_ROLLBACK_FAILED) {
+        tag = u->previous;
+        good = u->previous;
+    }
+
+    row = json_pack("{s:s,s:s,s:s}", "desiredTag", tag,
+                    "lastGoodTag", good,
+                    "operationId", u->id);
+    if (!row || json_object_set_new(apps, key, row)) {
+        return false;
+    }
+
+    if (u->phase != UPDATE_NONE &&
+        json_object_set_new(ops, u->id, update_json(app))) {
+        return false;
+    }
     return true;
 }
 
 bool state_store_save(Config *config, Space *spaceList) {
 
-    char *path;
-    char *tmpPath;
-    json_t *root;
-    json_t *apps;
-    Space *s;
-    App *a;
+    App *app = NULL;
+    Space *space = NULL;
+    json_t *next = NULL;
+    json_t *ops = NULL;
+    json_t *apps = NULL;
+    bool ok = false;
 
-    if (!config || !spaceList) return false;
-
-    ss_mkdir_p(config->stateDir);
-
-    path = ss_state_path(config);
-    if (!path) return false;
-
-    tmpPath = NULL;
-    if (asprintf(&tmpPath, "%s.tmp.%d", path, getpid()) < 0) tmpPath = NULL;
-    if (!tmpPath) {
-        free(path);
+    if (!config || !spaceList) {
         return false;
     }
+    pthread_mutex_lock(&lock);
+    next = json_deep_copy(saved);
+    ops = json_object_get(next, "operations");
+    if (!ops || json_object_set_new(next, "apps", json_object())) {
+        goto done;
+    }
 
-    root = json_object();
-    apps = json_object();
-    json_object_set_new(root, "apps", apps);
-
-    s = spaceList;
-    while (s) {
-        a = s->appList;
-        while (a) {
-            json_t *ja;
-            char key[256];
-
-            snprintf(key, sizeof(key), "%s.%s", s->name ? s->name : "", a->name ? a->name : "");
-
-            ja = json_object();
-            json_object_set_new(ja, "desiredTag", json_string(a->tag ? a->tag : ""));
-            json_object_set_new(ja, "lastGoodTag", json_string(a->lastGoodTag ? a->lastGoodTag : ""));
-
-            json_object_set_new(apps, key, ja);
-
-            a = a->next;
+    apps = json_object_get(next, "apps");
+    for (space = spaceList; space; space = space->next) {
+        for (app = space->appList; app; app = app->next) {
+            if (!save_app(apps, ops, app)) {
+                goto done;
+            }
         }
-        s = s->next;
     }
 
-    if (json_dump_file(root, tmpPath, JSON_INDENT(2)) != 0) {
-        usys_log_error("state: failed to write %s", tmpPath);
-        json_decref(root);
-        free(tmpPath);
-        free(path);
+    ok = persist(next);
+    next = NULL;
+done:
+    json_decref(next);
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
+static bool set_tag(char **value, const char *tag) {
+
+    char *copy = NULL;
+
+    if (!tag || (strcmp(tag, "latest") && !installer_valid_tag(tag))) {
+        return false;
+    }
+    copy = strdup(tag);
+    if (!copy) {
         return false;
     }
 
-    json_decref(root);
+    free(*value);
+    *value = copy;
+    return true;
+}
 
-    if (rename(tmpPath, path) != 0) {
-        usys_log_error("state: rename failed %s -> %s", tmpPath, path);
-        unlink(tmpPath);
+static bool load_app(App *app, json_t *apps, json_t *ops) {
+
+    char key[512] = {0};
+    json_t *row = NULL;
+    json_t *record = NULL;
+    const char *id = NULL;
+
+    if (!app_key(app, key, sizeof(key))) {
+        return false;
+    }
+    row = json_object_get(apps, key);
+    if (!row) {
+        return true;
     }
 
-    free(tmpPath);
-    free(path);
+    if (!set_tag(&app->tag, json_string_value(
+                     json_object_get(row, "desiredTag"))) ||
+        !set_tag(&app->lastGoodTag, json_string_value(
+                     json_object_get(row, "lastGoodTag")))) {
+        return false;
+    }
+
+    id = json_string_value(json_object_get(row, "operationId"));
+    if (!id) {
+        return !json_object_get(row, "operationId");
+    }
+    if (!*id) {
+        return true;
+    }
+
+    record = json_object_get(ops, id);
+    if (!matches(record, "space", app->space) ||
+        !matches(record, "name", app->name) ||
+        !matches(record, "operationId", id) || !update_decode(app, record)) {
+        return false;
+    }
+
+    if (app->update.phase == UPDATE_ROLLBACK ||
+        app->update.phase == UPDATE_ROLLBACK_FAILED) {
+        return set_tag(&app->tag, app->update.previous) &&
+               set_tag(&app->lastGoodTag, app->update.previous);
+    }
     return true;
+}
+
+static json_t *read_state(void) {
+
+    int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    int fd = openat(directory, STATE_FILE, flags);
+    struct stat st = {0};
+    json_t *object = NULL;
+    FILE *file = NULL;
+    char *data = NULL;
+
+    if (fd < 0) {
+        return errno == ENOENT ? json_pack("{s:{},s:{}}",
+                                          "apps", "operations") : NULL;
+    }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_uid != geteuid() || (st.st_mode & 0022) ||
+        (uintmax_t)st.st_size > MAX_STATE_BYTES) {
+        close(fd);
+        return NULL;
+    }
+    file = fdopen(fd, "r");
+    if (!file) {
+        close(fd);
+        return NULL;
+    }
+
+    data = malloc(st.st_size);
+    if (data && fread(data, 1, st.st_size, file) == (size_t)st.st_size) {
+        object = json_loadb(data, st.st_size, JSON_REJECT_DUPLICATES, NULL);
+    }
+    free(data);
+    fclose(file);
+    return object;
+}
+
+bool state_store_load(Config *config, Space *spaceList) {
+
+    json_t *apps = NULL;
+    json_t *ops = NULL;
+    json_t *entry = NULL;
+    const char *key = NULL;
+    Space *space = NULL;
+    App *app = NULL;
+
+    if (!config || !spaceList || !open_directory(config->stateDir)) {
+        return false;
+    }
+
+    saved = read_state();
+    apps = json_object_get(saved, "apps");
+    if (!json_is_object(apps)) {
+        return false;
+    }
+    ops = json_object_get(saved, "operations");
+    if (!ops) {
+        ops = json_object();
+        if (json_object_set_new(saved, "operations", ops)) {
+            return false;
+        }
+    }
+    if (!json_is_object(ops)) {
+        return false;
+    }
+
+    for (space = spaceList; space; space = space->next) {
+        for (app = space->appList; app; app = app->next) {
+            if (!load_app(app, apps, ops)) {
+                return false;
+            }
+        }
+    }
+    /* Also close requests accepted before their worker was dispatched. */
+    json_object_foreach(ops, key, entry) {
+        if (matches(entry, "phase", "staging")) {
+            json_object_set_new(entry, "phase", json_string("failed"));
+            json_object_set_new(entry, "result", json_string("failed"));
+            json_object_set_new(entry, "reason",
+                                json_string("interrupted-staging"));
+            json_object_set_new(entry, "reportPending", json_true());
+        }
+    }
+
+    return state_store_save(config, spaceList);
 }

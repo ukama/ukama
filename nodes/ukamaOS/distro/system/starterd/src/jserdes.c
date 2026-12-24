@@ -58,12 +58,13 @@ static const char* install_state_str(InstallState st) {
 
 json_t* jserdes_status_json(Space *spaceList) {
 
-    json_t *root;
-    json_t *spaces;
-    json_t *js;
-    json_t *apps;
-    Space *s;
-    App *a;
+    json_t *root = NULL;
+    json_t *spaces = NULL;
+    json_t *js = NULL;
+    json_t *apps = NULL;
+    json_t *ja = NULL;
+    Space *s = NULL;
+    App *a = NULL;
 
     root = json_object();
     spaces = json_array();
@@ -80,8 +81,6 @@ json_t* jserdes_status_json(Space *spaceList) {
 
         a = s->appList;
         while (a) {
-            json_t *ja;
-
             ja = json_object();
             json_object_set_new(ja, "name",
                                 json_string(a->name ? a->name : ""));
@@ -113,6 +112,11 @@ json_t* jserdes_status_json(Space *spaceList) {
             json_object_set_new(ja, "lastGoodTag",
                                 json_string(a->lastGoodTag ?
                                             a->lastGoodTag : ""));
+            if (a->update.dirty) {
+                json_object_set_new(ja, "updateStatePending", json_true());
+            } else if (a->update.phase != UPDATE_NONE) {
+                json_object_set_new(ja, "update", update_json(a));
+            }
 
             json_array_append_new(apps, ja);
             a = a->next;

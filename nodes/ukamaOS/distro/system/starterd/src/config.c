@@ -20,9 +20,9 @@
 
 static int cfg_get_int(const char *name, int defVal) {
 
-    const char *v;
-    char *end;
-    long n;
+    const char *v = NULL;
+    char *end = NULL;
+    long n = 0;
 
     v = getenv(name);
     if (!v || !*v) return defVal;
@@ -39,7 +39,7 @@ static int cfg_get_int(const char *name, int defVal) {
 
 static char* cfg_get_str(const char *name, const char *defVal) {
 
-    const char *v;
+    const char *v = NULL;
 
     v = getenv(name);
     if (v && *v) {
@@ -57,7 +57,7 @@ static int cfg_service_port(const char *envName,
                             const char *serviceName,
                             int fallback) {
 
-    int port;
+    int port = 0;
 
     port = cfg_get_int(envName, 0);
     if (port > 0 && port <= 65535) return port;
@@ -68,8 +68,8 @@ static int cfg_service_port(const char *envName,
 
 static void cfg_trim(char *s) {
 
-    char *p;
-    char *e;
+    char *p = NULL;
+    char *e = NULL;
 
     if (!s) return;
 
@@ -94,12 +94,12 @@ static void cfg_apply_kv(const char *key, const char *val) {
 
 static void cfg_load_env_file_if_enabled(void) {
 
-    const char *path;
-    FILE *f;
-    char line[1024];
-    char *eq;
-    char *key;
-    char *val;
+    const char *path = NULL;
+    FILE *f = NULL;
+    char line[1024] = {0};
+    char *eq = NULL;
+    char *key = NULL;
+    char *val = NULL;
 
     path = getenv("STARTERD_CONFIG");
     if (!path || !*path) return;
@@ -258,6 +258,11 @@ bool config_load(Config *config) {
                          STARTERD_DEFAULT_LIFECYCLE_PORT);
 
     config->commitTimeoutSec = cfg_get_int("STARTERD_COMMIT_TIMEOUT_SEC", 60);
+    config->observeSec = cfg_get_int("STARTERD_OBSERVE_SEC", 1800);
+    if (config->observeSec < 1 || config->observeSec > 86400) {
+        usys_log_error("STARTERD_OBSERVE_SEC must be 1 to 86400");
+        return false;
+    }
     config->pingTimeoutSec   = cfg_get_int("STARTERD_PING_TIMEOUT_SEC",   3);
     config->readyTimeoutSec =
         cfg_get_int("STARTERD_READY_TIMEOUT_SEC",

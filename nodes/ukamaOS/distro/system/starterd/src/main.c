@@ -118,7 +118,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    state_store_load(&config, spaceList);
+    if (!state_store_load(&config, spaceList)) {
+        usys_log_error("startup: unable to recover Starter state");
+        manifest_free(spaceList);
+        log_router_stop();
+        config_free(&config);
+        return 1;
+    }
 
     actions_init(&queue);
 

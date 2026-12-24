@@ -53,6 +53,7 @@ LIBS = $(ULFIUS_LIB) $(CURL_LIB)
 LIBS+=-ljansson
 LIBS+=-lpthread
 LIBS+=-lusys
+LIBS+=-larchive
 LIBS+=$(BOOTCTL_LIB)
 
 CFILES   = $(wildcard ./src/*.c)

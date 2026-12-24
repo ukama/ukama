@@ -208,8 +208,11 @@ static bool m_health(App *app, json_t *object) {
         app->recoverOnFailure = app->healthEnabled;
         return true;
     }
-    /* Only a matching update transaction may authorize afterUpdate. */
-    return !strcmp(value, "never") || !strcmp(value, "afterUpdate");
+    if (!strcmp(value, "afterUpdate")) {
+        app->afterUpdate = app->healthEnabled;
+        return true;
+    }
+    return !strcmp(value, "never");
 }
 
 static App* m_parse_app(const char *spaceName, json_t *j) {

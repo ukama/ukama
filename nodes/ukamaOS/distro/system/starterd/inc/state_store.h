@@ -11,6 +11,10 @@
 #include <stdbool.h>
 #include "config.h"
 #include "space.h"
+#include "actions.h"
 
+/* 202 reserves the operation, 200 replays an existing receipt. */
+json_t *state_store_get(const char *id);
+int state_store_accept(const Action *action, bool busy, json_t **receipt);
 bool state_store_load(Config *config, Space *spaceList);
 bool state_store_save(Config *config, Space *spaceList);

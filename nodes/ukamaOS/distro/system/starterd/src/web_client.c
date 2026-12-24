@@ -17,6 +17,7 @@
 
 #include "web_client.h"
 #include "health.h"
+#include "installer.h"
 #include "http_status.h"
 
 #include "usys_log.h"
@@ -710,31 +711,6 @@ bool wc_mesh_status(Config *config,
     return valid;
 }
 
-static const char *wc_strip_v_prefix(const char *s) {
-
-    if (s != NULL && s[0] == 'v' && s[1] != '\0') {
-        return s + 1;
-    }
-
-    return s;
-}
-
-static bool wc_versions_equal(const char *a, const char *b) {
-
-    if (a == NULL || b == NULL) {
-        return false;
-    }
-
-    if (strcmp(a, b) == 0) {
-        return true;
-    }
-
-    a = wc_strip_v_prefix(a);
-    b = wc_strip_v_prefix(b);
-
-    return strcmp(a, b) == 0;
-}
-
 bool wc_app_version_matches(Config *config,
                             App *app,
                             const char *tag) {
@@ -779,7 +755,9 @@ bool wc_app_version_matches(Config *config,
         return false;
     }
 
-    if (resp->status == HttpStatus_OK) {
+    if (resp->status == HttpStatus_OK && resp->binary_body &&
+        resp->binary_body_length > 0 && resp->binary_body_length < 256 &&
+        !memchr(resp->binary_body, 0, resp->binary_body_length)) {
         copy = wc_copy_response_body(resp);
         if (copy) {
             p = copy;
@@ -797,7 +775,7 @@ bool wc_app_version_matches(Config *config,
             }
             *end = '\0';
 
-            if (wc_versions_equal(p, tag)) {
+            if (installer_tag_matches(tag, p)) {
                 ok = true;
             }
         }

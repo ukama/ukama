@@ -36,6 +36,7 @@ typedef struct {
     int lifecyclePort;
 
     int commitTimeoutSec;
+    int observeSec;
     int pingTimeoutSec;
     int readyTimeoutSec;
     int readyPollSec;
