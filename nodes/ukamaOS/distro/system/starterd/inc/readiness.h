@@ -36,5 +36,7 @@ NodeReadinessState readiness_get_boot(ReadinessMonitor *monitor,
 void readiness_boot_started(ReadinessMonitor *monitor);
 void readiness_app_started(ReadinessMonitor *monitor, App *app);
 void readiness_app_exited(ReadinessMonitor *monitor, App *app);
+bool readiness_local_alive(ReadinessMonitor *monitor, App *app, bool trial);
+bool readiness_local_stalled(ReadinessMonitor *monitor, App *app);
 json_t *readiness_status_json(ReadinessMonitor *monitor);
 json_t *readiness_connectivity_json(ReadinessMonitor *monitor);

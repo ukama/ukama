@@ -7,6 +7,7 @@
  */
 
 #include "supervisor.h"
+#include "health.h"
 #include "space.h"
 #include "app.h"
 #include "installer.h"
@@ -30,6 +31,8 @@
 #include <time.h>
 
 #include "usys_log.h"
+
+#define MAX_APP_RESTARTS 3
 
 struct Supervisor {
     Config         *config;
@@ -65,9 +68,9 @@ static void action_free(Action *a) {
 
 static void ready_touch(Config *config) {
 
-    FILE *f;
-    char *p;
-    char *slash;
+    FILE *f = NULL;
+    char *p = NULL;
+    char *slash = NULL;
 
     if (!config || !config->readyFile) {
         return;
@@ -94,7 +97,7 @@ static void ready_touch(Config *config) {
 
 static char* app_exec_path(Config *config, App *app) {
 
-    char *p;
+    char *p = NULL;
 
     if (!config || !app || !app->cmd) {
         return NULL;
@@ -118,10 +121,10 @@ static char* app_exec_path(Config *config, App *app) {
 
 static bool app_start(Supervisor *s, App *app) {
 
-    char *execPath;
-    bool ok;
-    time_t now;
-    Config *config;
+    char *execPath = NULL;
+    bool ok = false;
+    time_t now = 0;
+    Config *config = NULL;
 
     execPath = NULL;
     ok = false;
@@ -131,6 +134,7 @@ static bool app_start(Supervisor *s, App *app) {
     }
 
     config = s->config;
+    app->intentionallyStopped = false;
 
     execPath = app_exec_path(config, app);
     if (!execPath) {
@@ -143,7 +147,7 @@ static bool app_start(Supervisor *s, App *app) {
     app->reason = APP_REASON_STARTED;
     app->restartAt = 0;
 
-    now = time(NULL);
+    now = health_now();
     restart_policy_on_start(config, app, now);
 
     ok = app_runtime_start(config, app, execPath);
@@ -162,17 +166,23 @@ static bool app_start(Supervisor *s, App *app) {
     return ok;
 }
 
-static bool app_stop(Config *config, App *app, AppReason reason) {
+static bool app_stop(Supervisor *s, App *app, AppReason reason) {
 
-    bool ok;
+    bool ok = false;
 
-    if (!config || !app) {
+    if (!s || !app) {
         return false;
     }
 
+    readiness_app_exited(s->ctx->readiness, app);
     app->restartAt = 0;
 
-    if (app->pid <= 0 || app->pgid <= 0) {
+    if (app->pid > 0 && app->pgid <= 0) {
+        readiness_app_started(s->ctx->readiness, app);
+        return false;
+    }
+    if (app->pid <= 0) {
+        app->intentionallyStopped = reason == APP_REASON_TERMINATED;
         app->state = APP_STATE_STOPPED;
         app->reason = reason;
         return true;
@@ -181,9 +191,15 @@ static bool app_stop(Config *config, App *app, AppReason reason) {
     app->state = APP_STATE_STOPPING;
     app->reason = reason;
 
-    ok = app_runtime_stop(config, app);
+    ok = app_runtime_stop(s->config, app);
+    if (!ok) {
+        app->state = APP_STATE_RUNNING;
+        readiness_app_started(s->ctx->readiness, app);
+        return false;
+    }
 
     app->state = APP_STATE_STOPPED;
+    app->intentionallyStopped = reason == APP_REASON_TERMINATED;
     if (app->lastExitSignal == SIGKILL) {
         app->reason = APP_REASON_KILLED;
     } else {
@@ -195,10 +211,11 @@ static bool app_stop(Config *config, App *app, AppReason reason) {
 
 static bool app_restart(Supervisor *s, App *app) {
 
-    if (!s || !s->config || !app) return false;
+    if (!s || !s->config || !app) {
+        return false;
+    }
 
-    if (!app_stop(s->config, app, APP_REASON_RESTART)) {
-        app->state = APP_STATE_FAILED;
+    if (!app_stop(s, app, APP_REASON_RESTART)) {
         app->reason = APP_REASON_RESTART_FAILED;
         return false;
     }
@@ -223,8 +240,8 @@ static bool app_is_self(const App *app) {
 
 static void supervisor_stop_all_apps(Supervisor *s) {
 
-    Space *sp;
-    App *a;
+    Space *sp = NULL;
+    App *a = NULL;
 
     if (!s) {
         return;
@@ -239,7 +256,7 @@ static void supervisor_stop_all_apps(Supervisor *s) {
                  a->state == APP_STATE_STARTING ||
                  a->state == APP_STATE_FAILED)) {
                 usys_log_info("shutdown: stopping %s/%s", a->space, a->name);
-                app_stop(s->config, a, APP_REASON_TERMINATED);
+                app_stop(s, a, APP_REASON_TERMINATED);
             }
             a = a->next;
         }
@@ -249,110 +266,148 @@ static void supervisor_stop_all_apps(Supervisor *s) {
     state_store_save(s->config, s->spaceList);
 }
 
-static void supervisor_reap(Supervisor *s) {
+/* Charge only unplanned failures. Never start a second live instance. */
+static bool repair_available(Supervisor *s, App *app) {
 
-    int status;
-    pid_t pid;
-    Space *sp;
-    App *a;
-    time_t now;
-    int delay;
+    restart_policy_on_exit(s->config, app, health_now());
+    if (!app->healthEnabled || app->restartCount <= MAX_APP_RESTARTS) {
+        return true;
+    }
 
-    if (!s) {
+    if (app->recoverOnFailure) {
+        app->recoveryRequested = true;
+        app->restartAt = 0;
+        health_request(&s->ctx->health, app->space, app->name);
+        return false;
+    }
+
+    /* Ordinary services keep retrying on A at the capped backoff. */
+    app->nextBackoffSec = s->config->restartMaxBackoffSec;
+    return true;
+}
+
+static void schedule_restart(Supervisor *s, App *app) {
+
+    time_t now = health_now();
+    int delay = 0;
+
+    readiness_app_exited(s->ctx->readiness, app);
+    if (!repair_available(s, app)) {
         return;
     }
 
+    delay = restart_policy_next_delay(s->config, app, now);
+    app->restartAt = now + delay;
+    usys_log_warn("app: %s/%s retry in %d sec", app->space, app->name, delay);
+}
+
+static void note_exit(Supervisor *s, App *app, int status) {
+
+    app_runtime_note_exit(app, status);
+    if (app->state == APP_STATE_STOPPING || app->state == APP_STATE_STOPPED) {
+        app->restartAt = 0;
+        app->state = APP_STATE_STOPPED;
+        return;
+    }
+
+    if (app->lastExitCode || app->lastExitSignal) {
+        app->state = APP_STATE_FAILED;
+        app->reason = APP_REASON_CRASHED;
+    } else {
+        app->state = APP_STATE_STOPPED;
+        app->reason = APP_REASON_EXITED;
+    }
+
+    schedule_restart(s, app);
+    state_store_save(s->config, s->spaceList);
+}
+
+static void supervisor_reap(Supervisor *s) {
+
+    int status = 0;
+    pid_t pid = 0;
+    Space *space = NULL;
+    App *app = NULL;
+
     while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-
-        sp = s->spaceList;
-        while (sp) {
-            a = sp->appList;
-            while (a) {
-                if (a->pid == pid) {
-                    app_runtime_note_exit(a, status);
-                    now = time(NULL);
-                    restart_policy_on_exit(s->config, a, now);
-
-                    if (a->state == APP_STATE_STOPPING ||
-                        a->state == APP_STATE_STOPPED) {
-                        a->restartAt = 0;
-                        a->state = APP_STATE_STOPPED;
-                        if (a->reason == APP_REASON_NONE) {
-                            a->reason = APP_REASON_TERMINATED;
-                        }
-                        state_store_save(s->config, s->spaceList);
-                        break;
-                    }
-
-                    if (a->lastExitCode != 0 || a->lastExitSignal != 0) {
-                        a->state = APP_STATE_FAILED;
-                        a->reason = APP_REASON_CRASHED;
-                    } else {
-                        a->state = APP_STATE_STOPPED;
-                        a->reason = APP_REASON_EXITED;
-                    }
-
-                    delay = restart_policy_next_delay(s->config, a, now);
-                    a->restartAt = now + delay;
-                    if (s->ctx) {
-                        readiness_app_exited(s->ctx->readiness, a);
-                    }
-                    usys_log_error("app: exited %s/%s reason=%d "
-                                   "restart in %d sec",
-                                   a->space, a->name, a->reason, delay);
-                    state_store_save(s->config, s->spaceList);
+        for (space = s->spaceList; space; space = space->next) {
+            for (app = space->appList; app; app = app->next) {
+                if (app->pid == pid) {
+                    note_exit(s, app, status);
                     break;
                 }
-                a = a->next;
             }
-            sp = sp->next;
         }
     }
 }
 
+static void restart_stalled(Supervisor *s, App *app) {
+
+    ReadinessMonitor *monitor = s->ctx->readiness;
+
+    if (app->restartAt > health_now() ||
+        !readiness_local_stalled(monitor, app)) {
+        return;
+    }
+
+    health_publish(&s->ctx->health, s->spaceList, false);
+    if (!lifecycle_guard_begin(app)) {
+        return;
+    }
+
+    /* The guard can take time. Discard faults cleared while waiting. */
+    if (!readiness_local_stalled(monitor, app) || !repair_available(s, app)) {
+        lifecycle_guard_end(app);
+        return;
+    }
+
+    usys_log_warn("health: restarting stalled %s/%s", app->space, app->name);
+    if (!app_restart(s, app) && !app->pid) {
+        /* The failed launch is a new fault. Reserve the next retry. */
+        schedule_restart(s, app);
+    } else if (app->restartCount > MAX_APP_RESTARTS) {
+        app->restartAt = health_now() + s->config->restartMaxBackoffSec;
+    }
+    lifecycle_guard_end(app);
+    state_store_save(s->config, s->spaceList);
+}
+
+static void supervise_app(Supervisor *s, App *app) {
+
+    if (app->intentionallyStopped || app->recoveryRequested) {
+        return;
+    }
+
+    if (app->pid > 0) {
+        if (app->healthEnabled && app->state == APP_STATE_RUNNING) {
+            restart_stalled(s, app);
+        }
+        return;
+    }
+
+    if (!app->restartAt || health_now() < app->restartAt) {
+        return;
+    }
+
+    app->restartAt = 0;
+    usys_log_info("app: restarting %s/%s", app->space, app->name);
+    if (!app_start(s, app)) {
+        app->reason = APP_REASON_RESTART_FAILED;
+        schedule_restart(s, app);
+    }
+    state_store_save(s->config, s->spaceList);
+    health_progress();
+}
+
 static void supervisor_restart_due(Supervisor *s) {
 
-    Space *sp;
-    App *a;
-    time_t now;
-    int delay;
+    Space *space = NULL;
+    App *app = NULL;
 
-    if (!s) return;
-
-    now = time(NULL);
-    sp = s->spaceList;
-
-    while (sp) {
-        a = sp->appList;
-        while (a) {
-            if (a->restartAt > 0 && now >= a->restartAt) {
-                a->restartAt = 0;
-                usys_log_info("app: restarting %s/%s",
-                              a->space,
-                              a->name);
-
-                if (!app_start(s, a)) {
-                    a->state = APP_STATE_FAILED;
-                    a->reason = APP_REASON_RESTART_FAILED;
-                    restart_policy_on_exit(s->config, a, now);
-                    delay = restart_policy_next_delay(s->config, a, now);
-                    a->restartAt = now + delay;
-                    if (s->ctx) {
-                        readiness_app_exited(s->ctx->readiness, a);
-                    }
-                    usys_log_error("app: restart failed %s/%s "
-                                   "retry in %d sec",
-                                   a->space,
-                                   a->name,
-                                   delay);
-                }
-
-                state_store_save(s->config, s->spaceList);
-            }
-
-            a = a->next;
+    for (space = s->spaceList; space; space = space->next) {
+        for (app = space->appList; app; app = app->next) {
+            supervise_app(s, app);
         }
-        sp = sp->next;
     }
 }
 
@@ -373,13 +428,13 @@ static bool app_skip_version_check(App *app) {
 
 static bool app_wait_commit(Config *config, App *app) {
 
-    time_t start;
+    time_t start = 0;
 
     if (!config || !app) {
         return false;
     }
 
-    start = time(NULL);
+    start = health_now();
     while (true) {
 
         if (wc_app_ping(config, app)) {
@@ -392,7 +447,8 @@ static bool app_wait_commit(Config *config, App *app) {
             }
         }
 
-        if ((int)(time(NULL) - start) >= config->commitTimeoutSec) {
+        health_progress();
+        if (!start || health_now() - start >= config->commitTimeoutSec) {
             break;
         }
 
@@ -405,11 +461,11 @@ static bool app_wait_commit(Config *config, App *app) {
 static bool run_space(Supervisor *supervisor,
                       const char *spaceName) {
 
-    Space *s;
+    Space *s = NULL;
     App   *a;
     bool  ok;
     bool  allOk;
-    Config *config;
+    Config *config = NULL;
 
     if (!supervisor || !supervisor->config) {
         return false;
@@ -427,6 +483,7 @@ static bool run_space(Supervisor *supervisor,
     while (a) {
 
         ok = installer_ensure_installed(config, a, NULL);
+        health_progress();
         if (!ok) {
             allOk = false;
 
@@ -461,6 +518,9 @@ static bool run_space(Supervisor *supervisor,
         ok = app_start(supervisor, a);
         if (!ok) {
             usys_log_error("space: start failed %s/%s", a->space, a->name);
+            if (a->healthEnabled) {
+                schedule_restart(supervisor, a);
+            }
             allOk = false;
 
             a = a->next;
@@ -478,8 +538,8 @@ static bool update_self(Supervisor *s,
                         const char *tag,
                         const char *hub) {
 
-    char *oldTag;
-    char *oldLastGood;
+    char *oldTag = NULL;
+    char *oldLastGood = NULL;
 
     if (!s || !s->config || !a || !tag) {
         return false;
@@ -547,9 +607,9 @@ static bool perform_update(Supervisor *s,
                            const char *tag,
                            const char *hub) {
 
-    App *a;
-    char *oldTag;
-    char *oldLastGood;
+    App *a = NULL;
+    char *oldTag = NULL;
+    char *oldLastGood = NULL;
 
     if (!s || !space || !name || !tag) {
         return false;
@@ -574,7 +634,11 @@ static bool perform_update(Supervisor *s,
 
     usys_log_info("update: %s/%s -> %s", space, name, tag);
 
-    app_stop(s->config, a, APP_REASON_UPDATE);
+    if (!app_stop(s, a, APP_REASON_UPDATE)) {
+        free(oldTag);
+        free(oldLastGood);
+        return false;
+    }
 
     free(a->tag);
     a->tag = strdup(tag);
@@ -614,7 +678,11 @@ static bool perform_update(Supervisor *s,
 
     if (!app_wait_commit(s->config, a)) {
         usys_log_error("update: commit failed %s/%s auto-revert", space, name);
-        app_stop(s->config, a, APP_REASON_UPDATE);
+        if (!app_stop(s, a, APP_REASON_UPDATE)) {
+            free(oldTag);
+            free(oldLastGood);
+            return false;
+        }
         free(a->tag);
         a->tag = oldTag;
         installer_switch_current(s->config, a);
@@ -640,13 +708,17 @@ static bool update_one_app(Supervisor *s,
                            const char *hub) {
 
     App *app = app_find(s->spaceList, space, name);
-    bool ok;
+    bool ok = false;
 
     if (!app || !lifecycle_guard_begin(app)) {
         return false;
     }
 
     ok = perform_update(s, space, name, tag, hub);
+    if (!ok && app->state == APP_STATE_FAILED && !app->pid &&
+        !app->restartAt && !app->intentionallyStopped) {
+        schedule_restart(s, app);
+    }
 
     if (!s->ctx || !s->ctx->switchRequested) {
         lifecycle_guard_end(app);
@@ -657,8 +729,8 @@ static bool update_one_app(Supervisor *s,
 
 static void finish_guards(Supervisor *s) {
 
-    Space *space;
-    App *app;
+    Space *space = NULL;
+    App *app = NULL;
 
     if (!s->applicationsStarted || (s->ctx && s->ctx->switchRequested)) {
         return;
@@ -667,6 +739,9 @@ static void finish_guards(Supervisor *s) {
     for (space = s->spaceList; space != NULL; space = space->next) {
         for (app = space->appList; app != NULL; app = app->next) {
             lifecycle_guard_end(app);
+            if (app->lifecycleGuard) {
+                health_progress();
+            }
         }
     }
 }
@@ -678,8 +753,8 @@ static bool update_app(Supervisor *s,
                        const char *hub) {
 
     Space *sp =  NULL;
-    bool matched;
-    bool ok;
+    bool matched = false;
+    bool ok = false;
 
     if (!s || !name || !tag) {
         return false;
@@ -713,9 +788,11 @@ static bool update_app(Supervisor *s,
 
 static void run_all_spaces(Supervisor *s) {
 
-    Space *space;
+    Space *space = NULL;
 
-    if (!s || s->applicationsStarted) return;
+    if (!s || s->applicationsStarted) {
+        return;
+    }
 
     space = s->spaceList;
     while (space) {
@@ -726,7 +803,9 @@ static void run_all_spaces(Supervisor *s) {
     }
 
     s->applicationsStarted = true;
-    if (s->ctx) s->ctx->bootCompleted = 1;
+    if (s->ctx) {
+        s->ctx->bootCompleted = 1;
+    }
     usys_log_info("lifecycle: startup gate released");
 }
 
@@ -742,14 +821,18 @@ static const char *lifecycle_gate_str(LifecycleGateState state) {
 
 static void drive_lifecycle_gate(Supervisor *s) {
 
-    LifecycleGateState state;
-    NodeReadinessState bootState;
-    bool bootHealthy;
-    bool bootResultAvailable;
-    char bootReason[STARTERD_READY_REASON_LEN];
+    LifecycleGateState state = LIFECYCLE_GATE_UNAVAILABLE;
+    NodeReadinessState bootState = NODE_READINESS_PENDING;
+    bool bootHealthy = false;
+    bool bootResultAvailable = false;
+    char bootReason[STARTERD_READY_REASON_LEN] = {0};
 
-    if (!s || !s->bootDone || s->applicationsStarted) return;
-    if (s->ctx && s->ctx->switchRequested) return;
+    if (!s || !s->bootDone || s->applicationsStarted) {
+        return;
+    }
+    if (s->ctx && s->ctx->switchRequested) {
+        return;
+    }
 
     bootState = readiness_get_boot(s->ctx ? s->ctx->readiness : NULL,
                                    bootReason,
@@ -784,9 +867,15 @@ static void drive_lifecycle_gate(Supervisor *s) {
         }
     }
 
-    if (!s->lifecycleCheckedIn) return;
+    if (!s->lifecycleCheckedIn) {
+        /* Local contact is independent of a remote readiness decision. */
+        s->lifecycleGate = wc_lifecycle_gate(s->config);
+        return;
+    }
 
-    if (s->ctx && s->ctx->updateInProgress) return;
+    if (s->ctx && s->ctx->updateInProgress) {
+        return;
+    }
 
     state = wc_lifecycle_gate(s->config);
     if (state != s->lifecycleGate) {
@@ -800,115 +889,174 @@ static void drive_lifecycle_gate(Supervisor *s) {
     }
 
     if (state == LIFECYCLE_GATE_OPEN) {
+        health_publish(&s->ctx->health, s->spaceList, false);
         run_all_spaces(s);
     }
 }
 
-static void* supervisor_thread(void *arg) {
+/* Local boot is separate from whether the backend is reachable. */
+static bool local_boot_complete(Supervisor *s) {
 
-    Supervisor *s;
-    Action *a;
+    StarterContext *ctx = s->ctx;
+    Space *space = NULL;
+    App *app = NULL;
+    bool trial = false;
+    bool boot = false;
+    bool observed = false;
 
-    s = (Supervisor *)arg;
-
-    pthread_mutex_lock(&s->mu);
-
-    while (s->running) {
-
-        supervisor_reap(s);
-        supervisor_restart_due(s);
-
-        a = actions_dequeue(s->queue);
-        if (!a) {
-            struct timespec ts;
-
-            pthread_mutex_unlock(&s->mu);
-            drive_lifecycle_gate(s);
-            finish_guards(s);
-            pthread_mutex_lock(&s->mu);
-
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_sec += 1;
-            pthread_cond_timedwait(&s->cv, &s->mu, &ts);
-            continue;
-        }
-
-        pthread_mutex_unlock(&s->mu);
-
-        if (a->type == ACTION_RUN_BOOT) {
-            s->bootLaunchHealthy = run_space(s,
-                                             s->config->bootSpace);
-            if (!s->bootLaunchHealthy) {
-                usys_log_warn("boot: one or more applications "
-                              "failed to launch");
-            } else {
-                usys_log_info("boot: applications launched");
-            }
-
-            /*
-             * starter.d is the node orchestrator. It must remain alive even when
-             * one managed app is missing or pending.
-             */
-            s->bootDone = true;
-            if (s->ctx) {
-                readiness_boot_started(s->ctx->readiness);
-            }
-            ready_touch(s->config);
-            state_store_save(s->config, s->spaceList);
-
-        } else if (a->type == ACTION_RUN_ALL) {
-            run_all_spaces(s);
-        } else if (a->type == ACTION_TERMINATE_APP) {
-            App *app;
-
-            app = app_find(s->spaceList, a->space, a->name);
-            if (app && lifecycle_guard_begin(app)) {
-                usys_log_info("terminate: %s/%s", a->space, a->name);
-                app_stop(s->config, app, APP_REASON_TERMINATED);
-                lifecycle_guard_end(app);
-                state_store_save(s->config, s->spaceList);
-            }
-            if (s->ctx) {
-                s->ctx->terminateRequested = 0;
-            }
-        } else if (a->type == ACTION_RESTART_APP) {
-            App *app;
-
-            app = app_find(s->spaceList, a->space, a->name);
-            if (!app || !lifecycle_guard_begin(app) || !app_restart(s, app)) {
-                usys_log_error("restart: failed %s/%s",
-                               a->space ? a->space : "(null)",
-                               a->name ? a->name : "(null)");
-            } else {
-                usys_log_info("restart: completed %s/%s",
-                              a->space,
-                              a->name);
-            }
-            state_store_save(s->config, s->spaceList);
-
-            if (app) {
-                lifecycle_guard_end(app);
-            }
-
-            if (s->ctx) s->ctx->restartRequested = 0;
-        } else if (a->type == ACTION_UPDATE_APP) {
-            if (!update_app(s, a->space, a->name, a->tag, a->hub)) {
-                usys_log_error("update: failed %s/%s -> %s",
-                               a->space ? a->space : "(null)",
-                               a->name ? a->name :   "(null)",
-                               a->tag ? a->tag :     "(null)");
-            }
-            if (s->ctx) {
-                s->ctx->updateInProgress = 0;
-            }
-        }
-
-        action_free(a);
-
-        pthread_mutex_lock(&s->mu);
+    if (!s->bootDone || ctx->updateInProgress || ctx->switchRequested ||
+        ctx->terminateRequested || ctx->restartRequested) {
+        return false;
     }
 
+    if (!s->applicationsStarted &&
+        s->lifecycleGate == LIFECYCLE_GATE_UNAVAILABLE) {
+        return false;
+    }
+    /* The aggregate gate may report a remote fault. In that case
+     * require local evidence from the boot space before confirming A.
+     */
+    if (s->lifecycleGate == LIFECYCLE_GATE_FAULTY &&
+        !s->bootLaunchHealthy) {
+        return false;
+    }
+
+    trial = health_trial(&ctx->health);
+    if (trial && (!s->applicationsStarted || !s->bootLaunchHealthy)) {
+        return false;
+    }
+
+    for (space = s->spaceList; space; space = space->next) {
+        boot = !strcmp(space->name, s->config->bootSpace);
+        if (!trial && !boot && !s->applicationsStarted) {
+            continue;
+        }
+        for (app = space->appList; app; app = app->next) {
+            if (boot && app->pid > 0 &&
+                readiness_local_alive(ctx->readiness, app, false)) {
+                observed = true;
+            }
+            if (!app->recoverOnFailure) {
+                continue;
+            }
+            if (!trial && (app->intentionallyStopped ||
+                           app->installState == INSTALL_STATE_PENDING)) {
+                continue;
+            }
+            if (app->state != APP_STATE_RUNNING || app->pid <= 0 ||
+                !readiness_local_alive(ctx->readiness, app, trial)) {
+                return false;
+            }
+        }
+    }
+
+    return s->lifecycleGate != LIFECYCLE_GATE_FAULTY || observed;
+}
+
+static void run_action(Supervisor *s, Action *action) {
+
+    StarterContext *ctx = s->ctx;
+    App *app = NULL;
+
+    switch (action->type) {
+    case ACTION_RUN_BOOT:
+        s->bootLaunchHealthy = run_space(s, s->config->bootSpace);
+        if (!s->bootLaunchHealthy) {
+            usys_log_warn("boot: one or more apps failed to launch");
+        }
+        s->bootDone = true;
+        readiness_boot_started(ctx->readiness);
+        ready_touch(s->config);
+        state_store_save(s->config, s->spaceList);
+        break;
+
+    case ACTION_RUN_ALL:
+        run_all_spaces(s);
+        break;
+
+    case ACTION_TERMINATE_APP:
+        app = app_find(s->spaceList, action->space, action->name);
+        if (app && lifecycle_guard_begin(app)) {
+            usys_log_info("terminate: %s/%s", app->space, app->name);
+            app_stop(s, app, APP_REASON_TERMINATED);
+            lifecycle_guard_end(app);
+            state_store_save(s->config, s->spaceList);
+        }
+        ctx->terminateRequested = false;
+        break;
+
+    case ACTION_RESTART_APP:
+        app = app_find(s->spaceList, action->space, action->name);
+        if (!app || !lifecycle_guard_begin(app)) {
+            usys_log_error("restart: unavailable %s/%s",
+                           action->space, action->name);
+        } else if (!app_restart(s, app)) {
+            if (!app->pid) {
+                schedule_restart(s, app);
+            }
+            usys_log_error("restart: failed %s/%s",
+                           action->space, action->name);
+        } else {
+            usys_log_info("restart: completed %s/%s", app->space, app->name);
+        }
+        state_store_save(s->config, s->spaceList);
+        if (app) {
+            lifecycle_guard_end(app);
+        }
+        ctx->restartRequested = false;
+        break;
+
+    case ACTION_UPDATE_APP:
+        if (!update_app(s, action->space, action->name,
+                        action->tag, action->hub)) {
+            usys_log_error("update: failed %s -> %s",
+                           action->name, action->tag);
+        }
+        ctx->updateInProgress = false;
+        break;
+
+    default:
+        break;
+    }
+}
+
+static void *supervisor_thread(void *arg) {
+
+    Supervisor *s = arg;
+    Health *health = &s->ctx->health;
+    Action *action = NULL;
+    struct timespec deadline = {0};
+    bool completed = false;
+
+    health_bind(health);
+    pthread_mutex_lock(&s->mu);
+    while (s->running) {
+        action = actions_dequeue(s->queue);
+        pthread_mutex_unlock(&s->mu);
+
+        supervisor_reap(s);
+        if (action) {
+            health_publish(health, s->spaceList, false);
+            run_action(s, action);
+            action_free(action);
+        } else {
+            supervisor_restart_due(s);
+            drive_lifecycle_gate(s);
+            finish_guards(s);
+        }
+
+        completed = local_boot_complete(s);
+        health_publish(health, s->spaceList, completed);
+        pthread_mutex_lock(&s->mu);
+        if (!s->running || s->queue->head) {
+            continue;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &deadline);
+        deadline.tv_sec++;
+        pthread_cond_timedwait(&s->cv, &s->mu, &deadline);
+    }
     pthread_mutex_unlock(&s->mu);
+
     return NULL;
 }
 
@@ -917,7 +1065,8 @@ Supervisor* supervisor_start(Config *config,
                              ActionQueue *queue,
                              StarterContext *ctx) {
 
-    Supervisor *s;
+    Supervisor *s = NULL;
+    pthread_condattr_t attr = {0};
 
     if (!config || !spaceList || !queue || !ctx) {
         return NULL;
@@ -933,8 +1082,15 @@ Supervisor* supervisor_start(Config *config,
     s->queue = queue;
     s->ctx = ctx;
 
+    if (!health_init(&ctx->health, spaceList)) {
+        free(s);
+        return NULL;
+    }
     pthread_mutex_init(&s->mu, NULL);
-    pthread_cond_init(&s->cv, NULL);
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&s->cv, &attr);
+    pthread_condattr_destroy(&attr);
 
     s->running = true;
     s->bootDone = false;
@@ -947,6 +1103,7 @@ Supervisor* supervisor_start(Config *config,
     if (pthread_create(&s->thread, NULL, supervisor_thread, s) != 0) {
         pthread_mutex_destroy(&s->mu);
         pthread_cond_destroy(&s->cv);
+        health_destroy(&ctx->health);
         free(s);
         return NULL;
     }
@@ -968,6 +1125,7 @@ void supervisor_stop(Supervisor *s) {
     pthread_join(s->thread, NULL);
 
     supervisor_stop_all_apps(s);
+    health_destroy(&s->ctx->health);
 
     pthread_mutex_destroy(&s->mu);
     pthread_cond_destroy(&s->cv);
@@ -975,15 +1133,28 @@ void supervisor_stop(Supervisor *s) {
     free(s);
 }
 
-bool supervisor_signal(Supervisor *s) {
+bool supervisor_submit(Supervisor *s, Action *action) {
 
-    if (!s) {
+    StarterContext *ctx = NULL;
+    bool accepted = false;
+
+    if (!s || !action) {
         return false;
     }
 
+    ctx = s->ctx;
     pthread_mutex_lock(&s->mu);
-    pthread_cond_broadcast(&s->cv);
+    if (s->running && !ctx->switchRequested && !ctx->updateInProgress &&
+        !ctx->terminateRequested && !ctx->restartRequested) {
+        accepted = actions_enqueue(s->queue, action);
+    }
+    if (accepted) {
+        ctx->updateInProgress = action->type == ACTION_UPDATE_APP;
+        ctx->terminateRequested = action->type == ACTION_TERMINATE_APP;
+        ctx->restartRequested = action->type == ACTION_RESTART_APP;
+        pthread_cond_signal(&s->cv);
+    }
     pthread_mutex_unlock(&s->mu);
 
-    return true;
+    return accepted;
 }

@@ -57,6 +57,15 @@ typedef struct App {
 
     char *lastGoodTag;
 
+    bool healthEnabled;
+    bool recoverOnFailure;
+    bool intentionallyStopped;
+    bool recoveryRequested;
+    bool localAlive;
+    unsigned localMisses;
+    time_t localChecked;
+    time_t localStart;
+
     bool readinessRequired;
     uint32_t readinessGeneration;
     AppReadinessState readinessState;

@@ -19,7 +19,6 @@
 #include "web_service.h"
 #include "web_client.h"
 #include "network.h"
-#include "jserdes.h"
 #include "supervisor.h"
 #include "http_status.h"
 #include "app.h"
@@ -35,7 +34,7 @@ static int ws_reply_text(struct _u_response *resp,
 
 static json_t *ws_load_json_body(const struct _u_request *req) {
 
-    json_error_t err;
+    json_error_t err = {0};
 
     if (!req || !req->binary_body || req->binary_body_length <= 0) {
         usys_log_error("web: empty json body");
@@ -118,11 +117,11 @@ static int ws_ready_cb(const struct _u_request *req,
                        struct _u_response *resp,
                        void *userData) {
 
-    StarterContext *ctx;
-    NodeReadinessState state;
-    json_t *json;
-    char reason[STARTERD_READY_REASON_LEN];
-    int status;
+    StarterContext *ctx = NULL;
+    NodeReadinessState state = NODE_READINESS_PENDING;
+    json_t *json = NULL;
+    char reason[STARTERD_READY_REASON_LEN] = {0};
+    int status = 0;
 
     (void)req;
 
@@ -161,12 +160,12 @@ static int ws_status_cb(const struct _u_request *req,
                         struct _u_response *resp,
                         void *userData) {
 
-    StarterContext *ctx;
-    json_t *j;
-    json_t *meta;
-    json_t *readiness;
-    json_t *connectivity;
-    char *body;
+    StarterContext *ctx = NULL;
+    json_t *j = NULL;
+    json_t *meta = NULL;
+    json_t *readiness = NULL;
+    json_t *connectivity = NULL;
+    char *body = NULL;
 
     (void)req;
 
@@ -177,35 +176,34 @@ static int ws_status_cb(const struct _u_request *req,
                              HttpStatusStr(HttpStatus_InternalServerError));
     }
 
-    j = jserdes_status_json(ctx->spaceList);
+    meta = json_object();
+    j = meta ? health_status(&ctx->health, meta) : NULL;
     if (!j) {
+        json_decref(meta);
         return ws_reply_text(resp,
                              HttpStatus_InternalServerError,
                              HttpStatusStr(HttpStatus_InternalServerError));
     }
 
-    meta = json_object();
-    if (meta) {
-        json_object_set_new(meta, "updateInProgress",
-                            json_boolean(ctx->updateInProgress ? 1 : 0));
-        json_object_set_new(meta, "terminateRequested",
-                            json_boolean(ctx->terminateRequested ? 1 : 0));
-        json_object_set_new(meta, "restartRequested",
-                            json_boolean(ctx->restartRequested ? 1 : 0));
-        json_object_set_new(meta, "switchRequested",
-                            json_boolean(ctx->switchRequested ? 1 : 0));
-        json_object_set_new(meta, "exitCode",
-                            json_integer(ctx->exitCode));
-        readiness = readiness_status_json(ctx->readiness);
-        connectivity = readiness_connectivity_json(ctx->readiness);
-        if (readiness) {
-            json_object_set_new(meta, "readiness", readiness);
-        }
-        if (connectivity) {
-            json_object_set_new(meta, "connectivity", connectivity);
-        }
-        json_object_set_new(j, "starterd", meta);
+    json_object_set_new(meta, "updateInProgress",
+                        json_boolean(ctx->updateInProgress));
+    json_object_set_new(meta, "terminateRequested",
+                        json_boolean(ctx->terminateRequested));
+    json_object_set_new(meta, "restartRequested",
+                        json_boolean(ctx->restartRequested));
+    json_object_set_new(meta, "switchRequested",
+                        json_boolean(ctx->switchRequested));
+    json_object_set_new(meta, "exitCode", json_integer(ctx->exitCode));
+
+    readiness = readiness_status_json(ctx->readiness);
+    connectivity = readiness_connectivity_json(ctx->readiness);
+    if (readiness) {
+        json_object_set_new(meta, "readiness", readiness);
     }
+    if (connectivity) {
+        json_object_set_new(meta, "connectivity", connectivity);
+    }
+    json_object_set_new(j, "starterd", meta);
 
     body = json_dumps(j, JSON_INDENT(2));
     json_decref(j);
@@ -225,20 +223,28 @@ static bool ws_parse_update(json_t *j,
                             char **tagOut,
                             char **hubOut) {
 
-    json_t *v;
-    json_t *item;
-    const char *space;
-    const char *name;
-    const char *tag;
-    const char *hub;
-    char *hubPayload;
-    size_t i;
-    size_t count;
+    json_t *v = NULL;
+    json_t *item = NULL;
+    const char *space = NULL;
+    const char *name = NULL;
+    const char *tag = NULL;
+    const char *hub = NULL;
+    char *hubPayload = NULL;
+    size_t i = 0;
+    size_t count = 0;
 
-    if (spaceOut) *spaceOut = NULL;
-    if (nameOut)  *nameOut  = NULL;
-    if (tagOut)   *tagOut   = NULL;
-    if (hubOut)   *hubOut   = NULL;
+    if (spaceOut) {
+        *spaceOut = NULL;
+    }
+    if (nameOut) {
+        *nameOut  = NULL;
+    }
+    if (tagOut) {
+        *tagOut   = NULL;
+    }
+    if (hubOut) {
+        *hubOut   = NULL;
+    }
 
     if (!j || !json_is_object(j)) {
         return false;
@@ -312,7 +318,9 @@ static bool ws_parse_update(json_t *j,
         if (!*nameOut) {
             free(hubPayload);
             free(spaceOut ? *spaceOut : NULL);
-            if (spaceOut) *spaceOut = NULL;
+            if (spaceOut) {
+                *spaceOut = NULL;
+            }
             return false;
         }
     }
@@ -324,8 +332,12 @@ static bool ws_parse_update(json_t *j,
             free(spaceOut ? *spaceOut : NULL);
             free(nameOut ?  *nameOut : NULL);
 
-            if (spaceOut) *spaceOut = NULL;
-            if (nameOut)  *nameOut  = NULL;
+            if (spaceOut) {
+                *spaceOut = NULL;
+            }
+            if (nameOut) {
+                *nameOut  = NULL;
+            }
 
             return false;
         }
@@ -344,13 +356,13 @@ static int ws_update_cb(const struct _u_request *req,
                         struct _u_response *resp,
                         void *userData) {
 
-    StarterContext *ctx;
-    json_t *j;
-    char *space;
-    char *name;
-    char *tag;
-    char *hub;
-    Action *a;
+    StarterContext *ctx = NULL;
+    json_t *j = NULL;
+    char *space = NULL;
+    char *name = NULL;
+    char *tag = NULL;
+    char *hub = NULL;
+    Action *a = NULL;
 
     ctx = (StarterContext *)userData;
     if (!ctx || !ctx->queue || !ctx->supervisor || !ctx->spaceList) {
@@ -407,7 +419,6 @@ static int ws_update_cb(const struct _u_request *req,
                              HttpStatusStr(HttpStatus_NotFound));
     }
 
-    ctx->updateInProgress = 1;
 
     a = action_new(ACTION_UPDATE_APP, space, name, tag, hub);
     free(space);
@@ -416,7 +427,7 @@ static int ws_update_cb(const struct _u_request *req,
     free(hub);
     json_decref(j);
 
-    if (!a || !actions_enqueue(ctx->queue, a)) {
+    if (!a || !supervisor_submit(ctx->supervisor, a)) {
         if (a) {
             free(a->space);
             free(a->name);
@@ -424,13 +435,10 @@ static int ws_update_cb(const struct _u_request *req,
             free(a->hub);
             free(a);
         }
-        ctx->updateInProgress = 0;
         return ws_reply_text(resp,
                              HttpStatus_InternalServerError,
                              HttpStatusStr(HttpStatus_InternalServerError));
     }
-
-    supervisor_signal((Supervisor *)ctx->supervisor);
 
     return ws_reply_text(resp,
                          HttpStatus_Accepted,
@@ -441,12 +449,12 @@ static int ws_terminate_cb(const struct _u_request *req,
                            struct _u_response *resp,
                            void *userData) {
 
-    StarterContext *ctx;
-    json_t *j;
-    json_t *v;
-    const char *space;
-    const char *name;
-    Action *a;
+    StarterContext *ctx = NULL;
+    json_t *j = NULL;
+    json_t *v = NULL;
+    const char *space = NULL;
+    const char *name = NULL;
+    Action *a = NULL;
 
     ctx = (StarterContext *)userData;
     if (!ctx || !ctx->queue || !ctx->supervisor || !ctx->spaceList) {
@@ -491,12 +499,11 @@ static int ws_terminate_cb(const struct _u_request *req,
                              HttpStatusStr(HttpStatus_NotFound));
     }
 
-    ctx->terminateRequested = 1;
 
     a = action_new(ACTION_TERMINATE_APP, space, name, NULL, NULL);
     json_decref(j);
 
-    if (!a || !actions_enqueue(ctx->queue, a)) {
+    if (!a || !supervisor_submit(ctx->supervisor, a)) {
         if (a) {
             free(a->space);
             free(a->name);
@@ -504,13 +511,10 @@ static int ws_terminate_cb(const struct _u_request *req,
             free(a->hub);
             free(a);
         }
-        ctx->terminateRequested = 0;
         return ws_reply_text(resp,
                              HttpStatus_InternalServerError,
                              HttpStatusStr(HttpStatus_InternalServerError));
     }
-
-    supervisor_signal((Supervisor *)ctx->supervisor);
 
     return ws_reply_text(resp,
                          HttpStatus_Accepted,
@@ -521,12 +525,12 @@ static int ws_restart_cb(const struct _u_request *req,
                          struct _u_response *resp,
                          void *userData) {
 
-    StarterContext *ctx;
-    json_t *json;
-    json_t *value;
-    const char *space;
-    const char *name;
-    Action *action;
+    StarterContext *ctx = NULL;
+    json_t *json = NULL;
+    json_t *value = NULL;
+    const char *space = NULL;
+    const char *name = NULL;
+    Action *action = NULL;
 
     ctx = (StarterContext *)userData;
     if (!ctx || !ctx->queue || !ctx->supervisor || !ctx->spaceList) {
@@ -570,23 +574,19 @@ static int ws_restart_cb(const struct _u_request *req,
                              HttpStatusStr(HttpStatus_NotFound));
     }
 
-    ctx->restartRequested = 1;
     action = action_new(ACTION_RESTART_APP, space, name, NULL, NULL);
     json_decref(json);
 
-    if (!action || !actions_enqueue(ctx->queue, action)) {
+    if (!action || !supervisor_submit(ctx->supervisor, action)) {
         if (action) {
             free(action->space);
             free(action->name);
             free(action);
         }
-        ctx->restartRequested = 0;
         return ws_reply_text(resp,
                              HttpStatus_InternalServerError,
                              HttpStatusStr(HttpStatus_InternalServerError));
     }
-
-    supervisor_signal((Supervisor *)ctx->supervisor);
 
     return ws_reply_text(resp,
                          HttpStatus_Accepted,

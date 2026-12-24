@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <errno.h>
@@ -36,7 +36,7 @@ static void on_signal(int sig) {
 
 static void setup_signals(void) {
 
-    struct sigaction sa;
+    struct sigaction sa = {0};
 
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_signal;
@@ -46,30 +46,38 @@ static void setup_signals(void) {
 
 static int log_level_from_env(void) {
 
-    const char *v;
+    const char *v = NULL;
 
     v = getenv("STARTERD_LOG_LEVEL");
     if (!v || !*v) {
         return USYS_LOG_DEBUG;
     }
 
-    if (strcmp(v, "debug") == 0) return USYS_LOG_DEBUG;
-    if (strcmp(v, "info") == 0)  return USYS_LOG_INFO;
-    if (strcmp(v, "warn") == 0)  return USYS_LOG_WARN;
-    if (strcmp(v, "error") == 0) return USYS_LOG_ERROR;
+    if (strcmp(v, "debug") == 0) {
+        return USYS_LOG_DEBUG;
+    }
+    if (strcmp(v, "info") == 0) {
+        return USYS_LOG_INFO;
+    }
+    if (strcmp(v, "warn") == 0) {
+        return USYS_LOG_WARN;
+    }
+    if (strcmp(v, "error") == 0) {
+        return USYS_LOG_ERROR;
+    }
 
     return USYS_LOG_DEBUG;
 }
 
 int main(int argc, char **argv) {
 
-    Config config;
-    Space *spaceList;
-    ActionQueue queue;
-    StarterContext ctx;
-    Supervisor *sup;
-    Action *a;
-    int exitCode;
+    Config config = {0};
+    Space *spaceList = NULL;
+    ActionQueue queue = {0};
+    StarterContext ctx = {0};
+    Supervisor *sup = NULL;
+    Action *a = NULL;
+    int exitCode = 0;
 
     (void)argc;
     (void)argv;
@@ -114,19 +122,9 @@ int main(int argc, char **argv) {
 
     actions_init(&queue);
 
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.config             = &config;
-    ctx.spaceList          = spaceList;
-    ctx.queue              = &queue;
-    ctx.supervisor         = NULL;
-    ctx.readiness          = NULL;
-    ctx.uInstance          = NULL;
-    ctx.terminateRequested = 0;
-    ctx.restartRequested   = 0;
-    ctx.switchRequested    = 0;
-    ctx.updateInProgress   = 0;
-    ctx.bootCompleted      = 0;
-    ctx.exitCode           = 0;
+    ctx.config = &config;
+    ctx.spaceList = spaceList;
+    ctx.queue = &queue;
 
     if (!network_init(&ctx)) {
         usys_log_error("startup: network init failed");
@@ -136,9 +134,20 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    ctx.readiness = readiness_start(&config, spaceList, &ctx);
+    if (!ctx.readiness) {
+        usys_log_error("startup: readiness monitor start failed");
+        network_shutdown(&ctx);
+        manifest_free(spaceList);
+        log_router_stop();
+        config_free(&config);
+        return 1;
+    }
+
     sup = supervisor_start(&config, spaceList, &queue, &ctx);
     if (!sup) {
         usys_log_error("startup: supervisor start failed");
+        readiness_stop(ctx.readiness);
         network_shutdown(&ctx);
         manifest_free(spaceList);
         log_router_stop();
@@ -148,35 +157,12 @@ int main(int argc, char **argv) {
 
     ctx.supervisor = sup;
 
-    ctx.readiness = readiness_start(&config, spaceList, &ctx);
-    if (!ctx.readiness) {
-        usys_log_error("startup: readiness monitor start failed");
-        supervisor_stop(sup);
-        network_shutdown(&ctx);
-        manifest_free(spaceList);
-        log_router_stop();
-        config_free(&config);
-        return 1;
-    }
-
-    if (!web_service_start(&ctx)) {
-        usys_log_error("startup: web service start failed");
-        readiness_stop(ctx.readiness);
-        supervisor_stop(sup);
-        network_shutdown(&ctx);
-        manifest_free(spaceList);
-        log_router_stop();
-        config_free(&config);
-        return 1;
-    }
-
     a = action_new(ACTION_RUN_BOOT, NULL, NULL, NULL, NULL);
-    if (!a || !actions_enqueue(&queue, a)) {
+    if (!a || !supervisor_submit(sup, a)) {
         usys_log_error("startup: unable to queue boot action");
-        if (a) free(a);
-        web_service_stop(&ctx);
-        readiness_stop(ctx.readiness);
+        free(a);
         supervisor_stop(sup);
+        readiness_stop(ctx.readiness);
         network_shutdown(&ctx);
         actions_free(&queue);
         manifest_free(spaceList);
@@ -185,7 +171,17 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    supervisor_signal(sup);
+    if (!web_service_start(&ctx)) {
+        usys_log_error("startup: web service start failed");
+        supervisor_stop(sup);
+        readiness_stop(ctx.readiness);
+        network_shutdown(&ctx);
+        actions_free(&queue);
+        manifest_free(spaceList);
+        log_router_stop();
+        config_free(&config);
+        return 1;
+    }
 
     usys_log_info("starterd: running on %s:%d",
                   config.httpAddr, config.httpPort);
@@ -202,8 +198,8 @@ int main(int argc, char **argv) {
     }
 
     web_service_stop(&ctx);
-    readiness_stop(ctx.readiness);
     supervisor_stop(sup);
+    readiness_stop(ctx.readiness);
     network_shutdown(&ctx);
     actions_free(&queue);
     state_store_save(&config, spaceList);

@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #pragma once
@@ -39,6 +39,13 @@ typedef enum {
 bool wc_lifecycle_check_in(Config *config, bool bootHealthy);
 LifecycleGateState wc_lifecycle_gate(Config *config);
 
+typedef enum {
+    LOCAL_UNKNOWN,
+    LOCAL_ALIVE,
+    LOCAL_UNREACHABLE
+} LocalState;
+
+LocalState wc_app_local(Config *config, App *app);
 bool wc_app_ping(Config *config, App *app);
 bool wc_app_version_matches(Config *config,
                             App *app,

@@ -24,4 +24,4 @@ Supervisor* supervisor_start(Config *config,
 
 void supervisor_stop(Supervisor *s);
 
-bool supervisor_signal(Supervisor *s);
+bool supervisor_submit(Supervisor *s, Action *action);
