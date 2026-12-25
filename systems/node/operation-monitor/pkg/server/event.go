@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -28,7 +29,10 @@ import (
 	log "github.com/sirupsen/logrus"
 	cpb "github.com/ukama/ukama/systems/common/pb/events"
 	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
+	copr "github.com/ukama/ukama/systems/common/rest/client/operation"
 )
+
+const updateRulePrefix = "update."
 
 type EventServer struct {
 	epb.UnimplementedEventNotificationServiceServer
@@ -54,6 +58,9 @@ func (e *EventServer) EventNotification(ctx context.Context,
 	case msgbus.PrepareRoute(e.orgName,
 		"event.cloud.local.{{ .Org}}.node.health.apps.changed"):
 		return e.handleAppsChanged(ctx, event)
+	case msgbus.PrepareRoute(e.orgName,
+		"event.cloud.local.{{ .Org}}.node.software.update.completed"):
+		return e.handleUpdateCompleted(event)
 	case msgbus.PrepareRoute(e.orgName,
 		"event.cloud.global.{{ .Org}}.operation.manager.operation.completed"):
 		return e.handleResult(event, db.IntentCompleted,
@@ -102,7 +109,8 @@ func (e *EventServer) handleStateTransition(_ context.Context,
 
 	for i := range intents {
 		intent := &intents[i]
-		if isAppRule(intent.CompletionRule) {
+		if isAppRule(intent.CompletionRule) ||
+			strings.HasPrefix(intent.CompletionRule, updateRulePrefix) {
 			continue
 		}
 		if !ruleMatches(intent.CompletionRule, transition) {
@@ -172,6 +180,44 @@ func (e *EventServer) handleAppsChanged(_ context.Context,
 		if err := e.complete(intent, inventory); err != nil {
 			return nil, err
 		}
+	}
+	return &epb.EventResponse{}, nil
+}
+
+// A trial can appear in the health inventory before Starter commits it.
+// Only Software's confirmed result can satisfy an update.<app>=<tag> rule.
+func (e *EventServer) handleUpdateCompleted(event *epb.Event) (*epb.EventResponse, error) {
+	msg, err := cpb.UnmarshalProtoEvent[epb.SoftwareUpdateResultEvent](event.Msg)
+	if err != nil {
+		return nil, err
+	}
+
+	// Older Software notifications have no operation ID or fencing token.
+	if msg.OperationId == "" || msg.FencingToken == 0 || msg.NodeId == "" ||
+		msg.Name == "" || msg.Version == "" {
+		return &epb.EventResponse{}, nil
+	}
+	opId, err := uuid.FromString(msg.OperationId)
+	if err != nil {
+		return nil, fmt.Errorf("invalid operation id %q: %w", msg.OperationId, err)
+	}
+	intent, err := e.monitor.repo.Get(opId)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return &epb.EventResponse{}, nil
+	case err != nil:
+		return nil, retryable("get intent %s: %v", opId, err)
+	}
+
+	key := updateRulePrefix + msg.Name
+	if intent.Status != db.IntentWatching || intent.ActionType != copr.TypeUpdateSoftware ||
+		intent.FencingToken != msg.FencingToken || !time.Now().Before(intent.Deadline) ||
+		intent.ResourceKey != nodeResourcePrefix+strings.ToLower(msg.NodeId) ||
+		intent.CompletionRule != key+"="+msg.Version {
+		return &epb.EventResponse{}, nil
+	}
+	if err := e.complete(intent, map[string]string{key: msg.Version}); err != nil {
+		return nil, err
 	}
 	return &epb.EventResponse{}, nil
 }

@@ -9,44 +9,50 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
+	"context"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 
+	log "github.com/sirupsen/logrus"
 	"github.com/ukama/ukama/systems/common/ukama"
+	pb "github.com/ukama/ukama/systems/node/software/pb/gen"
 	"github.com/ukama/ukama/systems/node/software/pkg/db"
-	"gorm.io/gorm"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm/clause"
 )
 
 var token = regexp.MustCompile(`^[a-zA-Z0-9_+][a-zA-Z0-9_.+-]{0,126}$`)
 var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-type repairRequest struct {
-	NodeId   string `json:"nodeId"`
-	Board    string `json:"board"`
-	RepairId int64  `json:"repairId"`
-	Kind     string `json:"kind"`
-	Release  string `json:"release"`
-	SHA256   string `json:"sha256"`
-	Size     int64  `json:"size"`
-	URL      string `json:"url,omitempty"`
-	Space    string `json:"space,omitempty"`
-	App      string `json:"app,omitempty"`
-	Tag      string `json:"tag,omitempty"`
+type recoveryReport struct {
+	Board        string        `json:"board"`
+	Mode         string        `json:"mode"`
+	Reason       string        `json:"reason"`
+	Release      string        `json:"release"`
+	LastRepairId *int64        `json:"lastRepairId"`
+	Result       *repairResult `json:"result,omitempty"`
 }
 
-type repairReport struct {
-	Board    string `json:"board"`
+type repairResult struct {
 	RepairId int64  `json:"repairId"`
-	Release  string `json:"release"`
-	SHA256   string `json:"sha256"`
 	Phase    string `json:"phase"`
-	Reason   string `json:"reason"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// The node and board are already identified by the check-in. App repairs
+// default to the current release and a unique space in the manifest.
+type repairRequest struct {
+	RepairId int64  `json:"repairId"`
+	Kind     string `json:"kind"`
+	App      string `json:"app,omitempty"`
+	Space    string `json:"space,omitempty"`
+	Tag      string `json:"tag,omitempty"`
+	Release  string `json:"release,omitempty"`
+	URL      string `json:"url"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
 }
 
 func boardOf(node string) string {
@@ -70,188 +76,121 @@ func exactTag(tag string) bool {
 		!strings.EqualFold(tag, "current")
 }
 
-func (job *repairRequest) valid(origin string) bool {
-	if job.Board == "" || job.Board != boardOf(job.NodeId) ||
-		job.RepairId < 1 || job.Size < 1 || !digest.MatchString(job.SHA256) ||
-		!token.MatchString(job.Release) {
+func (job *repairRequest) valid(report *recoveryReport) bool {
+	if report == nil || report.LastRepairId == nil ||
+		job.RepairId <= *report.LastRepairId || job.Size < 1 ||
+		!digest.MatchString(job.SHA256) || len(job.URL) > 2048 {
 		return false
 	}
-	if job.URL != "" && (origin == "" || len(job.URL) > 2048 ||
-		job.URL != origin+"/v1/repairs/artifacts/"+job.SHA256) {
+	u, err := url.Parse(job.URL)
+	if err != nil || u.Scheme != "http" || u.Hostname() == "" ||
+		u.User != nil || len(u.Path) < 2 ||
+		strings.ContainsAny(job.URL, " \t\r\n#\\") {
 		return false
 	}
 	switch job.Kind {
 	case "image":
-		return job.Space == "" && job.App == "" && job.Tag == ""
+		return token.MatchString(job.Release) && job.App == "" &&
+			job.Space == "" && job.Tag == ""
 	case "app":
-		return token.MatchString(job.App) && token.MatchString(job.Space) &&
-			exactTag(job.Tag) && job.Size <= 512<<20
+		return job.Size <= 512<<20 && token.MatchString(job.App) &&
+			exactTag(job.Tag) && (job.Release == "" ||
+			job.Release == report.Release) &&
+			(job.Space == "" || token.MatchString(job.Space))
 	}
 	return false
 }
 
-func (b *backend) queue(req repairRequest) error {
-	if !req.valid(b.origin) {
+// Store receipts independently of the future repair scheduler. A lost
+// response may deliver the same result again after a reboot.
+func (s *SoftwareServer) saveReceipt(ctx context.Context, node, board string,
+	result *repairResult) error {
+
+	var saved db.RepairReceipt
+
+	if result.RepairId <= 0 || len(result.Reason) > 128 {
 		return errInvalid
 	}
-	data, err := json.Marshal(req)
-	if err != nil || len(data) > 8192 {
+	switch result.Phase {
+	case "confirmed", "trial-failed", "failed", "artifact-unavailable":
+	default:
 		return errInvalid
 	}
-	job := db.Repair{
-		NodeId: req.NodeId, Board: req.Board, RepairId: req.RepairId,
-		Phase: "queued", ActiveNode: &req.NodeId, Request: data,
+	row := db.RepairReceipt{
+		NodeId: node, Board: board, RepairId: result.RepairId,
+		Phase: result.Phase, Reason: result.Reason,
 	}
-	return b.managed.Transaction(func(tx *gorm.DB) error {
-		var last db.Repair
-		var count int64
-
-		lock := clause.Locking{Strength: "UPDATE"}
-		err := tx.Clauses(lock).Where("node_id = ? AND deleted_at IS NULL",
-			req.NodeId).Take(&db.Node{}).Error
-		if err != nil {
-			return err
-		}
-		rows := tx.Where("node_id = ? AND board = ?", req.NodeId, req.Board)
-		err = rows.Order("repair_id DESC").Take(&last).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if last.RepairId == req.RepairId && bytes.Equal(last.Request, data) {
-			return nil
-		}
-		if last.RepairId >= req.RepairId {
-			return errConflict
-		}
-		err = tx.Model(&db.ManagedUpdate{}).
-			Where("active_node = ?", req.NodeId).Count(&count).Error
-		if err != nil {
-			return err
-		}
-		if count != 0 {
-			return errConflict
-		}
-
-		// A new repair replaces undeliverable work. Older results
-		// remain queryable and cannot clear the new job's active slot.
-		err = tx.Model(&db.Repair{}).Where("active_node = ?", req.NodeId).
-			Update("active_node", nil).Error
-		if err != nil {
-			return err
-		}
-		return tx.Create(&job).Error
-	})
-}
-
-func (b *backend) nextRepair(node string, q url.Values) (*db.Repair, error) {
-	var job db.Repair
-
-	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
-	board := q.Get("board")
-	if err != nil || after < 0 || board == "" || board != boardOf(node) {
-		return nil, errInvalid
+	store := s.managed.WithContext(ctx)
+	created := store.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	if created.Error != nil || created.RowsAffected == 1 {
+		return created.Error
 	}
-	if err := b.inRecovery(node); err != nil {
-		return nil, err
-	}
-	err = b.managed.Where("active_node = ? AND board = ?", node, board).
-		Where("repair_id > ?", after).Take(&job).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	return &job, err
-}
-
-func finalRepair(phase string) bool {
-	return phase == "confirmed" || phase == "failed" ||
-		phase == "trial-failed"
-}
-
-func (b *backend) repairResult(node string, data []byte) error {
-	var report repairReport
-
-	if decode(data, &report) != nil || report.RepairId < 1 ||
-		report.Board != boardOf(node) || len(report.Reason) > 128 {
-		return errInvalid
-	}
-	final := finalRepair(report.Phase)
-	if !final && report.Phase != "artifact-unavailable" &&
-		report.Phase != "trial-armed" {
-		return errInvalid
-	}
-
-	return b.managed.Transaction(func(tx *gorm.DB) error {
-		var job db.Repair
-		var request repairRequest
-		lock := clause.Locking{Strength: "UPDATE"}
-
-		err := tx.Clauses(lock).Where("node_id = ? AND board = ?",
-			node, report.Board).Where("repair_id = ?", report.RepairId).
-			Take(&job).Error
-		if err != nil {
-			return err
-		}
-		if decode(job.Request, &request) != nil ||
-			report.Release != request.Release || report.SHA256 != request.SHA256 {
-			return errConflict
-		}
-		if job.Phase == report.Phase && job.Reason == report.Reason {
-			return nil
-		}
-		if finalRepair(job.Phase) ||
-			(job.Phase == "trial-armed" && !final) {
-			return errConflict
-		}
-
-		if job.ActiveNode != nil && report.Phase == "confirmed" &&
-			request.Kind == "app" {
-			if err := repairedApp(tx, request); err != nil {
-				return err
-			}
-		}
-		// A reboot may skip the intermediate trial-armed notification.
-		job.Phase = report.Phase
-		job.Reason = report.Reason
-		if final {
-			job.ActiveNode = nil
-		}
-		return tx.Save(&job).Error
-	})
-}
-
-// Only a confirmed repair of the active target can change app inventory.
-// An image receipt carries no individual application versions.
-func repairedApp(tx *gorm.DB, req repairRequest) error {
-	var app db.Software
-	var desired db.AppDesiredRelease
-
-	lock := clause.Locking{Strength: "UPDATE"}
-	err := tx.Clauses(lock).Where("node_id = ? AND app_name = ?",
-		req.NodeId, req.App).Where("deleted_at IS NULL").Take(&app).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// Discovery will add the app when the node comes online.
-		return nil
-	}
+	err := store.Where("node_id = ? AND board = ?", node, board).
+		Where("repair_id = ? AND phase = ?", row.RepairId, row.Phase).
+		Take(&saved).Error
 	if err != nil {
 		return err
 	}
-	if app.Status == ukama.UpdateInProgress {
+	if saved.Reason != row.Reason && row.Phase != "confirmed" {
 		return errConflict
 	}
-	err = tx.Where("name = ? AND type = ?", req.App, "app").Take(&desired).Error
-	if err == nil {
-		app.DesiredVersion = desired.DesiredVersion
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
+	return nil
+}
+
+// Repair selection is intentionally deferred. No job means stay on B.
+func (s *SoftwareServer) nextRepair(ctx context.Context, node string,
+	report *recoveryReport) (*repairRequest, error) {
+	return nil, nil
+}
+
+func (s *SoftwareServer) Recovery(ctx context.Context,
+	req *pb.ReportRequest) (*pb.ReportResponse, error) {
+
+	var report recoveryReport
+	node := req.GetNodeId()
+	data := req.GetPayload()
+	if len(data) > 8192 || decode(data, &report) != nil ||
+		report.Board == "" || boardOf(node) != report.Board ||
+		report.Mode != "recovery" || report.LastRepairId == nil ||
+		*report.LastRepairId < 0 || !token.MatchString(report.Release) ||
+		report.Reason == "" || len(report.Reason) > 128 {
+		return nil, status.Error(codes.InvalidArgument, "invalid check-in")
 	}
-	app.CurrentVersion = req.Tag
-	app.Status = ukama.UpToDate
-	if app.DesiredVersion != "" &&
-		packageTag(app.DesiredVersion) != packageTag(req.Tag) {
-		app.Status = ukama.UpdateAvailable
+
+	if report.Result != nil {
+		// Only a previously armed trial can be confirmed or fail on boot.
+		phase := report.Result.Phase
+		if (phase == "confirmed" || phase == "trial-failed") &&
+			report.Result.RepairId > *report.LastRepairId {
+			return nil, status.Error(codes.InvalidArgument, "unarmed trial")
+		}
+		err := s.saveReceipt(ctx, node, report.Board, report.Result)
+		if err == errInvalid || err == errConflict {
+			return nil, status.Error(codes.InvalidArgument, "invalid receipt")
+		}
+		if err != nil {
+			return nil, status.Error(codes.Unavailable, "receipt not stored")
+		}
+		return acknowledge(reportAck{
+			RepairId: report.Result.RepairId, Phase: report.Result.Phase,
+		})
 	}
-	entry := "repair " + strconv.FormatInt(req.RepairId, 10) +
-		" confirmed " + req.Tag
-	app.ChangeLogs = append(app.ChangeLogs, entry)
-	return tx.Omit("App").Save(&app).Error
+
+	// Close the production operation if the node has fallen back to B.
+	if err := s.inRecovery(node); err != nil {
+		return nil, status.Error(codes.Unavailable, "update state unavailable")
+	}
+	log.Debugf("recovery node=%s board=%s release=%s last=%d", node,
+		report.Board, report.Release, *report.LastRepairId)
+	job, err := s.nextRepair(ctx, node, &report)
+	if err != nil {
+		return nil, err
+	}
+	if job == nil {
+		return reply(struct{}{})
+	}
+	if !job.valid(&report) {
+		return nil, status.Error(codes.Internal, "invalid repair job")
+	}
+	return reply(job)
 }

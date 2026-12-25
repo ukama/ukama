@@ -94,6 +94,8 @@ func initConfig() {
 			svcConf.NodeGwIPs = ips
 		}
 	}
+	svcConf.MsgClient.ListenerRoutes = append(svcConf.MsgClient.ListenerRoutes,
+		pkg.FeederResultRoute(svcConf.OrgName))
 	pkg.IsDebugMode = svcConf.DebugMode
 }
 
@@ -152,13 +154,15 @@ func runGrpcServer(gormdb sql.Db) {
 		providers.NewHealthClientProvider(svcConf.Health),
 		mbClient, svcConf.DebugMode, svcConf.NodeGwIPs,
 		opMgr, opMon, svcConf.Operation.LeaseSecs, svcConf.Operation.DeadlineSecs, nodeClient)
-	if err := softServer.StartBackend(gormdb.GetGormDb()); err != nil {
+	if err := softServer.StartBackend(gormdb.GetGormDb(),
+		svcConf.Http.HubHost); err != nil {
 		log.Fatalf("Software backend startup failed: %v", err)
 	}
 	eventServer := server.NewSoftwareEventServer(svcConf.OrgName, softServer)
 
 	grpcServer := ugrpc.NewGrpcServer(*svcConf.Grpc, func(s *grpc.Server) {
 		pb.RegisterSoftwareServiceServer(s, softServer)
+		pb.RegisterNodeReportsServer(s, softServer)
 		epb.RegisterEventNotificationServiceServer(s, eventServer)
 
 	})

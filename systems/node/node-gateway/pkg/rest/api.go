@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package rest
@@ -18,14 +18,14 @@ type ListHealthReportsRequest struct {
 }
 
 type ListAppsRequest struct {
-	ReportId   string `form:"reportId" json:"reportId" query:"reportId"`
-	NodeId string `form:"nodeId" json:"nodeId" query:"nodeId"`
-	AppName string `form:"appName" json:"appName" query:"appName"`
+	ReportId string `form:"reportId" json:"reportId" query:"reportId"`
+	NodeId   string `form:"nodeId" json:"nodeId" query:"nodeId"`
+	AppName  string `form:"appName" json:"appName" query:"appName"`
 }
 
 type ListInterfacesRequest struct {
-	ReportId   string `form:"reportId" json:"reportId" query:"reportId"`
-	NodeId string `form:"nodeId" json:"nodeId" query:"nodeId"`
+	ReportId      string `form:"reportId" json:"reportId" query:"reportId"`
+	NodeId        string `form:"nodeId" json:"nodeId" query:"nodeId"`
 	InterfaceName string `form:"interfaceName" json:"interfaceName" query:"interfaceName"`
 }
 
@@ -69,15 +69,15 @@ type AddLogsRequest struct {
 	Logs   []Logs `json:"logs" validate:"required"`
 }
 
-type StoreHealthReportRequest struct {
+// Keep the node ID from the path separate from the raw report body.
+type NodeReportRequest struct {
 	NodeId string          `path:"node_id" validate:"required" example:"{{NodeId}}"`
 	raw    json.RawMessage `json:"-"`
 }
 
-// StoreHealthReportOpenAPIInput is only for OpenAPI (fizz.InputModel). Runtime binding
-// uses StoreHealthReportRequest, which accepts the same JSON object as the request body.
+// Describe the health report body to OpenAPI. Bind it as a NodeReportRequest.
 type StoreHealthReportOpenAPIInput struct {
-	NodeId         string                   `path:"node_id" example:"{{NodeId}}"`
+	NodeId        string                   `path:"node_id" example:"{{NodeId}}"`
 	SchemaVersion string                   `json:"schemaVersion" example:"1"`
 	NodeID        string                   `json:"nodeId,omitempty"`
 	NodeType      string                   `json:"nodeType" example:"HomeNode"`
@@ -87,10 +87,11 @@ type StoreHealthReportOpenAPIInput struct {
 	Interfaces    map[string]interface{}   `json:"interfaces,omitempty"`
 	Apps          []map[string]interface{} `json:"apps,omitempty"`
 	Events        []map[string]interface{} `json:"events,omitempty"`
+	Update        map[string]interface{}   `json:"update,omitempty"`
+	Repair        map[string]interface{}   `json:"repair,omitempty"`
 }
 
-// UnmarshalJSON captures the entire POST body as the health payload (HealthPayload JSON).
-func (s *StoreHealthReportRequest) UnmarshalJSON(data []byte) error {
+func (s *NodeReportRequest) UnmarshalJSON(data []byte) error {
 	if len(data) == 0 {
 		s.raw = []byte("{}")
 		return nil
@@ -100,8 +101,7 @@ func (s *StoreHealthReportRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// HealthPayloadBytes returns bytes forwarded to the health service (defaults to {}).
-func (s *StoreHealthReportRequest) HealthPayloadBytes() []byte {
+func (s *NodeReportRequest) PayloadBytes() []byte {
 	if len(s.raw) == 0 {
 		return []byte("{}")
 	}

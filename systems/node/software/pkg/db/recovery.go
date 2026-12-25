@@ -52,3 +52,13 @@ type ReleaseDigest struct {
 	Tag    string `gorm:"primaryKey" json:"tag"`
 	SHA256 string `gorm:"not null" json:"sha256"`
 }
+
+// Receipts can arrive after a locally staged repair with no backend job.
+type RepairReceipt struct {
+	NodeId    string `gorm:"primaryKey"`
+	Board     string `gorm:"primaryKey"`
+	RepairId  int64  `gorm:"primaryKey;autoIncrement:false"`
+	Phase     string `gorm:"primaryKey"`
+	Reason    string
+	CreatedAt time.Time
+}

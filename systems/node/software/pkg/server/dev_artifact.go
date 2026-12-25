@@ -9,96 +9,55 @@
 package server
 
 import (
-	"errors"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strconv"
+	"net/url"
 	"time"
 
-	"github.com/ukama/ukama/systems/node/software/pkg/db"
-	"gorm.io/gorm"
+	hub "github.com/ukama/ukama/systems/common/rest/client/hub"
 )
 
-const devArtifactRoute = "GET /v1/repairs/artifacts/"
+// The Hub version list does not include the archive's content digest.
+// Hash the original tarball once, without buffering it in Software.
+func (s *SoftwareServer) artifactDigest(ctx context.Context,
+	name, tag string) (string, error) {
 
-// Use a separate directory containing only digest-named development artifacts.
-func (s *SoftwareServer) devArtifactDir() (string, error) {
-	dir := os.Getenv("SOFTWARE_LAB_ARTIFACTS")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, "ukama-lab-artifacts")
+	const limit = 512 << 20
+	client := http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
-	if !filepath.IsAbs(dir) {
-		return "", errors.New("SOFTWARE_LAB_ARTIFACTS requires an absolute path")
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
-	info, err := os.Lstat(dir)
+	path, err := url.JoinPath(s.hubHost, hub.HubEndpoint,
+		"app", name, tag+".tar.gz")
 	if err != nil {
 		return "", err
 	}
-	if !info.IsDir() {
-		return "", errors.New("SOFTWARE_LAB_ARTIFACTS must be a directory")
-	}
-	return dir, nil
-}
-
-func (b *backend) devArtifact(w http.ResponseWriter, r *http.Request,
-	node, sha string) error {
-	var job db.Repair
-	var req repairRequest
-
-	if !digest.MatchString(sha) {
-		return gorm.ErrRecordNotFound
-	}
-	err := b.managed.WithContext(r.Context()).
-		Where("active_node = ? AND node_id = ? AND board = ?", node, node, boardOf(node)).
-		Take(&job).Error
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if (job.Phase != "queued" && job.Phase != "artifact-unavailable") ||
-		decode(job.Request, &req) != nil || req.NodeId != node ||
-		req.Board != job.Board || req.RepairId != job.RepairId ||
-		req.SHA256 != sha || req.Size < 1 {
-		return gorm.ErrRecordNotFound
-	}
-
-	root, err := os.OpenRoot(b.artifacts)
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer root.Close()
-	info, err := root.Lstat(sha)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != req.Size {
-		return gorm.ErrRecordNotFound
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Hub returned %s", resp.Status)
 	}
-	file, err := root.Open(sha)
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer file.Close()
-	current, err := file.Stat()
-	if err != nil || !os.SameFile(info, current) || current.Size() != req.Size {
-		return gorm.ErrRecordNotFound
+	if n < 1 || n > limit {
+		return "", errInvalid
 	}
-
-	// Allow the full recovery download window for this response only.
-	controller := http.NewResponseController(w)
-	err = controller.SetWriteDeadline(time.Now().Add(time.Hour))
-	if err != nil && !errors.Is(err, http.ErrNotSupported) {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.FormatInt(req.Size, 10))
-	if _, err = io.CopyN(w, file, req.Size); err != nil {
-		panic(http.ErrAbortHandler)
-	}
-	return nil
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }

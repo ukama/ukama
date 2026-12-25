@@ -9,54 +9,48 @@
 package server
 
 import (
-	"encoding/hex"
 	"encoding/json"
+	"regexp"
 
 	"github.com/ukama/ukama/systems/node/software/pkg/db"
 )
 
-// Send the trial's probe ID through Mesh to check bidirectional connectivity.
-func (b *backend) probe(node string, data []byte) ([]byte, error) {
-	var job db.ManagedUpdate
-	var req struct {
-		OperationId string `json:"operationId"`
-		Nonce       string `json:"nonce"`
-		Challenge   string `json:"challenge"`
-	}
+var noncePattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-	if decode(data, &req) != nil || len(req.Nonce) != 32 {
-		return nil, errInvalid
+// Send the trial nonce back on the command route. A health response
+// alone cannot show that a new command can reach Starter.
+func (s *SoftwareServer) probe(node, id, nonce string) error {
+	var job db.ManagedUpdate
+
+	if id == "" || !noncePattern.MatchString(nonce) {
+		return errInvalid
 	}
-	if _, err := hex.DecodeString(req.Nonce); err != nil {
-		return nil, errInvalid
-	}
-	err := b.managed.Where("active_node = ? AND operation_id = ?",
-		node, req.OperationId).Take(&job).Error
+	err := s.managed.Where("active_node = ? AND operation_id = ?",
+		node, id).Take(&job).Error
 	if err != nil {
-		return nil, err
+		return err
 	}
-	live, err := b.validLease(&job)
+	live, err := s.validLease(&job)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !live {
-		return nil, errConflict
+		return errConflict
 	}
-
-	if req.Challenge != "" {
-		if req.Challenge != req.Nonce {
-			return nil, errConflict
+	// Starter has begun its trial. A delayed delivery failure for an
+	// earlier attempt must not override the trial's final outcome.
+	if !job.Delivered {
+		if err = s.markDelivered(node, id, job.Fence); err != nil {
+			return err
 		}
-		return data, nil
 	}
-
-	body, err := json.Marshal(map[string]string{
-		"operationId": job.OperationId, "challenge": req.Nonce,
+	data, err := json.Marshal(map[string]string{
+		"operationId": id, "challenge": nonce,
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	err = b.publishMessage(b.orgName+"..."+node, "POST",
-		"/starter/v1/update", node, body)
-	return nil, err
+	// Keep probe delivery separate from the install receipt.
+	return s.publishMessage(s.orgName+"..."+node, "POST", starterUpdatePath,
+		node, data, &db.ManagedUpdate{ExpiresAt: job.ExpiresAt})
 }

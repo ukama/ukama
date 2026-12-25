@@ -78,7 +78,7 @@ type AppDesiredRelease struct {
 }
 
 // Keep immutable commands and results keyed by the manager's operation ID.
-// A null ActiveNode releases the one outstanding command slot for this node.
+// The command is an audit record. Only Node Feeder handles delivery.
 type ManagedUpdate struct {
 	OperationId string    `gorm:"primaryKey"`
 	NodeId      string    `gorm:"index;not null"`
@@ -91,7 +91,9 @@ type ManagedUpdate struct {
 	ExpiresAt   time.Time `gorm:"index"`
 	Command     []byte    `gorm:"not null"`
 	Result      []byte
+	Delivered   bool
 	Interrupted bool
+	StopReason  string
 	Settled     bool `gorm:"index"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time

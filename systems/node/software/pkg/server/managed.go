@@ -12,11 +12,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
+	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
 	copr "github.com/ukama/ukama/systems/common/rest/client/operation"
 	"github.com/ukama/ukama/systems/common/ukama"
 	pb "github.com/ukama/ukama/systems/node/software/pb/gen"
@@ -28,18 +28,16 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const managedLease = 3600
-
 type starterCommand struct {
-	OperationId string   `json:"operationId"`
+	OperationId string   `json:"operationId,omitempty"`
 	Name        string   `json:"name"`
 	Tag         string   `json:"tag"`
-	Digest      string   `json:"sha256"`
+	Digest      string   `json:"sha256,omitempty"`
 	Hub         []string `json:"hub,omitempty"`
 }
 
 type starterResult struct {
-	OperationId  string `json:"operationId"`
+	OperationId  string `json:"operationId,omitempty"`
 	Name         string `json:"name"`
 	Space        string `json:"space"`
 	Requested    string `json:"requestedTag"`
@@ -47,7 +45,7 @@ type starterResult struct {
 	Candidate    string `json:"candidateTag"`
 	CommittedTag string `json:"committedTag"`
 	Committed    bool   `json:"committed"`
-	Digest       string `json:"sha256"`
+	Digest       string `json:"sha256,omitempty"`
 	Phase        string `json:"phase"`
 	Result       string `json:"result"`
 	Reason       string `json:"reason"`
@@ -61,148 +59,78 @@ func packageTag(tag string) string {
 	return tag
 }
 
-func (s *SoftwareServer) command(node string,
-	name, tag string) (starterCommand, error) {
-
-	var cmd starterCommand
-	var ip net.IP
-
-	sha, err := s.releaseDigest(node, name, tag)
-	if err != nil {
-		return cmd, err
-	}
-	if !digest.MatchString(sha) || len(s.nodeGwIPs) > 8 {
-		return cmd, errConflict
-	}
-
-	// Starter resolves the unique manifest space for this app. Health's
-	// discovery record only has a placeholder space.
-	cmd.Name = name
-	cmd.Tag = tag
-	cmd.Digest = sha
-	for _, host := range s.nodeGwIPs {
-		ip = net.ParseIP(host)
-		if ip == nil && !token.MatchString(host) {
-			return cmd, errConflict
-		}
-		cmd.Hub = append(cmd.Hub, "http://"+net.JoinHostPort(host, "8080"))
-	}
-	return cmd, nil
-}
-
-func queued(job *db.ManagedUpdate) *pb.UpdateSoftwareResponse {
+func dispatched(id, resource string) *pb.UpdateSoftwareResponse {
 	return &pb.UpdateSoftwareResponse{
-		Message:     "Software update queued",
-		OperationId: job.OperationId,
-		ResourceKey: "node:" + job.NodeId,
+		Message:     "Software update dispatched",
+		OperationId: id,
+		ResourceKey: resource,
 		Status:      copr.StatusRunning,
 	}
 }
 
-// Only the operation owner settles this lease. Registering an app-version
-// intent would allow a trial binary to satisfy it before observation ends.
-func (s *SoftwareServer) startUpdate(node string) (*copr.OperationInfo, error) {
-	if s.opManager == nil {
-		return nil, status.Error(codes.Unavailable, "operation manager missing")
-	}
-	info, err := s.updatableNode(node)
-	if err != nil {
-		return nil, err
-	}
-	keys, err := s.siteNodeKeys(info.Site.SiteId)
-	if err != nil {
-		return nil, err
-	}
-	start, err := s.opManager.Start(copr.StartRequest{
-		Type:         copr.TypeUpdateSoftware,
-		System:       "node",
-		RequestedBy:  pkg.ServiceName,
-		ResourceKeys: []string{"node:" + node},
-		MustBeFree:   keys,
-		LeaseSeconds: managedLease,
-	})
-	if errors.Is(err, copr.ErrBusy) {
-		return nil, status.Error(codes.AlreadyExists, "node or site busy")
-	}
-	if err != nil || start == nil || len(start.Operations) != 1 {
-		return nil, status.Error(codes.Unavailable, "cannot acquire node")
-	}
-	op := start.Operations[0]
-	if op == nil || op.Id == "" || op.ResourceKey != "node:"+node ||
-		op.FencingToken == 0 || !op.LeaseExpiresAt.After(time.Now()) {
-		return nil, status.Error(codes.Unavailable, "invalid node lease")
-	}
-	if err = s.markRunning(op, copr.TypeUpdateSoftware); err != nil {
-		s.markFailed(op, copr.TypeUpdateSoftware, "cannot start update")
-		return nil, status.Error(markRunningCode(err), "cannot start update")
-	}
-	return op, nil
-}
-
-func (s *SoftwareServer) queueUpdate(ctx context.Context, node string,
+// A repeated API call can look up its operation. It never reissues the command.
+func (s *SoftwareServer) activeUpdate(ctx context.Context, node string,
 	req *pb.UpdateSoftwareRequest) (*pb.UpdateSoftwareResponse, error) {
 	var job db.ManagedUpdate
-	var existing db.ManagedUpdate
 
-	if !token.MatchString(req.Name) || !exactTag(req.Tag) {
-		return nil, status.Error(codes.InvalidArgument, "invalid app or tag")
+	err := s.managed.WithContext(ctx).Where("active_node = ?", node).Take(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	store := s.managed.WithContext(ctx)
-	err := store.Where("active_node = ?", node).Take(&job).Error
-	if err == nil {
-		if job.Name == req.Name && job.Tag == req.Tag &&
-			time.Now().Before(job.ExpiresAt) {
-			return queued(&job), nil
-		}
-		return nil, status.Error(codes.AlreadyExists, "node update pending")
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err != nil {
 		return nil, status.Error(codes.Unavailable, "update lookup failed")
 	}
-	cmd, err := s.command(node, req.Name, req.Tag)
+	live, err := s.validLease(&job)
 	if err != nil {
-		return nil, status.Error(codes.FailedPrecondition,
-			"check release digest and node gateway addresses")
+		return nil, status.Error(codes.Unavailable, "check update operation")
 	}
-	op, err := s.startUpdate(node)
-	if err != nil {
-		return nil, err
+	if !live {
+		err = s.stopUpdate(node, job.OperationId, job.Fence, "operation ended", true)
+		if err != nil {
+			return nil, status.Error(codes.Unavailable, "retire previous update")
+		}
+		return nil, nil
 	}
-	cmd.OperationId = op.Id
-	job = db.ManagedUpdate{
+	if job.Name == req.Name && job.Tag == req.Tag {
+		return dispatched(job.OperationId, "node:"+node), nil
+	}
+	return nil, status.Error(codes.AlreadyExists, "node update pending")
+}
+
+// Reserve the operation before the node can report it. No worker reads the
+// command for delivery, including after a Software service restart.
+func (s *SoftwareServer) recordUpdate(ctx context.Context, node string,
+	sw *db.Software, op *copr.OperationInfo, cmd starterCommand,
+	data []byte) (*db.ManagedUpdate, error) {
+	job := &db.ManagedUpdate{
 		OperationId: op.Id,
 		NodeId:      node,
 		ActiveNode:  &node,
+		SoftwareId:  sw.Id,
 		Name:        cmd.Name,
 		Tag:         cmd.Tag,
 		Digest:      cmd.Digest,
 		Fence:       op.FencingToken,
 		ExpiresAt:   op.LeaseExpiresAt,
-	}
-	job.Command, err = json.Marshal(cmd)
-	if err == nil {
-		err = store.Transaction(func(tx *gorm.DB) error {
-			return reserveUpdate(tx, &job)
-		})
-	}
-	if err == nil {
-		return queued(&job), nil
+		Command:     data,
 	}
 
-	// A lost COMMIT response does not prove that the transaction failed.
-	check := s.managed.Where("operation_id = ?", op.Id).Take(&existing)
-	if check.Error == nil && existing.NodeId == node &&
-		existing.Fence == job.Fence {
-		return queued(&existing), nil
-	}
-	if errors.Is(check.Error, gorm.ErrRecordNotFound) {
-		s.markFailed(op, copr.TypeUpdateSoftware, "cannot queue update")
+	err := s.managed.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return reserveUpdate(tx, job)
+	})
+	if err == nil {
+		return job, nil
 	}
 	if errors.Is(err, errConflict) || errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, status.Error(codes.FailedPrecondition,
 			"check node, active repair and promoted release")
 	}
-	return nil, status.Error(codes.Unavailable, "cannot queue update")
+
+	// Retire a reservation even if the database committed but lost the reply.
+	if stopErr := s.stopUpdate(node, op.Id, op.FencingToken, "record failed", true); stopErr != nil {
+		log.Errorf("Cannot retire update %s: %v", op.Id, stopErr)
+	}
+	return nil, status.Error(codes.Unavailable, "cannot record update")
 }
 
 func reserveUpdate(tx *gorm.DB, job *db.ManagedUpdate) error {
@@ -231,7 +159,7 @@ func reserveUpdate(tx *gorm.DB, job *db.ManagedUpdate) error {
 	if err != nil {
 		return err
 	}
-	if len(rows) != 1 || rows[0].DesiredVersion != job.Tag ||
+	if len(rows) != 1 || rows[0].Id != job.SoftwareId || rows[0].DesiredVersion != job.Tag ||
 		(rows[0].Status != ukama.UpdateAvailable &&
 			rows[0].Status != ukama.UpdateFailed) ||
 		packageTag(rows[0].CurrentVersion) == packageTag(job.Tag) {
@@ -245,62 +173,37 @@ func reserveUpdate(tx *gorm.DB, job *db.ManagedUpdate) error {
 	if desired.DesiredVersion != job.Tag || !time.Now().Before(job.ExpiresAt) {
 		return errConflict
 	}
-	job.SoftwareId = rows[0].Id
 	if err = tx.Create(job).Error; err != nil {
 		return err
 	}
-	return tx.Model(&rows[0]).
-		Update("status", uint8(ukama.UpdateInProgress)).Error
+	sw := &rows[0]
+	sw.ChangeLogs = append(sw.ChangeLogs, "Updating app "+job.Name+" to version "+job.Tag)
+	sw.Status = ukama.UpdateInProgress
+	return tx.Select("status", "change_logs").Updates(sw).Error
 }
 
-func (s *SoftwareServer) validLease(job *db.ManagedUpdate) (bool, error) {
+func (s *SoftwareServer) operationStatus(job *db.ManagedUpdate) (string, error) {
 	if !time.Now().Before(job.ExpiresAt) {
-		return false, nil
+		return copr.StatusTimeout, nil
 	}
 	op, err := s.opManager.Get(job.OperationId)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if op == nil || op.Id != job.OperationId || op.FencingToken != job.Fence ||
 		op.ResourceKey != "node:"+job.NodeId ||
 		op.Type != copr.TypeUpdateSoftware {
-		return false, errors.New("operation owner mismatch")
+		return "", errors.New("operation owner mismatch")
 	}
-	return op.Status == copr.StatusRunning &&
-		time.Now().Before(op.LeaseExpiresAt) &&
-		time.Now().Before(job.ExpiresAt), nil
+	if !time.Now().Before(op.LeaseExpiresAt) || !time.Now().Before(job.ExpiresAt) {
+		return copr.StatusTimeout, nil
+	}
+	return op.Status, nil
 }
 
-func (s *SoftwareServer) nextUpdate(node string) ([]byte, error) {
-	var job db.ManagedUpdate
-	var count int64
-
-	err := s.managed.Where("active_node = ?", node).Take(&job).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	valid, err := s.validLease(&job)
-	if err != nil {
-		return nil, err
-	}
-	if !valid {
-		return nil, s.expireUpdate(job.OperationId)
-	}
-
-	// A result could have arrived while the manager call was in flight.
-	live := s.managed.Model(&db.Software{}).Select("id").
-		Where("node_id = ? AND deleted_at IS NULL", node).
-		Where("status = ?", uint8(ukama.UpdateInProgress))
-	err = s.managed.Model(&db.ManagedUpdate{}).
-		Where("active_node = ? AND operation_id = ?", node, job.OperationId).
-		Where("software_id IN (?)", live).Count(&count).Error
-	if err != nil || count != 1 {
-		return nil, err
-	}
-	return job.Command, nil
+func (s *SoftwareServer) validLease(job *db.ManagedUpdate) (bool, error) {
+	state, err := s.operationStatus(job)
+	return state == copr.StatusRunning, err
 }
 
 func (r *starterResult) matches(job *db.ManagedUpdate) bool {
@@ -310,7 +213,7 @@ func (r *starterResult) matches(job *db.ManagedUpdate) bool {
 		return false
 	}
 	if r.Phase == "rejected" {
-		return r.Reason != "" && !r.Committed && r.Result != "success"
+		return r.Reason != "" && !r.Committed && r.Result == "failed"
 	}
 	if !token.MatchString(r.Space) {
 		return false
@@ -322,7 +225,7 @@ func (r *starterResult) matches(job *db.ManagedUpdate) bool {
 			r.CommittedTag == r.Candidate
 	case "rolledBack":
 		return candidate && !r.Committed && r.Result == "failed" &&
-			exactTag(r.Previous) &&
+			exactTag(r.Previous) && r.CommittedTag == r.Previous &&
 			packageTag(r.Previous) != packageTag(job.Tag)
 	case "rollbackFailed":
 		return candidate && !r.Committed && r.Result == "failed"
@@ -333,18 +236,15 @@ func (r *starterResult) matches(job *db.ManagedUpdate) bool {
 }
 
 func (s *SoftwareServer) updateResult(node string, data []byte) error {
-	var result starterResult
-	var old starterResult
+	var result, old starterResult
 	var job db.ManagedUpdate
-	var applied bool
-	var err error
 
 	if json.Unmarshal(data, &result) != nil || result.OperationId == "" {
 		return errConflict
 	}
-	err = s.managed.Transaction(func(tx *gorm.DB) error {
+	return s.managed.Transaction(func(tx *gorm.DB) error {
 		lock := clause.Locking{Strength: "UPDATE"}
-		err = tx.Clauses(lock).Where("operation_id = ? AND node_id = ?",
+		err := tx.Clauses(lock).Where("operation_id = ? AND node_id = ?",
 			result.OperationId, node).Take(&job).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return errConflict
@@ -362,42 +262,32 @@ func (s *SoftwareServer) updateResult(node string, data []byte) error {
 			}
 			return nil
 		}
-		if !job.Interrupted {
-			applied, err = updateInventory(tx, &job, &result)
+
+		// Store a late receipt for acknowledgement, without changing an
+		// interrupted operation or the inventory of a newer update.
+		if job.ActiveNode != nil && !job.Interrupted && !job.Settled {
+			live, err := s.validLease(&job)
 			if err != nil {
 				return err
+			}
+			if !live {
+				if err = retireUpdate(tx, &job, "operation ended", true); err != nil {
+					return err
+				}
+			} else {
+				applied, err := updateInventory(tx, &job, &result)
+				if err != nil {
+					return err
+				}
+				if !applied {
+					job.Settled = true
+				}
 			}
 		}
 		job.Result = data
 		job.ActiveNode = nil
 		return tx.Save(&job).Error
 	})
-	if err != nil || !applied {
-		return err
-	}
-	state := ukama.SoftwareStatusType(ukama.UpdateFailed)
-	if result.Phase == "completed" {
-		state = ukama.UpToDate
-	}
-	s.publishUpdateResult(node, job.Name, job.Tag, state)
-	return nil
-}
-
-// Retain late receipts after lease expiry. An older result has no right
-// to change inventory after a newer update, repair or re-provisioning.
-func superseded(tx *gorm.DB, job *db.ManagedUpdate) (bool, error) {
-	var count int64
-
-	err := tx.Model(&db.ManagedUpdate{}).
-		Where("node_id = ? AND fence > ?", job.NodeId, job.Fence).
-		Count(&count).Error
-	if err != nil || count != 0 {
-		return true, err
-	}
-	err = tx.Model(&db.Repair{}).
-		Where("node_id = ? AND created_at >= ?", job.NodeId, job.CreatedAt).
-		Count(&count).Error
-	return count != 0, err
 }
 
 func updateInventory(tx *gorm.DB, job *db.ManagedUpdate,
@@ -415,12 +305,7 @@ func updateInventory(tx *gorm.DB, job *db.ManagedUpdate,
 	if err != nil {
 		return false, err
 	}
-	if job.ActiveNode == nil {
-		stale, err := superseded(tx, job)
-		if err != nil || stale || sw.Status != ukama.UpdateFailed {
-			return false, err
-		}
-	} else if sw.Status != ukama.UpdateInProgress ||
+	if sw.Status != ukama.UpdateInProgress ||
 		sw.DesiredVersion != job.Tag {
 		return false, errConflict
 	}
@@ -454,114 +339,147 @@ func updateInventory(tx *gorm.DB, job *db.ManagedUpdate,
 	return true, tx.Omit("App").Save(&sw).Error
 }
 
-func retireUpdate(tx *gorm.DB, job *db.ManagedUpdate, reason string) error {
+// Recovery, a failed publish and a final Node Feeder failure all release
+// the same reservation. Preserve the first outcome across races and replays.
+func retireUpdate(tx *gorm.DB, job *db.ManagedUpdate, reason string, settled bool) error {
 	result := starterResult{Phase: "unconfirmed", Reason: reason}
-
-	if job.ActiveNode != nil {
-		if _, err := updateInventory(tx, job, &result); err != nil {
-			return err
-		}
-		job.ActiveNode = nil
+	if _, err := updateInventory(tx, job, &result); err != nil {
+		return err
 	}
+	job.ActiveNode = nil
+	job.Interrupted = true
+	job.StopReason = reason
+	job.Settled = settled
 	return tx.Save(job).Error
 }
 
-func (s *SoftwareServer) expireUpdate(id string) error {
-	var job db.ManagedUpdate
+func (s *SoftwareServer) markDelivered(node, id string, fence uint64) error {
+	return s.managed.Model(&db.ManagedUpdate{}).
+		Where("active_node = ? AND operation_id = ? AND fence = ?", node, id, fence).
+		Update("delivered", true).Error
+}
 
+func (s *SoftwareServer) deliveryFailed(node, id string, fence uint64, reason string) error {
+	return s.retireActive(s.managed.Where("operation_id = ? AND fence = ?", id, fence).
+		Where("delivered IS NOT TRUE"), node, reason, false)
+}
+
+func (s *SoftwareServer) stopUpdate(node, id string, fence uint64,
+	reason string, settled bool) error {
+	return s.retireActive(s.managed.Where("operation_id = ? AND fence = ?", id, fence),
+		node, reason, settled)
+}
+
+func (s *SoftwareServer) retireActive(query *gorm.DB, node, reason string, settled bool) error {
 	return s.managed.Transaction(func(tx *gorm.DB) error {
+		var job db.ManagedUpdate
 		lock := clause.Locking{Strength: "UPDATE"}
-		err := tx.Clauses(lock).Where("operation_id = ?", id).Take(&job).Error
-		if err != nil || job.Settled {
+		err := tx.Clauses(lock).Where("active_node = ?", node).
+			Where(query).Limit(1).Find(&job).Error
+		if err != nil || job.ActiveNode == nil {
 			return err
 		}
-		job.Settled = true
-		return retireUpdate(tx, &job, "lease no longer active")
+		return retireUpdate(tx, &job, reason, settled)
 	})
 }
 
-// B must be able to request a repair even when A could not send a result.
-// Retire the command now and let the normal worker fail the fenced lease.
 func (s *SoftwareServer) inRecovery(node string) error {
-	var job db.ManagedUpdate
-
-	return s.managed.Transaction(func(tx *gorm.DB) error {
-		lock := clause.Locking{Strength: "UPDATE"}
-		err := tx.Clauses(lock).Where("active_node = ?", node).Take(&job).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		job.Interrupted = true
-		return retireUpdate(tx, &job, "node entered recovery")
-	})
+	return s.retireActive(s.managed, node, "node entered recovery", false)
 }
 
-// The durable report is also the retry queue. Only the original manager
-// operation and its stored fencing token can be completed.
-func (s *SoftwareServer) reconcileUpdate(job *db.ManagedUpdate) error {
+// The existing update event is the input to Operation Monitor. A failed
+// update uses the manager's failure path and its normal intent notification.
+func (s *SoftwareServer) notifyResult(job *db.ManagedUpdate) error {
 	var result starterResult
 
-	if job.Settled {
-		return nil
-	}
-	if !time.Now().Before(job.ExpiresAt) {
-		return s.expireUpdate(job.OperationId)
-	}
 	if job.Interrupted {
-		result.Phase = "recovery"
-	} else if len(job.Result) == 0 {
-		return nil
+		result.Phase = "interrupted"
+		result.Reason = job.StopReason
 	} else if err := json.Unmarshal(job.Result, &result); err != nil {
 		return err
 	}
-	valid, err := s.validLease(job)
+	state, err := s.operationStatus(job)
 	if err != nil {
 		return err
 	}
-	if valid {
-		finish := s.opManager.Fail
-		if result.Phase == "completed" {
-			finish = s.opManager.Complete
+
+	action := "completed"
+	if result.Phase == "completed" {
+		if state != copr.StatusRunning {
+			return nil
 		}
-		_, err = finish(job.OperationId, job.Fence, pkg.ServiceName,
-			strings.TrimSpace(result.Phase+" "+result.Reason))
-		if err != nil {
-			return err
+	} else {
+		action = "failed"
+		switch state {
+		case copr.StatusRunning:
+			reason := strings.TrimSpace(result.Phase + " " + result.Reason)
+			if _, err = s.opManager.Fail(job.OperationId, job.Fence, pkg.ServiceName, reason); err != nil {
+				return err
+			}
+		case copr.StatusFailed:
+			// The manager accepted the failure before a bus outage.
+		default:
+			return nil
 		}
 	}
-	return s.managed.Model(job).Update("settled", true).Error
+	route := s.nodeFeederRoutingKey.SetObject("update").SetAction(action).MustBuild()
+	return s.msgbus.PublishRequest(route, &epb.SoftwareUpdateResultEvent{
+		NodeId:       job.NodeId,
+		Name:         job.Name,
+		Version:      job.Tag,
+		OperationId:  job.OperationId,
+		FencingToken: job.Fence,
+	})
 }
 
-func (s *SoftwareServer) runManaged(ctx context.Context) {
-	var jobs []db.ManagedUpdate
+// Only recorded outcomes and expired operations need attention. An active
+// command must never be published again, even after a service restart.
+func (s *SoftwareServer) flushResults(ctx context.Context) {
+	var ids []string
+	store := s.managed.WithContext(ctx)
+	err := store.Model(&db.ManagedUpdate{}).Where("settled = false").
+		Where("active_node IS NULL OR expires_at <= ?", time.Now()).
+		Pluck("operation_id", &ids).Error
+	if err != nil {
+		log.Errorf("list update results: %v", err)
+		return
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		err = store.Transaction(func(tx *gorm.DB) error {
+			var job db.ManagedUpdate
+			lock := clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}
+			err := tx.Clauses(lock).Where("operation_id = ? AND settled = false", id).
+				Limit(1).Find(&job).Error
+			if err != nil || job.OperationId == "" {
+				return err
+			}
+			if job.ActiveNode != nil {
+				return retireUpdate(tx, &job, "lease expired", true)
+			}
+			if err := s.notifyResult(&job); err != nil {
+				return err
+			}
+			return tx.Model(&job).Update("settled", true).Error
+		})
+		if err != nil {
+			log.Errorf("report operation %s: %v", id, err)
+		}
+	}
+}
 
+func (s *SoftwareServer) runResults(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+
 	for {
-		err := s.managed.WithContext(ctx).
-			Where("settled = false").
-			Where("active_node IS NULL OR expires_at <= ?", time.Now()).
-			Find(&jobs).Error
-		if err != nil {
-			log.Errorf("update queue: %v", err)
-		} else {
-			for i := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				err = s.reconcileUpdate(&jobs[i])
-				if err != nil {
-					log.Errorf("operation %s: %v", jobs[i].OperationId, err)
-				}
-			}
-		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.flushResults(ctx)
 		}
 	}
 }

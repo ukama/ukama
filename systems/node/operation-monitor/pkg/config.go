@@ -37,6 +37,7 @@ func NewConfig(name string) *Config {
 			ListenerRoutes: []string{
 				"event.cloud.local.{{ .Org}}.node.state.node.transition",
 				"event.cloud.local.{{ .Org}}.node.health.apps.changed",
+				"event.cloud.local.{{ .Org}}.node.software.update.completed",
 				"event.cloud.global.{{ .Org}}.operation.manager.operation.completed",
 				"event.cloud.global.{{ .Org}}.operation.manager.operation.failed",
 				"event.cloud.global.{{ .Org}}.operation.manager.operation.timeout",

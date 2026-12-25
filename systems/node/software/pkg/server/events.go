@@ -23,7 +23,10 @@ import (
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/common/validation"
 	hpb "github.com/ukama/ukama/systems/node/health/pb/gen"
+	"github.com/ukama/ukama/systems/node/software/pkg"
 	"github.com/ukama/ukama/systems/node/software/pkg/db"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const logMsgRoutingKey = "Received a message with Routing key %s and Message %+v"
@@ -46,6 +49,8 @@ func (n *SoftwareUpdateEventServer) EventNotification(ctx context.Context,
 	e *epb.Event) (*epb.EventResponse, error) {
 	log.Infof(logMsgRoutingKey, e.RoutingKey, e.Msg)
 	switch e.RoutingKey {
+	case pkg.FeederResultRoute(n.orgName):
+		return n.handleDeliveryResult(e)
 	case msgbus.PrepareRoute(n.orgName,
 		"event.cloud.global.{{ .Org}}.hub.artifactmanager.app.uploaded"):
 		return n.handleArtifactUploadedEvent(ctx, e)
@@ -400,4 +405,31 @@ func (n *SoftwareUpdateEventServer) listApps(nodeId string) (*hpb.ListAppsRespon
 		return nil, fmt.Errorf("failed to get apps: %w", err)
 	}
 	return response, nil
+}
+
+// Delivery only confirms that Starter received the request. Lookout reports
+// the final application outcome, which can still be a rollback.
+func (n *SoftwareUpdateEventServer) handleDeliveryResult(e *epb.Event) (*epb.EventResponse, error) {
+	msg, err := cpb.UnmarshalProtoEvent[epb.NodeFeederRequestResult](e.Msg)
+	if err != nil {
+		return nil, err
+	}
+	if n.s.managed == nil || msg.Path != starterUpdatePath || msg.HttpMethod != "POST" ||
+		msg.OperationId == "" || msg.FencingToken == 0 || msg.NodeId == "" {
+		return &epb.EventResponse{}, nil
+	}
+	switch msg.Outcome {
+	case epb.NodeFeederRequestResult_DELIVERED:
+		if err := n.s.markDelivered(msg.NodeId, msg.OperationId, msg.FencingToken); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "record delivery: %v", err)
+		}
+	case epb.NodeFeederRequestResult_REJECTED, epb.NodeFeederRequestResult_DROPPED:
+		reason := fmt.Sprintf("Node Feeder %s (HTTP %d): %.128s",
+			msg.Outcome, msg.HttpStatus, msg.Reason)
+		if err := n.s.deliveryFailed(msg.NodeId, msg.OperationId, msg.FencingToken,
+			reason); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "record delivery failure: %v", err)
+		}
+	}
+	return &epb.EventResponse{}, nil
 }
