@@ -1364,9 +1364,13 @@ validate_recovery() {
     local b="$VWORK/recovery"
     local unit=""
     local init=""
-    local units=(recovery systemd-networkd systemd-resolved systemd-timesyncd)
+    local program=""
+    local units=(recovery recovery-mesh systemd-networkd systemd-resolved)
     local wait=/etc/systemd/system/healthd.service.d/watchdog.conf
 
+    units+=(systemd-timesyncd)
+    # shellcheck source=recovery-image.sh
+    source "$VREPO/builder/scripts/build-system/recovery-image.sh"
     validate_factory_state
     validate_health "$a" A
     validate_health "$b" B
@@ -1377,14 +1381,16 @@ validate_recovery() {
     validate_check "Production release ID" test -s "$a/etc/ukama/release-id"
     validate_check "Matching production and recovery releases" \
         cmp -s "$a/etc/ukama/release-id" "$b/etc/ukama/release-id"
-    validate_check "Recovery on standby" \
-        grep -Fxq standby "$b/etc/ukama/recovery-mode"
-    validate_check "Matching recovery modes" \
-        cmp -s "$a/etc/ukama/recovery-mode" "$b/etc/ukama/recovery-mode"
-    validate_check "Matching backend settings" \
-        cmp -s "$a/etc/ukama/backend.env" "$b/etc/ukama/backend.env"
-    validate_check "Update backend disabled" \
-        test ! -s "$b/etc/ukama/backend.env"
+    validate_check "Recovery Mesh configuration" check_recovery_mesh "$a" "$b"
+    validate_check "Recovery Mesh launcher" \
+        com_executable "$b/usr/sbin/recovery-mesh"
+    validate_check "Recovery Alpine library path" com_runtime_path "$b"
+    for program in bootstrap mesh.d; do
+        validate_check "Recovery executable $program" \
+            com_executable "$b/usr/sbin/$program"
+        validate_check "Recovery libraries for $program" \
+            com_dependencies "$b" "$b" "$b/usr/sbin/$program"
+    done
     validate_check "Recovery mounts persistent DATA" \
         grep -Eq '^LABEL=UKAMA_DATA[[:space:]]+/ukama/data ' "$b/etc/fstab"
     init=$(com_resolve_file "$b" /sbin/init)
@@ -1439,6 +1445,7 @@ validate_inputs() {
     )
     local inputs=(
         builder/scripts/build-system/pkg-utils.sh
+        builder/scripts/build-system/recovery-image.sh
         builder/boards/common.config
         builder/boards/com.config
         nodes/ukamaOS/distro/scripts/files/services

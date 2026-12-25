@@ -1190,18 +1190,18 @@ check_services() {
 
     STAGE="check_services:$mode"
     if [ "$mode" = B ]; then
-        binaries+=(recovery)
-        services+=(recovery)
+        binaries+=(recovery bootstrap mesh.d)
+        services+=(recovery recovery-mesh)
         check "Matching production and recovery releases" cmp -s \
             "$PRIMARY_MOUNT/etc/ukama/release-id" "$root/etc/ukama/release-id"
-        check "Recovery on standby" grep -Fxq standby \
-            "$root/etc/ukama/recovery-mode"
-        check "Matching recovery modes" cmp -s \
-            "$PRIMARY_MOUNT/etc/ukama/recovery-mode" \
-            "$root/etc/ukama/recovery-mode"
-        check "Matching backend settings" cmp -s \
-            "$PRIMARY_MOUNT/etc/ukama/backend.env" "$root/etc/ukama/backend.env"
-        check "Update backend disabled" test ! -s "$root/etc/ukama/backend.env"
+        # shellcheck source=recovery-image.sh
+        source "$SCRIPT_DIR/recovery-image.sh"
+        check "Recovery Mesh configuration" check_recovery_mesh \
+            "$PRIMARY_MOUNT" "$root"
+        check "Recovery Mesh launcher" is_executable \
+            "$root/usr/sbin/recovery-mesh"
+        file=$(resolve_file "$root" /etc/runlevels/boot/loopback) || file=""
+        check "Recovery loopback enabled" is_executable "$file"
         check "B has no Starter" test ! -e "$root/etc/init.d/starterd"
         check "B has no production apps" test ! -e "$root/ukama/apps"
     fi

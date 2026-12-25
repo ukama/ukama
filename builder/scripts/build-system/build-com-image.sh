@@ -58,7 +58,7 @@ Optional:    UKAMA_RELEASE (defaults to dev-com-<UTC timestamp>),
              BOOTSTRAP_SERVER=dev.bootstrap.ukama.com
 Ubuntu remains the base OS. Alpine app libraries have a private runtime.
 The Alpine branch is pinned; package updates follow the cnode build policy.
-Development image. Recovery boots into standby without a repair key.
+Recovery uses the same bootstrap server and its own copy of Mesh.
 Secure Boot is not supported by this unsigned standalone GRUB image.
 EOF
 }

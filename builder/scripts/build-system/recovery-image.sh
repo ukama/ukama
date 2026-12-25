@@ -22,7 +22,9 @@ recovery_config() {
     local LC_ALL=C
     local tool=""
     local part=""
-    local required_tools=(cc make rsync jq date mksquashfs unsquashfs)
+    local required_tools=(cc make rsync jq date tar readelf)
+
+    required_tools+=(mksquashfs unsquashfs)
 
     case "$board" in
         com) required_tools+=(grub-editenv) ;;
@@ -41,8 +43,8 @@ recovery_config() {
             return 1
         fi
     done
-    if [ ! -f "$system/starterd/src/backend.c" ]; then
-        recovery_error "Apply the DEV07 node drop before building images"
+    if ! grep -q 'backend_check_in(' "$system/starterd/inc/backend.h"; then
+        recovery_error "Apply the DEV07 r2 node drop before building images"
         return 1
     fi
 
@@ -117,10 +119,8 @@ install_identity() {
     install -d "$conf" "$root/ukama/data"
     ln -sfn data/identity/nodeid "$root/ukama/nodeid"
     # A reused staging tree may contain settings from a previous build.
-    rm -f "$conf"/{backend.env,backend-ca.pem,recovery.pub}
+    rm -f "$conf"/{backend.env,backend.url,backend-ca.pem,recovery.pub}
     rm -f "$conf"/{release-id,recovery-mode}
-    : >"$conf/backend.env"
-    printf 'standby\n' >"$conf/recovery-mode"
     printf '%s\n' "$UKAMA_RELEASE" >"$conf/release-id"
 }
 
@@ -140,7 +140,7 @@ enable_unit() {
     fi
 }
 
-# Starter rejects a recovery-enabled app without a local service port.
+# Starter needs local health ports. Lookout and B use the same Mesh ports.
 check_manifest() {
     local root=$1
     local services=$2
@@ -150,16 +150,20 @@ check_manifest() {
         [.spaces[].apps[]] as $apps |
         if ($apps | length) != ($apps | unique_by(.name) | length) then
             error("Duplicate application in manifest")
+        elif ([$apps[].name] | index("lookoutd")) == null then
+            error("Lookout is required for software update reports")
         else
-            $apps[] | select(.health.enabled and
+            "bootstrap-remote", "remote", "mesh", "ukama",
+            "starter", "node", "lookout",
+            ($apps[] | select(.health.enabled and
                 (.health.recoveryMode // "never") != "never") |
-                (.service // .name)
+                (.service // .name))
         end
     ' "$root/ukama/manifest.json" >"$services"
 
     while IFS= read -r name; do
         if ! awk -v name="$name" '
-            $2 ~ /^[0-9]+\/tcp$/ {
+            $2 ~ /^[0-9]+\/tcp$/ && $2+0 > 0 && $2+0 <= 65535 {
                 if ($1 == name) found = 1
                 for (i = 3; i <= NF && $i !~ /^#/; i++) {
                     if ($i == name) found = 1
@@ -190,12 +194,133 @@ prepare_production() {
     enable_unit "$root" healthd
 }
 
+# The tag names the archive. VERSION names the directory inside it.
+# Extract only the executable, never the production configuration or state.
+recovery_app() {
+    local board=$1
+    local root=$2
+    local rescue=$3
+    local name=$4
+    local binary=$5
+    local dest=$rescue/usr/sbin/$binary
+    local tag=""
+    local archive=""
+    local version=""
+    local loader=""
+
+    tag=$(jq -r --arg name "$name" --arg cmd "sbin/$binary" '
+        .spaces[] | select(.name == "boot") | .apps[] |
+        select(.name == $name and .cmd == $cmd) | .tag
+    ' "$root/ukama/manifest.json")
+    if [[ ! $tag =~ ^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$ ]]; then
+        recovery_error "Check the boot entry and package tag for $name"
+        return 1
+    fi
+    archive="$root/ukama/apps/pkgs/${name}_$tag.tar.gz"
+    version=$(tar -xOzf "$archive" --wildcards --no-wildcards-match-slash \
+        "${name}_*/VERSION")
+    if [[ ! $version =~ ^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$ ]]; then
+        recovery_error "Invalid VERSION in $archive"
+        return 1
+    fi
+    tar -xOzf "$archive" "${name}_$version/sbin/$binary" >"$dest"
+    chmod 0755 "$dest"
+
+    case "$board" in
+        com)   loader=/lib/ld-musl-x86_64.so.1 ;;
+        cnode) loader=/lib/ld-musl-aarch64.so.1 ;;
+        anode) loader=/lib/ld-musl-armhf.so.1 ;;
+    esac
+    if ! LC_ALL=C readelf -lW "$dest" | grep -F "interpreter: $loader]" \
+            >/dev/null; then
+        recovery_error "Wrong executable for $board in $archive"
+        return 1
+    fi
+    # COM and CNode have standalone dependency checks. ANode already runs
+    # the target tools in a chroot to initialize the U-Boot environment.
+    if [ "$board" = anode ]; then
+        chroot "$rescue" "$loader" --list "/usr/sbin/$binary" >/dev/null
+    fi
+}
+
+install_recovery_mesh() {
+    local board=$1
+    local root=$2
+    local rescue=$3
+    local scripts=""
+    local conf=$rescue/etc/ukama
+
+    scripts=$(dirname "${BASH_SOURCE[0]}")
+    if [ "$board" = com ]; then
+        # Only Alpine apps use this runtime on Ubuntu.
+        install -d "$rescue/opt/ukama/runtime"
+        cp -a "$root/opt/ukama/runtime/lib" "$rescue/opt/ukama/runtime/"
+    fi
+    recovery_app "$board" "$root" "$rescue" bootstrap bootstrap
+    recovery_app "$board" "$root" "$rescue" meshd mesh.d
+    install -m 0755 "$scripts/recovery-mesh" "$rescue/usr/sbin/"
+
+    # Bootstrap otherwise falls back to a built-in host on malformed input.
+    if ! awk -F. '
+        NR != 1 || !length || length > 253 { exit 1 }
+        {
+            for (i = 1; i <= NF; i++) {
+                if (length($i) > 63 || $i !~ /^[A-Za-z0-9-]+$/ ||
+                    $i ~ /^-|-$/) exit 1
+            }
+        }
+        END { if (NR != 1) exit 1 }
+    ' "$root/ukama/bootstrap"; then
+        recovery_error "Expected a hostname or IPv4 address in BOOTSTRAP_SERVER"
+        return 1
+    fi
+    install -m 0644 "$root/ukama/bootstrap" "$rescue/ukama/"
+    ln -s /run/ukama/org "$rescue/ukama/org"
+    cat >"$conf/bootstrap.toml" <<'EOF'
+[config]
+node-id-file="/ukama/nodeid"
+org-file="/run/ukama/org"
+mesh-config="/etc/ukama/mesh.toml"
+EOF
+    cat >"$conf/mesh.toml" <<'EOF'
+[local-config]
+remote-ip-file="/run/ukama/ip_file"
+local-hostname="127.0.0.1"
+EOF
+}
+
+# Also used on the mounted read-only images by the offline validators.
+check_recovery_mesh() {
+    local root=$1
+    local rescue=$2
+    local conf=$rescue/etc/ukama
+    local bin=$rescue/usr/sbin
+
+    if ! grep -aFq -- '--once' "$bin/bootstrap" ||
+       ! grep -aFq '/node/v1/recovery/nodes/' "$bin/recovery"; then
+        recovery_error "Rebuild Bootstrap and the rootfs with DEV07 r2"
+        return 1
+    fi
+    cmp -s "$root/etc/services" "$rescue/etc/services" || return 1
+    cmp -s "$root/ukama/bootstrap" "$rescue/ukama/bootstrap" || return 1
+    test "$(readlink "$rescue/ukama/nodeid")" = data/identity/nodeid ||
+        return 1
+    test "$(readlink "$rescue/ukama/org")" = /run/ukama/org || return 1
+    grep -Fxq 'node-id-file="/ukama/nodeid"' "$conf/bootstrap.toml" ||
+        return 1
+    grep -Fxq 'org-file="/run/ukama/org"' "$conf/bootstrap.toml" || return 1
+    grep -Fxq 'mesh-config="/etc/ukama/mesh.toml"' "$conf/bootstrap.toml" ||
+        return 1
+    grep -Fxq 'remote-ip-file="/run/ukama/ip_file"' "$conf/mesh.toml"
+}
+
 recovery_systemd() {
     local root=$1
     local units=$root/etc/systemd/system
     local unit=""
     local options=nofail,nodev,nosuid,noexec,x-systemd.device-timeout=10s
 
+    grep -Fxq 'ExecStart=/usr/sbin/healthd B --active' "$units/healthd.service"
     for unit in starterd ukama-sysfs ssh sshd ssh-keygen; do
         rm -f "$units"/*.wants/"$unit.service" "$units/$unit.service"
     done
@@ -209,6 +334,20 @@ LABEL=UKAMA_DATA /ukama/data ext4 $options 0 0
 tmpfs /tmp tmpfs mode=1777,nodev,nosuid 0 0
 tmpfs /var tmpfs mode=0755,nodev,nosuid 0 0
 EOF
+    cat >"$units/recovery-mesh.service" <<'EOF'
+[Unit]
+Description=Ukama recovery communications
+After=recovery.service
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/recovery-mesh
+Restart=always
+RestartSec=15s
+
+[Install]
+WantedBy=multi-user.target
+EOF
 }
 
 recovery_openrc() {
@@ -216,6 +355,7 @@ recovery_openrc() {
     local etc=$root/etc
     local unit=""
 
+    grep -Fxq 'command_args="B --active"' "$etc/init.d/healthd"
     for unit in starterd ukama-sysfs sshd ukama-bootcount femEnable; do
         rm -f "$etc"/runlevels/*/"$unit" "$etc/init.d/$unit"
     done
@@ -229,6 +369,24 @@ recovery_openrc() {
     rm -rf -- "${root:?}/var" "${root:?}/tmp"
     ln -s /run/var "$root/var"
     ln -s /run/tmp "$root/tmp"
+
+    # Recovery reaches the Mesh forwarder on loopback.
+    test -x "$etc/init.d/loopback"
+    ln -sfn /etc/init.d/loopback "$etc/runlevels/boot/loopback"
+    cat >"$etc/init.d/recovery-mesh" <<'EOF'
+#!/sbin/openrc-run
+
+description="Ukama recovery communications"
+supervisor="supervise-daemon"
+command="/usr/sbin/recovery-mesh"
+respawn_delay=15
+respawn_max=0
+
+depend() {
+    after loopback recovery
+}
+EOF
+    chmod 0755 "$etc/init.d/recovery-mesh"
 }
 
 pack_recovery() {
@@ -247,13 +405,14 @@ pack_recovery() {
         /lost+found /media /mnt /efi /ukamarepo
     )
 
-    # No packages, production config, log spool or subscriber data on B.
+    # No production packages, log spool or subscriber data on B.
     mkdir "$rescue"
     rsync -aHx --numeric-ids "${skip[@]/#/--exclude=}" "$root/" "$rescue/"
-    rsync -a "$stage/" "$rescue/"
-    rm -rf -- "$stage"
+    # A and B healthd units can have identical sizes and timestamps.
+    rsync -a --ignore-times "$stage/" "$rescue/"
     install -d "$rescue"/{ukama/data,boot,dev,proc,sys,run,tmp,root,media,mnt}
     install_identity "$rescue"
+    install_recovery_mesh "$board" "$root" "$rescue"
     if [ "$board" = com ]; then
         recovery_systemd "$rescue"
     else
@@ -261,11 +420,15 @@ pack_recovery() {
     fi
     enable_unit "$rescue" healthd
     enable_unit "$rescue" recovery
+    enable_unit "$rescue" recovery-mesh
+    check_recovery_mesh "$root" "$rescue"
     mksquashfs "$rescue" "$image" -noappend -comp gzip -no-progress
     unsquashfs -s "$image" >/dev/null
+    rm -rf -- "$stage"
 }
 
-stage_recovery() {
+# Keep the cleanup trap and its staging directory in the same shell.
+stage_recovery() (
     local board=$1
     local repo=$2
     local root=$3
@@ -288,15 +451,13 @@ stage_recovery() {
     fi
     staging=$(mktemp -d)
     trap 'rm -rf -- "$staging"' EXIT
-    echo "Building $board release $UKAMA_RELEASE (recovery on standby)"
+    echo "Building $board release $UKAMA_RELEASE with Mesh recovery"
     check_manifest "$root" "$staging/services"
     factory_state "$board" "$src" "$data" "$staging"
     prepare_production "$root"
     printf '%s\n' "$board" >"$root/etc/ukama/board"
     pack_recovery "$board" "$root" "$boot" "$staging/root"
-    rm -rf -- "$staging"
-    trap - EXIT
-}
+)
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -euo pipefail

@@ -53,4 +53,4 @@
 	trialSec=300
 	observeSec=1800
 	rollback=true
-	requireBackend=false
+	requireBackend=true
