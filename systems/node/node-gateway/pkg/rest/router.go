@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package rest
@@ -55,8 +55,9 @@ type RouterConfig struct {
 }
 
 type Clients struct {
-	Health health
-	Notify notify
+	Health   health
+	Notify   notify
+	Software software
 }
 
 type notify interface {
@@ -78,6 +79,7 @@ func NewClientsSet(endpoints *pkg.GrpcEndpoints) *Clients {
 	c := &Clients{}
 	c.Health = client.NewHealth(endpoints.Health, endpoints.Timeout)
 	c.Notify = client.NewNotify(endpoints.Notify, endpoints.Timeout)
+	c.Software = client.NewSoftware(endpoints.Software, endpoints.Timeout)
 	return c
 }
 
@@ -127,6 +129,10 @@ func (r *Router) init() {
 		rest.RegisterStatusEndpoint(r.f, pkg.SystemName, map[string]rest.StatusTarget{
 			"health": {Host: r.config.grpcEndpoints.Health, Description: desc.Health},
 			"notify": {Host: r.config.grpcEndpoints.Notify, Description: desc.Notify},
+			"software": {
+				Host:        r.config.grpcEndpoints.Software,
+				Description: desc.Software,
+			},
 		}, r.config.grpcEndpoints.Timeout)
 	}
 
@@ -144,6 +150,15 @@ func (r *Router) init() {
 	health.GET("/reports", formatDoc("List health reports", "Retrieve the health reports for the node."), tonic.Handler(r.listHealthReportsHandler, http.StatusOK))
 	health.GET("/apps", formatDoc("List apps", "Retrieve the apps for the node."), tonic.Handler(r.listAppsHandler, http.StatusOK))
 	health.GET("/interfaces", formatDoc("List interfaces", "Retrieve the interfaces for the node."), tonic.Handler(r.listInterfacesHandler, http.StatusOK))
+
+	recovery := endpoint.Group("/recovery", "Recovery", "Node repair")
+	recovery.POST("/nodes/:node_id",
+		append(formatDoc("Report recovery state",
+			"Returns {}, a result acknowledgement or a repair job."),
+			fizz.InputModel(&RecoveryReportInput{}),
+		),
+		tonic.Handler(r.postRecoveryHandler, http.StatusOK),
+	)
 
 	notif := endpoint.Group("/notify", "Node Notify", "Notify service for the node")
 	notif.POST("", formatDoc("Insert Notification", "Insert a new notification"), tonic.Handler(r.postNotification, http.StatusCreated))
@@ -210,19 +225,26 @@ func (r *Router) logHandler(c *gin.Context, req *AddLogsRequest) (string, error)
 	return "Logs received", nil
 }
 
-func (r *Router) postHealthReportHandler(c *gin.Context, req *StoreHealthReportRequest) (*healthPb.StoreHealthReportResponse, error) {
+func (r *Router) postHealthReportHandler(c *gin.Context,
+	req *NodeReportRequest) (*HealthReportResponse, error) {
 	nID, err := ukama.ValidateNodeId(req.NodeId)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument,
 			"invalid format of node id. Error %s", err.Error())
 	}
 
-	payload := req.HealthPayloadBytes()
+	node := nID.StringLowercase()
+	payload := req.PayloadBytes()
+	report := &healthPb.StoreHealthReportRequest{NodeId: node, Payload: payload}
+	stored, err := r.clients.Health.StoreHealthReport(report)
+	if err != nil {
+		return nil, err
+	}
 
-	return r.clients.Health.StoreHealthReport(&healthPb.StoreHealthReportRequest{
-		NodeId:  nID.StringLowercase(),
-		Payload: payload,
-	})
+	return &HealthReportResponse{
+		ReportId: stored.GetReportId(),
+		Ack:      r.reportResults(c.Request.Context(), node, payload),
+	}, nil
 }
 
 func (r *Router) listHealthReportsHandler(c *gin.Context, req *ListHealthReportsRequest) (*healthPb.ListReportsResponse, error) {

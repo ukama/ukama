@@ -32,11 +32,12 @@ type Config struct {
 	ReconcileInterval time.Duration `default:"5m"`
 }
 
+// Allow time for package installation, trial, observation and the next health report.
 type OperationServices struct {
 	MonitorHost  string        `default:"operation-monitor:9090"`
 	Timeout      time.Duration `default:"5s"`
-	LeaseSecs    uint32        `default:"360"`
-	DeadlineSecs uint32        `default:"300"`
+	LeaseSecs    uint32        `default:"3600"`
+	DeadlineSecs uint32        `default:"3540"`
 }
 
 // HttpServices holds direct HTTP endpoints. Hub is a global system, so its
@@ -44,6 +45,11 @@ type OperationServices struct {
 type HttpServices struct {
 	HubHost    string `default:"http://api-gateway-hub:8080"`
 	InitClient string `default:"api-gateway-init:8080"`
+}
+
+// Node Feeder uses the organization from the request target verbatim.
+func FeederResultRoute(org string) string {
+	return "event.cloud.local." + org + ".messaging.nodefeeder.request.result"
 }
 
 func NewConfig(name string) *Config {

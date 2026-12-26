@@ -88,8 +88,8 @@ services:
    - WIMSI_HOST=http://192.168.0.138:8080
    - NODEGWIPS='["123", "1.1.1.1"]'
    - OPERATION_MONITORHOST=operation-monitor:9090
-   - OPERATION_LEASESECS=300
-   - OPERATION_DEADLINESECS=300
+   - OPERATION_LEASESECS=3600
+   - OPERATION_DEADLINESECS=3540
   restart: always
   networks:
    - ukama-net

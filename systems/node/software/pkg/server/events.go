@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package server
@@ -23,7 +23,10 @@ import (
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/common/validation"
 	hpb "github.com/ukama/ukama/systems/node/health/pb/gen"
+	"github.com/ukama/ukama/systems/node/software/pkg"
 	"github.com/ukama/ukama/systems/node/software/pkg/db"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const logMsgRoutingKey = "Received a message with Routing key %s and Message %+v"
@@ -46,6 +49,8 @@ func (n *SoftwareUpdateEventServer) EventNotification(ctx context.Context,
 	e *epb.Event) (*epb.EventResponse, error) {
 	log.Infof(logMsgRoutingKey, e.RoutingKey, e.Msg)
 	switch e.RoutingKey {
+	case pkg.FeederResultRoute(n.orgName):
+		return n.handleDeliveryResult(e)
 	case msgbus.PrepareRoute(n.orgName,
 		"event.cloud.global.{{ .Org}}.hub.artifactmanager.app.uploaded"):
 		return n.handleArtifactUploadedEvent(ctx, e)
@@ -181,12 +186,23 @@ func (n *SoftwareUpdateEventServer) applyDesiredToNode(nodeID string) error {
 			continue
 		}
 		sw.DesiredVersion = d.DesiredVersion
-		if validation.IsVersionMismatch(sw.CurrentVersion, d.DesiredVersion) {
+		diff := validation.IsVersionMismatch(sw.CurrentVersion, d.DesiredVersion)
+		if n.s.managed != nil {
+			diff = packageTag(sw.CurrentVersion) != packageTag(sw.DesiredVersion)
+		}
+		if diff {
 			sw.Status = ukama.SoftwareStatusType(ukama.UpdateAvailable)
 		} else {
 			sw.Status = ukama.SoftwareStatusType(ukama.UpToDate)
 		}
-		if err := n.s.sRepo.Update(sw); err != nil {
+		if n.s.managed != nil {
+			err = n.s.managed.Model(&db.Software{}).
+				Where("id = ? AND updated_at = ?", sw.Id, sw.UpdatedAt).
+				Select("desired_version", "status").Updates(sw).Error
+		} else {
+			err = n.s.sRepo.Update(sw)
+		}
+		if err != nil {
 			log.Errorf("applyDesiredToNode: update %s: %v", sw.Id, err)
 		}
 	}
@@ -264,6 +280,20 @@ func (n *SoftwareUpdateEventServer) reconcileSoftware(nodeID string) error {
 				return fmt.Errorf("failed to create software: %w", err)
 			}
 
+		} else if n.s.managed != nil {
+			// Health can observe trial binaries. Never take ownership
+			// of a managed operation or replace a newer database row.
+			sw := listSoftware[0]
+			if isUpdateOutcomeOwned(sw.Status) ||
+				packageTag(sw.CurrentVersion) == packageTag(capp.Version) {
+				continue
+			}
+			err = n.s.managed.Model(&db.Software{}).
+				Where("id = ? AND updated_at = ?", sw.Id, sw.UpdatedAt).
+				Update("current_version", capp.Version).Error
+			if err != nil {
+				return fmt.Errorf(errFailedUpdateSoftware, err)
+			}
 		} else {
 			err := n.s.sRepo.Update(&db.Software{
 				Id:             listSoftware[0].Id,
@@ -375,4 +405,31 @@ func (n *SoftwareUpdateEventServer) listApps(nodeId string) (*hpb.ListAppsRespon
 		return nil, fmt.Errorf("failed to get apps: %w", err)
 	}
 	return response, nil
+}
+
+// Delivery only confirms that Starter received the request. Lookout reports
+// the final application outcome, which can still be a rollback.
+func (n *SoftwareUpdateEventServer) handleDeliveryResult(e *epb.Event) (*epb.EventResponse, error) {
+	msg, err := cpb.UnmarshalProtoEvent[epb.NodeFeederRequestResult](e.Msg)
+	if err != nil {
+		return nil, err
+	}
+	if n.s.managed == nil || msg.Path != starterUpdatePath || msg.HttpMethod != "POST" ||
+		msg.OperationId == "" || msg.FencingToken == 0 || msg.NodeId == "" {
+		return &epb.EventResponse{}, nil
+	}
+	switch msg.Outcome {
+	case epb.NodeFeederRequestResult_DELIVERED:
+		if err := n.s.markDelivered(msg.NodeId, msg.OperationId, msg.FencingToken); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "record delivery: %v", err)
+		}
+	case epb.NodeFeederRequestResult_REJECTED, epb.NodeFeederRequestResult_DROPPED:
+		reason := fmt.Sprintf("Node Feeder %s (HTTP %d): %.128s",
+			msg.Outcome, msg.HttpStatus, msg.Reason)
+		if err := n.s.deliveryFailed(msg.NodeId, msg.OperationId, msg.FencingToken,
+			reason); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "record delivery failure: %v", err)
+		}
+	}
+	return &epb.EventResponse{}, nil
 }

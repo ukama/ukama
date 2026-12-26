@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package pkg
@@ -27,9 +27,10 @@ type Config struct {
 }
 
 type GrpcEndpoints struct {
-	Timeout time.Duration
-	Health  string
-	Notify  string
+	Timeout  time.Duration
+	Health   string
+	Notify   string
+	Software string
 }
 
 // ServiceDescriptions holds a human-readable description per gRPC service,
@@ -37,8 +38,9 @@ type GrpcEndpoints struct {
 // when a service is unavailable. Overridable via env vars
 // (DESCRIPTIONS_<SERVICE>) without a code change.
 type ServiceDescriptions struct {
-	Health string
-	Notify string
+	Health   string
+	Notify   string
+	Software string
 }
 
 type HttpEndpoints struct {
@@ -56,13 +58,17 @@ func NewConfig() *Config {
 		},
 
 		Services: GrpcEndpoints{
-			Timeout: 3 * time.Second,
-			Health:  "health:9090",
-			Notify:  "notify:9090",
+			Timeout:  3 * time.Second,
+			Health:   "health:9090",
+			Notify:   "notify:9090",
+			Software: "software:9090",
 		},
 		Descriptions: ServiceDescriptions{
-			Health: "Node health: collecting node health reports and app status",
-			Notify: "Node notifications: receiving and storing node alerts and events",
+			Health: "Node health: collecting node health reports " +
+				"and app status",
+			Notify: "Node notifications: receiving and storing " +
+				"node alerts and events",
+			Software: "Node software updates and recovery reports",
 		},
 		Http: HttpEndpoints{
 			Timeout: 3 * time.Second,

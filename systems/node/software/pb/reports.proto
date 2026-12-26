@@ -1,0 +1,28 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026-present, Ukama Inc.
+ */
+
+syntax = "proto3";
+option go_package = "github.com/ukama/ukama/systems/node/software/pb/gen";
+package ukama.node.software.v1;
+
+// Both RPCs use the Software service's existing gRPC port.
+service NodeReports {
+    rpc Results (ReportRequest) returns (ReportResponse);
+    rpc Recovery (ReportRequest) returns (ReportResponse);
+}
+
+// The node ID comes from the gateway path. Keep the JSON unchanged to
+// preserve integer repair IDs and allow the repair policy to evolve.
+message ReportRequest {
+    string nodeId = 1;
+    bytes payload = 2;
+}
+
+message ReportResponse {
+    bytes payload = 1;
+}

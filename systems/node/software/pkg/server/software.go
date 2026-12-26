@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package server
@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -22,7 +24,6 @@ import (
 	hubclient "github.com/ukama/ukama/systems/common/rest/client/hub"
 	copr "github.com/ukama/ukama/systems/common/rest/client/operation"
 	creg "github.com/ukama/ukama/systems/common/rest/client/registry"
-	"strings"
 
 	"github.com/ukama/ukama/systems/common/ukama"
 	uuid "github.com/ukama/ukama/systems/common/uuid"
@@ -37,6 +38,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"gorm.io/gorm"
 )
 
@@ -45,6 +47,9 @@ const DefaultUpdateWatchExpiry = 5 * time.Minute
 
 type SoftwareServer struct {
 	pb.UnimplementedSoftwareServiceServer
+	pb.UnimplementedNodeReportsServer
+	hubHost              string
+	managed              *gorm.DB
 	sRepo                db.SoftwareRepo
 	appRepo              db.AppRepo
 	nodeRepo             db.NodeRepo
@@ -175,6 +180,16 @@ func (s *SoftwareServer) ResumeInProgressUpdates() {
 		return
 	}
 	for _, sw := range rows {
+		// A managed trial may report the new version before rollback.
+		if s.managed != nil {
+			var count int64
+			err = s.managed.Model(&db.ManagedUpdate{}).
+				Where("software_id = ? AND active_node IS NOT NULL", sw.Id).
+				Count(&count).Error
+			if err != nil || count != 0 {
+				continue
+			}
+		}
 		expiry := time.Now().Add(DefaultUpdateWatchExpiry)
 		log.Infof("resume watch for record=%s node=%s app=%s -> %s", sw.Id, sw.NodeId,
 			sw.AppName, sw.DesiredVersion)
@@ -320,7 +335,7 @@ func (s *SoftwareServer) acquireAndRegister(actionType, resourceKey, siteID,
 		ResourceKeys: []string{resourceKey},
 		MustBeFree:   siblings,
 	})
-	if err == nil && (resp == nil || len(resp.Operations) == 0) {
+	if err == nil && (resp == nil || len(resp.Operations) != 1 || resp.Operations[0] == nil) {
 		err = fmt.Errorf("start returned no operations")
 	}
 	if errors.Is(err, copr.ErrBusy) {
@@ -332,17 +347,37 @@ func (s *SoftwareServer) acquireAndRegister(actionType, resourceKey, siteID,
 		return nil, status.Errorf(codes.Unavailable, "%s: lock node: %v", actionType, err)
 	}
 	op := resp.Operations[0]
-	if _, err := s.opMonitor.Register(&opmonpb.RegisterIntentRequest{
+	if s.managed != nil && (op.Id == "" || op.FencingToken == 0 || op.ResourceKey != resourceKey ||
+		!op.LeaseExpiresAt.After(time.Now())) {
+		return nil, status.Error(codes.Unavailable, "invalid update operation")
+	}
+	registered, err := s.opMonitor.Register(&opmonpb.RegisterIntentRequest{
 		OperationId:     op.Id,
 		ResourceKey:     resourceKey,
 		ActionType:      actionType,
 		FencingToken:    op.FencingToken,
 		CompletionRule:  completionRule,
 		DeadlineSeconds: s.opDeadlineSecs,
-	}); err != nil {
+	})
+	if err != nil {
 		log.Errorf("%s register intent for op %s failed: %v", actionType, op.Id, err)
 		s.markFailed(op, actionType, fmt.Sprintf("register intent failed: %v", err))
 		return nil, status.Errorf(codes.Internal, "register intent: %v", err)
+	}
+	if s.managed != nil {
+		intent := registered.GetIntent()
+		if intent == nil || intent.OperationId != op.Id || intent.ResourceKey != resourceKey ||
+			intent.FencingToken != op.FencingToken || !intent.Deadline.IsValid() ||
+			!intent.Deadline.AsTime().After(time.Now()) {
+			s.failOperation(op, actionType, "invalid update intent")
+			return nil, status.Error(codes.Unavailable, "invalid update intent")
+		}
+		if intent.Deadline.AsTime().Before(op.LeaseExpiresAt) {
+			// Bound delivery and result acceptance by the earlier deadline.
+			bounded := *op
+			bounded.LeaseExpiresAt = intent.Deadline.AsTime()
+			op = &bounded
+		}
 	}
 	log.Infof("%s acquired lock op=%s token=%d for %s", actionType, op.Id, op.FencingToken,
 		resourceKey)
@@ -527,99 +562,119 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid node id: %s", err.Error())
 	}
+	id := nId.String()
+	if s.managed != nil {
+		if !token.MatchString(req.Name) || !exactTag(req.Tag) {
+			return nil, status.Error(codes.InvalidArgument, "invalid app or tag")
+		}
+		if s.opManager == nil || s.opMonitor == nil {
+			return nil, status.Error(codes.Unavailable, "operation services unavailable")
+		}
+		if running, err := s.activeUpdate(ctx, id, req); err != nil || running != nil {
+			return running, err
+		}
+	}
 
-	node, err := s.updatableNode(nId.String())
+	node, err := s.updatableNode(id)
 	if err != nil {
 		return nil, err
 	}
 
-	list, err := s.sRepo.List(nId.String(), ukama.UpdateAvailable, req.Name)
+	list, err := s.sRepo.List(id, ukama.UpdateAvailable, req.Name)
+	if err == nil && len(list) == 0 && s.managed != nil {
+		// A new operator request can retry an earlier failed update.
+		list, err = s.sRepo.List(id, ukama.UpdateFailed, req.Name)
+	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to get software: %v", err)
 	}
-
 	if len(list) == 0 {
 		return nil, status.Errorf(codes.NotFound, "software not found or already up to date")
 	}
 
 	sw := list[0]
-
 	if validation.IsVersionMismatch(sw.DesiredVersion, req.Tag) {
 		return nil, status.Errorf(codes.InvalidArgument,
 			"tag %s does not match desired version %s", req.Tag, sw.DesiredVersion)
 	}
-
-	if !validation.IsVersionMismatch(sw.CurrentVersion, req.Tag) {
-		log.Infof("Software %s already at or above version %s for node %s", req.Name,
-			req.Tag, nId.String())
+	if !validation.IsVersionMismatch(sw.CurrentVersion, req.Tag) ||
+		(s.managed != nil && packageTag(sw.CurrentVersion) == packageTag(req.Tag)) {
 		return &pb.UpdateSoftwareResponse{Message: "Software is already up to date"}, nil
 	}
 
-	log.Infof("Node gw ips: %v", s.nodeGwIPs)
 	if len(s.nodeGwIPs) == 0 {
 		return nil, status.Errorf(codes.Internal,
 			"failed to get node gw ip: no node gw ip found")
 	}
-	hosts := make([]string, 0, len(s.nodeGwIPs))
-	for _, ip := range s.nodeGwIPs {
-		hosts = append(hosts, fmt.Sprintf("http://%s:8080", ip))
+	cmd := starterCommand{Name: req.Name, Tag: req.Tag}
+	for _, host := range s.nodeGwIPs {
+		if s.managed != nil && (len(s.nodeGwIPs) > 8 ||
+			(net.ParseIP(host) == nil && !token.MatchString(host))) {
+			return nil, status.Error(codes.FailedPrecondition, "invalid gateway addresses")
+		}
+		cmd.Hub = append(cmd.Hub, "http://"+net.JoinHostPort(host, "8080"))
 	}
 
-	target := fmt.Sprintf("%s...%s", s.orgName, nId.String())
-	path := "/starter/v1/update"
-
-	log.Infof("Publishing update for software %s to version %s on node %s using hub %s",
-		req.Name, req.Tag, nId.String(), hosts)
-
-	jsonBody := struct {
-		Name string   `json:"name"`
-		Tag  string   `json:"tag"`
-		Hub  []string `json:"hub"`
-	}{
-		Name: req.Name,
-		Tag:  req.Tag,
-		Hub:  hosts,
+	rule := "app." + req.Name + "=" + req.Tag
+	if s.managed != nil {
+		cmd.Digest, err = s.releaseDigest(ctx, id, req.Name, req.Tag)
+		if err != nil || !digest.MatchString(cmd.Digest) {
+			return nil, status.Error(codes.FailedPrecondition, "release digest unavailable")
+		}
+		// A version observed during a trial cannot satisfy this intent.
+		rule = "update." + req.Name + "=" + req.Tag
 	}
 
-	data, err := json.Marshal(jsonBody)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to marshal update request: %v", err)
-	}
-
-	op, err := s.acquireAndRegister(copr.TypeUpdateSoftware, "node:"+nId.String(),
-		node.Site.SiteId, "app."+req.Name+"="+req.Tag)
+	op, err := s.acquireAndRegister(copr.TypeUpdateSoftware, "node:"+id,
+		node.Site.SiteId, rule)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.markRunning(op, copr.TypeUpdateSoftware); err != nil {
+	if err = s.markRunning(op, copr.TypeUpdateSoftware); err != nil {
 		s.failOperation(op, copr.TypeUpdateSoftware, fmt.Sprintf("mark running failed: %v", err))
 		return nil, status.Errorf(markRunningCode(err), "mark running: %v", err)
 	}
-	if err := s.publishMessage(target, "POST", path, nId.String(), data); err != nil {
+
+	cmd.OperationId = op.Id
+	data, err := json.Marshal(cmd)
+	if err != nil {
+		s.failOperation(op, copr.TypeUpdateSoftware, "cannot marshal update")
+		return nil, status.Errorf(codes.Internal, "failed to marshal update request: %v", err)
+	}
+
+	var job *db.ManagedUpdate
+	if s.managed != nil {
+		job, err = s.recordUpdate(ctx, id, sw, op, cmd, data)
+		if err != nil {
+			s.failOperation(op, copr.TypeUpdateSoftware, "cannot record update")
+			return nil, err
+		}
+	}
+
+	// Publish once. Node Feeder owns delivery, backoff and retries.
+	target := fmt.Sprintf("%s...%s", s.orgName, id)
+	if err = s.publishMessage(target, "POST", starterUpdatePath, id, data, job); err != nil {
 		log.Errorf("Failed to publish update message: %v", err)
+		if job != nil {
+			if stopErr := s.stopUpdate(id, op.Id, op.FencingToken, "publish failed", true); stopErr != nil {
+				log.Errorf("Failed to retire update %s: %v", op.Id, stopErr)
+			}
+		}
 		s.failOperation(op, copr.TypeUpdateSoftware, fmt.Sprintf("publish failed: %v", err))
 		return nil, status.Errorf(codes.Internal, "failed to publish update message: %v", err)
 	}
 
-	sw.ChangeLogs = append(sw.ChangeLogs, "Updating app "+req.Name+" to version "+req.Tag)
-	sw.Status = ukama.SoftwareStatusType(ukama.UpdateInProgress)
-
-	if err := s.sRepo.Update(sw); err != nil {
-		log.Errorf("Failed to persist in-progress status for software %s on node %s: %v",
-			req.Name, nId.String(), err)
+	if job == nil {
+		sw.ChangeLogs = append(sw.ChangeLogs, "Updating app "+req.Name+" to version "+req.Tag)
+		sw.Status = ukama.SoftwareStatusType(ukama.UpdateInProgress)
+		if err := s.sRepo.Update(sw); err != nil {
+			log.Errorf("Failed to persist in-progress status for software %s on node %s: %v",
+				req.Name, id, err)
+		}
+		s.startWatch(sw.Id, id, req.Name, req.Tag)
 	}
-
-	log.Infof("Software %s update to %s dispatched for node %s", req.Name, req.Tag,
-		nId.String())
-
-	s.startWatch(sw.Id, nId.String(), req.Name, req.Tag)
-
-	return &pb.UpdateSoftwareResponse{
-		Message:     "Software update dispatched",
-		OperationId: op.Id,
-		ResourceKey: op.ResourceKey,
-		Status:      copr.StatusRunning,
-	}, nil
+	log.Infof("Software %s update to %s dispatched for node %s", req.Name, req.Tag, id)
+	return dispatched(op.Id, op.ResourceKey), nil
 }
 
 func dbSoftwareToPbSoftware(software *db.Software) *pb.Software {
@@ -763,8 +818,10 @@ func (s *SoftwareServer) persistSoftwareStatus(recordID uuid.UUID, nodeID, appNa
 	return true
 }
 
+const starterUpdatePath = "/starter/v1/update"
+
 func (c *SoftwareServer) publishMessage(target string, method string, path string,
-	nodeId string, data []byte) error {
+	nodeId string, data []byte, job *db.ManagedUpdate) error {
 	route := "request.cloud.local" + "." + c.orgName + "." + pkg.SystemName + "." +
 		pkg.ServiceName + "." + "nodefeeder" + "." + "publish"
 	msg := &epb.NodeFeederMessage{
@@ -774,8 +831,10 @@ func (c *SoftwareServer) publishMessage(target string, method string, path strin
 		Msg:        data,
 		NodeId:     nodeId,
 	}
-	log.Infof("Published software update node %s on path %s on target %s ", nodeId, path,
-		target)
-	err := c.msgbus.PublishRequest(route, msg)
-	return err
+	if job != nil {
+		msg.OperationId = job.OperationId
+		msg.FencingToken = job.Fence
+		msg.ExpiresAt = timestamppb.New(job.ExpiresAt)
+	}
+	return c.msgbus.PublishRequest(route, msg)
 }

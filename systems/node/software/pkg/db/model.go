@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 package db
@@ -75,4 +75,26 @@ type AppDesiredRelease struct {
 	PromotedBy     string
 	CreatedAt      time.Time `gorm:"not null;default:now()"`
 	UpdatedAt      time.Time `gorm:"not null;default:now()"`
+}
+
+// Keep immutable commands and results keyed by the manager's operation ID.
+// The command is an audit record. Only Node Feeder handles delivery.
+type ManagedUpdate struct {
+	OperationId string    `gorm:"primaryKey"`
+	NodeId      string    `gorm:"index;not null"`
+	ActiveNode  *string   `gorm:"uniqueIndex"`
+	SoftwareId  uuid.UUID `gorm:"type:uuid;index;not null"`
+	Name        string
+	Tag         string
+	Digest      string
+	Fence       uint64
+	ExpiresAt   time.Time `gorm:"index"`
+	Command     []byte    `gorm:"not null"`
+	Result      []byte
+	Delivered   bool
+	Interrupted bool
+	StopReason  string
+	Settled     bool `gorm:"index"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }

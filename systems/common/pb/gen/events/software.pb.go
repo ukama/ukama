@@ -101,6 +101,8 @@ type SoftwareUpdateResultEvent struct {
 	NodeId        string                 `protobuf:"bytes,1,opt,name=nodeId,proto3" json:"nodeId,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Version       string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	OperationId   string                 `protobuf:"bytes,4,opt,name=operationId,proto3" json:"operationId,omitempty"`
+	FencingToken  uint64                 `protobuf:"varint,5,opt,name=fencingToken,proto3" json:"fencingToken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -156,6 +158,20 @@ func (x *SoftwareUpdateResultEvent) GetVersion() string {
 	return ""
 }
 
+func (x *SoftwareUpdateResultEvent) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *SoftwareUpdateResultEvent) GetFencingToken() uint64 {
+	if x != nil {
+		return x.FencingToken
+	}
+	return 0
+}
+
 var File_events_software_proto protoreflect.FileDescriptor
 
 const file_events_software_proto_rawDesc = "" +
@@ -165,11 +181,13 @@ const file_events_software_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x1c\n" +
-	"\tnodeCount\x18\x04 \x01(\rR\tnodeCount\"a\n" +
+	"\tnodeCount\x18\x04 \x01(\rR\tnodeCount\"\xa7\x01\n" +
 	"\x19SoftwareUpdateResultEvent\x12\x16\n" +
 	"\x06nodeId\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\tR\aversionB5Z3github.com/ukama/ukama/systems/common/pb/gen/eventsb\x06proto3"
+	"\aversion\x18\x03 \x01(\tR\aversion\x12 \n" +
+	"\voperationId\x18\x04 \x01(\tR\voperationId\x12\"\n" +
+	"\ffencingToken\x18\x05 \x01(\x04R\ffencingTokenB5Z3github.com/ukama/ukama/systems/common/pb/gen/eventsb\x06proto3"
 
 var (
 	file_events_software_proto_rawDescOnce sync.Once
