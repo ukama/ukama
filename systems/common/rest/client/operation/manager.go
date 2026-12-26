@@ -64,6 +64,11 @@ const (
 
 const TypeUpdateSoftware = "UpdateSoftware"
 
+type Window struct {
+	StartsAt time.Time `json:"starts_at"`
+	EndsAt   time.Time `json:"ends_at"`
+}
+
 type OperationInfo struct {
 	Id             string    `json:"id"`
 	GroupId        string    `json:"group_id,omitempty"`
@@ -75,6 +80,7 @@ type OperationInfo struct {
 	IdempotencyKey string    `json:"idempotency_key,omitempty"`
 	ResourceKey    string    `json:"resource_key"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	Window         *Window   `json:"window,omitempty"`
 	Error          string    `json:"error,omitempty"`
 	StartedAt      time.Time `json:"started_at,omitempty"`
 	TerminalAt     time.Time `json:"terminal_at,omitempty"`
@@ -89,6 +95,7 @@ type StartRequest struct {
 	RequestedBy    string   `json:"requested_by,omitempty"`
 	IdempotencyKey string   `json:"idempotency_key,omitempty"`
 	LeaseSeconds   uint32   `json:"lease_seconds,omitempty"`
+	Window         *Window  `json:"window,omitempty"`
 }
 
 type StartResponse struct {

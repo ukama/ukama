@@ -18,6 +18,19 @@ var _ = proto.Marshal
 var _ = fmt.Errorf
 var _ = math.Inf
 
+func (this *Window) Validate() error {
+	if this.StartsAt != nil {
+		if err := github_com_mwitkow_go_proto_validators.CallValidatorIfExists(this.StartsAt); err != nil {
+			return github_com_mwitkow_go_proto_validators.FieldError("StartsAt", err)
+		}
+	}
+	if this.EndsAt != nil {
+		if err := github_com_mwitkow_go_proto_validators.CallValidatorIfExists(this.EndsAt); err != nil {
+			return github_com_mwitkow_go_proto_validators.FieldError("EndsAt", err)
+		}
+	}
+	return nil
+}
 func (this *Operation) Validate() error {
 	if this.LeaseExpiresAt != nil {
 		if err := github_com_mwitkow_go_proto_validators.CallValidatorIfExists(this.LeaseExpiresAt); err != nil {
@@ -39,6 +52,11 @@ func (this *Operation) Validate() error {
 			return github_com_mwitkow_go_proto_validators.FieldError("CreatedAt", err)
 		}
 	}
+	if this.Window != nil {
+		if err := github_com_mwitkow_go_proto_validators.CallValidatorIfExists(this.Window); err != nil {
+			return github_com_mwitkow_go_proto_validators.FieldError("Window", err)
+		}
+	}
 	return nil
 }
 func (this *StartOperationRequest) Validate() error {
@@ -50,6 +68,11 @@ func (this *StartOperationRequest) Validate() error {
 	}
 	if this.RequestedBy == "" {
 		return github_com_mwitkow_go_proto_validators.FieldError("RequestedBy", fmt.Errorf(`value '%v' must not be an empty string`, this.RequestedBy))
+	}
+	if this.Window != nil {
+		if err := github_com_mwitkow_go_proto_validators.CallValidatorIfExists(this.Window); err != nil {
+			return github_com_mwitkow_go_proto_validators.FieldError("Window", err)
+		}
 	}
 	return nil
 }

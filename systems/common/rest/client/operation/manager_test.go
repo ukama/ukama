@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/tj/assert"
 
@@ -25,6 +26,53 @@ const (
 	testOperationId = "03cb753f-5e03-4c97-8e47-625115476c72"
 	testResourceKey = "node/03cb753f-5e03-4c97-8e47-625115476c72"
 )
+
+func TestManagerClient_StartWindow(t *testing.T) {
+	const windowJSON = `"window":{"starts_at":"2026-12-25T20:00:00Z",` +
+		`"ends_at":"2026-12-25T23:00:00Z"}`
+	window := &operation.Window{
+		StartsAt: time.Date(2026, 12, 25, 20, 0, 0, 0, time.UTC),
+		EndsAt:   time.Date(2026, 12, 25, 23, 0, 0, 0, time.UTC),
+	}
+
+	start := func(t *testing.T, w *operation.Window, extra string) (string, *operation.OperationInfo) {
+		var sent []byte
+		c := operation.NewManagerClient("")
+		c.R.C.SetTransport(client.RoundTripFunc(func(req *http.Request) *http.Response {
+			sent, _ = io.ReadAll(req.Body)
+			return &http.Response{
+				StatusCode: 201,
+				Status:     "201 CREATED",
+				Body: io.NopCloser(bytes.NewBufferString(
+					`{"operations":[{"id":"` + testOperationId + `"` + extra + `}]}`)),
+				Header: make(http.Header),
+			}
+		}))
+
+		resp, err := c.Start(operation.StartRequest{
+			Type: "AutoUpdate", System: "node",
+			ResourceKeys: []string{testResourceKey}, Window: w,
+		})
+
+		assert.NoError(t, err)
+		assert.Len(t, resp.Operations, 1)
+		return string(sent), resp.Operations[0]
+	}
+
+	t.Run("SentAndReturned", func(tt *testing.T) {
+		sent, op := start(tt, window, ","+windowJSON)
+
+		assert.Contains(tt, sent, windowJSON)
+		assert.Equal(tt, window, op.Window)
+	})
+
+	t.Run("AbsentWhenNotSet", func(tt *testing.T) {
+		sent, op := start(tt, nil, "")
+
+		assert.NotContains(tt, sent, "window")
+		assert.Nil(tt, op.Window)
+	})
+}
 
 func TestManagerClient_Start(t *testing.T) {
 	t.Run("OperationStarted", func(tt *testing.T) {
