@@ -353,8 +353,8 @@ generated_scenarios:
     family: software_update
     case: software_update_failure_rolls_back
     topology: simple
-    status: wip
-    priority: p2
+    status: active
+    priority: p1
   - file: software_update/software_update_restart_required_health_ok.yaml
     family: software_update
     case: software_update_restart_required_health_ok

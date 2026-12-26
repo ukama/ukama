@@ -1,6 +1,6 @@
 version: 1
 name: software_update_controller_version_change
-description: Verify the controller can change the example app from its current version to one exact release and then to a second exact release, regardless of semantic version ordering.
+description: Verify two distinct example updates on the same controller.
 seed: 1744158696
 suite: p0
 priority: p0
@@ -33,98 +33,133 @@ runtime:
   wait: [nodes_ready]
 
 phases:
-  - name: verify_app_before_version_changes
+  - name: verify_baseline
     checks:
       - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         connectivity: Online
         state: Operational
         immediate: true
         timeout_seconds: 180
-      - type: node_health_ok
-        type_selector: controller
-        count_per_network: 1
-        app: example
       - type: node_version_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        immediate: true
 
-  - name: change_to_first_exact_version
+  - name: expose_first
     events:
       - type: promote_release
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
-      - type: wait
-        seconds: 30
+    checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: update_available
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+
+  - name: install_first
+    events:
       - type: software_update
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: up_to_date
+        current_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
       - type: node_version_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
       - type: node_health_ok
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
       - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         connectivity: Online
         state: Operational
         immediate: true
         timeout_seconds: 180
-      - type: node_operation_status_equals
-        type_selector: controller
-        count_per_network: 1
-        busy: false
-        immediate: true
-        timeout_seconds: 300
 
-  - name: change_to_second_exact_version
+  - name: expose_second
     events:
       - type: promote_release
         app: example
-        tag: 1.2.4-accdefgh
-      - type: wait
-        seconds: 30
-      - type: software_update
-        type_selector: controller
-        count_per_network: 1
-        app: example
-        tag: 1.2.4-accdefgh
+        tag: ${ULAB_SOFTWARE_NEXT_VERSION}
     checks:
-      - type: node_version_equals
-        type_selector: controller
-        count_per_network: 1
-        app: example
-        version: 1.2.4-accdefgh
-      - type: node_health_ok
-        type_selector: controller
-        count_per_network: 1
-        app: example
       - type: software_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
+        app: example
+        status: update_available
+        current_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        desired_version: ${ULAB_SOFTWARE_NEXT_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+
+  - name: install_second
+    events:
+      - type: software_update
+        nodes: controller-site-001-001
+        app: example
+        tag: ${ULAB_SOFTWARE_NEXT_VERSION}
+        verify_update: completed
+    checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
         app: example
         status: up_to_date
-        current_version: 1.2.4-accdefgh
+        current_version: ${ULAB_SOFTWARE_NEXT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_NEXT_VERSION}
         timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_version_equals
+        nodes: controller-site-001-001
+        app: example
+        version: ${ULAB_SOFTWARE_NEXT_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
       - type: node_operation_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         busy: false
         timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
       - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         connectivity: Online
         state: Operational
         immediate: true

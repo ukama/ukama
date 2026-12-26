@@ -92,6 +92,7 @@ phases:
         nodes: controller-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
       - type: software_update
         nodes: controller-site-002-001
         app: example
@@ -158,6 +159,7 @@ phases:
         nodes: controller-site-002-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
       - type: software_status_equals
         nodes: controller-site-002-001

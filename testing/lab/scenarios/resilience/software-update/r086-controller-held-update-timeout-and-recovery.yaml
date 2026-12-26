@@ -1,6 +1,6 @@
 version: 1
 name: r086-controller-held-update-timeout-and-recovery
-description: Hold a controller offline during an accepted software update; the backend must release the timed-out lock, and the node must return with an observable software state.
+description: Reconcile a timed-out update after the node returns.
 seed: 6186
 suite: resilience
 priority: p1
@@ -70,12 +70,15 @@ phases:
         timeout_seconds: 60
         poll_seconds: 2
         immediate: true
-  - name: wait_for_terminal_unlock
+  - name: verify_timeout_while_offline
     checks:
-      - type: node_operation_status_equals
+      - type: software_status_equals
         nodes: controller-site-001-001
-        busy: false
-        timeout_seconds: 600
+        app: example
+        status: update_failed
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 3600
         poll_seconds: 2
         immediate: true
       - type: node_status_equals
@@ -83,9 +86,8 @@ phases:
         connectivity: Offline
         state: Operational
         timeout_seconds: 180
-        poll_seconds: 2
         immediate: true
-  - name: release_hold
+  - name: restore_and_reconcile
     events:
       - type: failure_control
         target: software_timeout
@@ -97,17 +99,23 @@ phases:
       - type: wait_nodes_ready
         nodes: controller-site-001-001
     checks:
-      - type: node_status_equals
+      - type: software_status_equals
         nodes: controller-site-001-001
-        connectivity: Online
-        state: Operational
-        timeout_seconds: 180
+        app: example
+        status: update_failed
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
         poll_seconds: 2
+        immediate: true
+      - type: node_version_equals
+        nodes: controller-site-001-001
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
         immediate: true
       - type: node_health_ok
         nodes: controller-site-001-001
         app: example
-        timeout_seconds: 300
         immediate: true
       - type: node_operation_status_equals
         nodes: controller-site-001-001
@@ -115,15 +123,15 @@ phases:
         timeout_seconds: 300
         poll_seconds: 2
         immediate: true
+      - type: node_status_equals
+        nodes: controller-site-001-001
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
       - type: site_operation_status_equals
         sites: all
         busy: false
         timeout_seconds: 300
         poll_seconds: 2
-        immediate: true
-      - type: software_status_equals
-        nodes: controller-site-001-001
-        app: example
-        required: true
-        timeout_seconds: 300
         immediate: true

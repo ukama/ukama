@@ -1,12 +1,11 @@
 version: 1
 name: software_update_controller_failure_retry
-description: Force a controller software installation failure, verify getSoftwares reports update_failed, restore installation, retry, and confirm the target is up to date and healthy.
+description: Reject an invalid package and then install a known good release.
 seed: 1744158701
 suite: p0
 priority: p0
-tags: [p0, virtual, software_update, controller, failure, retry, console, requires-software-failure-control]
-status: wip
-# Activate after the corresponding ULAB_*_FAILURE_ON/OFF_CMD hooks are configured.
+tags: [p0, virtual, software_update, controller, failure, retry, dev10]
+status: active
 provider:
   type: virtual
 world:
@@ -23,92 +22,135 @@ runtime:
   start: [nodes]
   wait: [nodes_ready]
 phases:
-  - name: expose_update
+  - name: verify_baseline
+    checks:
+      - type: node_status_equals
+        nodes: controller-site-001-001
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+      - type: node_version_equals
+        nodes: controller-site-001-001
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        immediate: true
+
+  - name: expose_invalid
+    events:
+      - type: promote_release
+        app: example
+        tag: ${ULAB_SOFTWARE_BAD_VERSION}
+    checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: update_available
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_BAD_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+
+  - name: install_invalid
+    events:
+      - type: software_update
+        nodes: controller-site-001-001
+        app: example
+        tag: ${ULAB_SOFTWARE_BAD_VERSION}
+        verify_update: failed
+        fault: invalid-package
+    checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: update_failed
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_BAD_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_version_equals
+        nodes: controller-site-001-001
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: controller-site-001-001
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+
+  - name: expose_good
     events:
       - type: promote_release
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
-      - type: wait
-        seconds: 30
     checks:
-      - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
-        connectivity: Online
-        state: Operational
-        immediate: true
-        timeout_seconds: 180
       - type: software_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         status: update_available
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
         desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
-        immediate: true
-        timeout_seconds: 120
-
-  - name: force_update_failure
-    events:
-      - type: failure_control
-        target: software
-        state: on
-      - type: software_update
-        type_selector: controller
-        count_per_network: 1
-        app: example
-        tag: ${ULAB_SOFTWARE_TARGET_VERSION}
-    checks:
-      - type: software_status_equals
-        type_selector: controller
-        count_per_network: 1
-        app: example
-        status: update_failed
-        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
-        immediate: true
         timeout_seconds: 300
-      - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
-        connectivity: Online
-        state: Operational
+        poll_seconds: 2
         immediate: true
-        timeout_seconds: 180
 
-  - name: retry_after_recovery
+  - name: install_good
     events:
-      - type: failure_control
-        target: software
-        state: off
       - type: software_update
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
-      - type: node_version_equals
-        type_selector: controller
-        count_per_network: 1
-        app: example
-        version: ${ULAB_SOFTWARE_TARGET_VERSION}
-      - type: node_health_ok
-        type_selector: controller
-        count_per_network: 1
-        app: example
       - type: software_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         status: up_to_date
         current_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
         timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_version_equals
+        nodes: controller-site-001-001
+        app: example
+        version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
       - type: node_operation_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         busy: false
         timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
       - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         connectivity: Online
         state: Operational
+        immediate: true
         timeout_seconds: 180

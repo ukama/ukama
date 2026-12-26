@@ -85,6 +85,7 @@ phases:
         nodes: amplifier-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
       - type: software_update
         nodes: amplifier-site-002-001
         app: example
@@ -142,6 +143,7 @@ phases:
         nodes: amplifier-site-002-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
       - type: node_version_equals
         nodes: amplifier-site-002-001

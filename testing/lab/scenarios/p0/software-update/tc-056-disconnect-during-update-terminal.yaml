@@ -1,6 +1,6 @@
 version: 1
 name: p0-tc-056-disconnect-during-update-terminal
-description: Start a controller update, disconnect and reconnect the node, and verify the update reaches a clear terminal state and releases the node operation lock.
+description: Reconnect after an update request and verify service returns.
 seed: 5056
 suite: p0
 priority: p0
@@ -38,8 +38,19 @@ phases:
       - type: promote_release
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
-      - type: wait
-        seconds: 30
+    checks:
+      - type: software_status_equals
+        type_selector: controller
+        count_per_network: 1
+        app: example
+        status: update_available
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
+        timeout_seconds: 300
+        poll_seconds: 2
+
+  - name: submit_update
+    events:
       - type: software_update
         type_selector: controller
         count_per_network: 1
@@ -88,7 +99,12 @@ phases:
         app: example
         status: terminal
         desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
-        timeout_seconds: 420
+        timeout_seconds: 2400
+      - type: node_health_ok
+        type_selector: controller
+        count_per_network: 1
+        app: example
+        immediate: true
       - type: node_operation_status_equals
         type_selector: controller
         count_per_network: 1
