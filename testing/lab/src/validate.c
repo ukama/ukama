@@ -18,6 +18,52 @@ static int fail(ulab_error_t *err, const char *msg) {
     return ULAB_ERR;
 }
 
+static int valid_recovery(const event_spec_t *event) {
+    const char *targets[] = {
+        "boot-failed", "direct-recovery", "good-repair", "bad-repair",
+        "backend-repair", "watchdog", "power-loss", "storage-failure",
+        "independent-b", NULL
+    };
+    size_t i = 0;
+
+    if (event->nodes.kind == SEL_NONE || event->amount_mb < 60 ||
+        event->amount_mb > 7200 || event->expect_result[0]) {
+        return 0;
+    }
+    for (i = 0; targets[i]; i++) {
+        if (ulab_streq(targets[i], event->target)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int valid_update(const event_spec_t *event) {
+    const char *phase = event->verify_update;
+    const char *fault = event->fault;
+
+    if (!*phase) {
+        return !*fault;
+    }
+    if (!ulab_streq(event->app, "example") ||
+        ulab_streq(event->tag, "latest") || ulab_streq(event->tag, "current") ||
+        event->amount_mb > 7200 || event->expect_result[0]) {
+        return 0;
+    }
+    if (ulab_streq(phase, "completed")) {
+        return !*fault || ulab_streq(fault, "backhaul");
+    }
+    if (ulab_streq(phase, "failed")) {
+        return ulab_streq(fault, "invalid-package");
+    }
+    if (ulab_streq(phase, "rolledBack")) {
+        return ulab_streq(fault, "hang") || ulab_streq(fault, "crash") ||
+               ulab_streq(fault, "late-crash") ||
+               ulab_streq(fault, "restart-trial");
+    }
+    return 0;
+}
+
 static int valid_service_apn(const char *apn) {
     size_t label = 0;
     size_t i;
@@ -531,8 +577,24 @@ int scenario_validate(const scenario_t *s, ulab_error_t *err) {
                 continue;
             }
 
+            if (event->type == EVT_BOARD_RECOVERY) {
+                if (!ulab_streq(s->provider.type, "hardware") ||
+                    !valid_recovery(event)) {
+                    return fail(err, "board_recovery needs hardware, node, "
+                                "a supported target and 60..7200 seconds");
+                }
+                continue;
+            }
+
             if (event->type != EVT_SOFTWARE_UPDATE) {
                 continue;
+            }
+
+            if (!valid_update(event) ||
+                (event->verify_update[0] &&
+                 !ulab_streq(s->provider.type, "virtual"))) {
+                return fail(err, "invalid software_update verification or "
+                            "fault for this provider");
             }
 
             if (event->app[0] == '\0' || event->tag[0] == '\0') {

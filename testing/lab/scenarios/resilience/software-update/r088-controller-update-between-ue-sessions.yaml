@@ -1,6 +1,6 @@
 version: 1
 name: r088-controller-update-between-ue-sessions
-description: A controller app update between finalized subscriber sessions must preserve SIM entitlement, settled payment, and usage accumulated before and after the update.
+description: Verify service and accounting across a controller update.
 seed: 6188
 suite: resilience
 priority: p1
@@ -83,6 +83,7 @@ phases:
         nodes: controller-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
       - type: software_status_equals
         nodes: controller-site-001-001

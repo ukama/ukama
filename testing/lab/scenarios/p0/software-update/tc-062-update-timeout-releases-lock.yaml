@@ -1,6 +1,6 @@
 version: 1
 name: p0-tc-062-update-timeout-releases-lock
-description: Hold the controller offline after an update request and verify the backend releases its node-operation lock after timeout.
+description: Reconcile a timed-out update after the node returns.
 seed: 5062
 suite: p0
 priority: p0
@@ -55,12 +55,16 @@ phases:
     events:
       - type: failure_control
         target: software_timeout
-        state: on
+        state: 'on'
       - type: software_update
         type_selector: controller
         count_per_network: 1
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+      - type: wait_node_connectivity
+        nodes: controller-site-001-001
+        connectivity: Offline
+        seconds: 180
     checks:
       - type: node_operation_status_equals
         type_selector: controller
@@ -69,19 +73,68 @@ phases:
         immediate: true
         timeout_seconds: 60
 
-  - name: wait_for_update_timeout
+  - name: verify_timeout_while_offline
     checks:
-      - type: node_operation_status_equals
-        type_selector: controller
-        count_per_network: 1
-        busy: false
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: update_failed
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 3600
+        poll_seconds: 2
         immediate: true
-        timeout_seconds: 360
-
-  - name: restore_controller
+      - type: node_status_equals
+        nodes: controller-site-001-001
+        connectivity: Offline
+        state: Operational
+        timeout_seconds: 180
+        immediate: true
+  - name: restore_and_reconcile
     events:
       - type: failure_control
         target: software_timeout
-        state: off
+        state: 'off'
+      - type: wait_node_connectivity
+        nodes: controller-site-001-001
+        connectivity: Online
+        seconds: 300
       - type: wait_nodes_ready
-        nodes: all
+        nodes: controller-site-001-001
+    checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: update_failed
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_version_equals
+        nodes: controller-site-001-001
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: controller-site-001-001
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true

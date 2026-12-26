@@ -1,6 +1,6 @@
 version: 1
 name: software_update_controller_app_example
-description: Verify the target example app release is available, promote it after the controller node's current app is healthy, update the app, and confirm the target version is running and healthy.
+description: Verify a live controller example update and its acknowledgement.
 seed: 1744158685
 suite: generated
 priority: p1
@@ -39,44 +39,79 @@ runtime:
   wait: [nodes_ready]
 
 phases:
-  - name: verify_app_before_update
+  - name: verify_baseline
     checks:
       - type: node_status_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         connectivity: Online
         state: Operational
         immediate: true
         timeout_seconds: 180
-      - type: node_health_ok
-        type_selector: controller
-        count_per_network: 1
-        app: example
       - type: node_version_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: controller-site-001-001
+        app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        immediate: true
 
-  - name: promote_and_update
+  - name: expose_target
     events:
       - type: promote_release
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
-      - type: wait
-        seconds: 30
+    checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: update_available
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+
+  - name: install_target
+    events:
       - type: software_update
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
+      - type: software_status_equals
+        nodes: controller-site-001-001
+        app: example
+        status: up_to_date
+        current_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
       - type: node_version_equals
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
         version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
       - type: node_health_ok
-        type_selector: controller
-        count_per_network: 1
+        nodes: controller-site-001-001
         app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: controller-site-001-001
+        busy: false
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_status_equals
+        nodes: controller-site-001-001
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 180

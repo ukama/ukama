@@ -1,18 +1,19 @@
 version: 1
 name: software_update_failure_rolls_back
+description: Verify rollback after the tower app hangs.
 seed: 2245483680
 suite: generated
-priority: p2
-tags: [generated, software_update, software_update, rollback]
-status: wip
+priority: p1
+tags: [generated, software_update, tower, rollback]
+status: active
 generated: true
 entity: software_update
-action: software_update_tower
+action: software_update_tower_hang
 
 # family: software_update
 # case: software_update_failure_rolls_back
 # topology: simple
-# generated_status: wip
+# generated_status: active
 
 provider:
   type: virtual
@@ -24,15 +25,7 @@ world:
     tower: 1
     amplifier: 1
     controller: 1
-  ues_per_site: 1
-
-packages:
-  - ref: pkg_001
-    name: Data Package 1
-    data_mb: 1024
-    duration_days: 1
-    amount: 1.00
-    assign_percent: 100
+  ues_per_site: 0
 
 setup:
   create_via_bff:
@@ -40,23 +33,73 @@ setup:
     - sites
     - nodes
     - node_site_links
-    - packages
-    - subscribers
-    - sims
 
 runtime:
   start: [nodes]
   wait: [nodes_ready]
 
 phases:
+  - name: verify_app_before_update
+    checks:
+      - type: node_health_ok
+        type_selector: tower
+        count_per_network: 1
+        app: example
+      - type: node_version_equals
+        type_selector: tower
+        count_per_network: 1
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+
+  - name: expose_release
+    events:
+      - type: promote_release
+        app: example
+        tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+    checks:
+      - type: software_status_equals
+        type_selector: tower
+        count_per_network: 1
+        app: example
+        status: update_available
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
   - name: action
     events:
-      - type: check
+      - type: software_update
+        type_selector: tower
+        count_per_network: 1
+        app: example
+        tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: rolledBack
+        fault: hang
+        seconds: 1800
     checks:
-      - type: backend_count
-        target: sims
-        expected: from_world
-
-final_checks:
-  - type: balance_non_negative
-    ues: all
+      - type: software_status_equals
+        type_selector: tower
+        count_per_network: 1
+        app: example
+        status: update_failed
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        timeout_seconds: 300
+        poll_seconds: 2
+        immediate: true
+      - type: node_version_equals
+        type_selector: tower
+        count_per_network: 1
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+      - type: node_operation_status_equals
+        type_selector: tower
+        count_per_network: 1
+        busy: false
+        immediate: true
+        timeout_seconds: 120
+      - type: node_health_ok
+        type_selector: tower
+        count_per_network: 1
+        app: example

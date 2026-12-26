@@ -94,6 +94,7 @@ typedef enum {
     EVT_CONFIGURE_SITES,
     EVT_PROMOTE_RELEASE,
     EVT_SOFTWARE_UPDATE,
+    EVT_BOARD_RECOVERY,
     EVT_DISCONNECT_NODES,
     EVT_RECONNECT_NODES,
     EVT_MARK_NODE_OFFLINE,
@@ -294,6 +295,8 @@ typedef struct {
     char         status[ULAB_MAX_REF];
     char         app[ULAB_MAX_NAME];
     char         tag[ULAB_MAX_REF];
+    char         verify_update[ULAB_MAX_REF];
+    char         fault[ULAB_MAX_REF];
     char         currency[ULAB_MAX_REF];
     char         payer_email[ULAB_MAX_NAME];
     char         payer_phone[ULAB_MAX_REF];

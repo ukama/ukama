@@ -116,6 +116,7 @@ phases:
         nodes: tower-site-001-001
         app: example
         tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+        verify_update: completed
     checks:
       - type: software_status_equals
         nodes: tower-site-001-001

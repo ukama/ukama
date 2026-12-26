@@ -1,5 +1,10 @@
-/* SPDX-License-Identifier: MPL-2.0
- * Copyright (c) 2026-present, Ukama Inc. */
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026-present, Ukama Inc.
+ */
 
 #include <jansson.h>
 #include <stdio.h>
@@ -8,6 +13,7 @@
 #include <sys/stat.h>
 
 #include "runner.h"
+#include "update_lab.h"
 #include "util.h"
 
 int runner_load_scenario(const runner_opts_t *opts, scenario_t *scenario,
@@ -126,6 +132,10 @@ int runner_preflight(const runner_opts_t *opts) {
     }
     if (ulab_streq(scenario->provider.type, "hardware") &&
         hardware_bind_world(&hardware, &world, &err)) {
+        rc = ULAB_ESCENARIO;
+        goto done;
+    }
+    if (update_preflight(scenario, &world, opts->script_dir, 0, &err)) {
         rc = ULAB_ESCENARIO;
         goto done;
     }

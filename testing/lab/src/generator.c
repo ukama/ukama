@@ -535,6 +535,7 @@ static int event_supported(const char *event) {
            ulab_streq(event, "mark_node_offline") ||
            ulab_streq(event, "restore_node") ||
            ulab_streq(event, "software_update_tower") ||
+           ulab_streq(event, "software_update_tower_hang") ||
            ulab_streq(event, "software_update_amplifier") ||
            ulab_streq(event, "software_update_controller") ||
            ulab_streq(event, "software_update_same_version") ||
@@ -563,6 +564,7 @@ static int check_supported(const char *check) {
            ulab_streq(check, "nodes_ready") ||
            ulab_streq(check, "node_health_ok") ||
            ulab_streq(check, "node_version_equals") ||
+           ulab_streq(check, "rollback_completed") ||
            ulab_streq(check, "history_preserved") ||
            ulab_streq(check, "relationship_exists") ||
            ulab_streq(check, "relationship_ended") ||
@@ -596,6 +598,11 @@ static int setup_supported(const char *setup) {
            ulab_streq(setup, "restart_required");
 }
 
+static int tower_rollback(const gen_case_t *c) {
+    return c->event_count == 1 &&
+           ulab_streq(c->events[0], "software_update_tower_hang");
+}
+
 static int case_is_wip(const gen_family_t *family, const gen_case_t *c) {
     size_t i;
 
@@ -617,7 +624,8 @@ static int case_is_wip(const gen_family_t *family, const gen_case_t *c) {
     }
     if (case_has_tag(c, "negative") || case_has_tag(c, "partial") ||
         case_has_tag(c, "retry") || case_has_tag(c, "duplicate") ||
-        case_has_tag(c, "wrong_network") || case_has_tag(c, "rollback")) {
+        case_has_tag(c, "wrong_network") ||
+        (case_has_tag(c, "rollback") && !tower_rollback(c))) {
         return 1;
     }
     return 0;
@@ -743,8 +751,8 @@ static const char *software_node_type(const char *event) {
     return "tower";
 }
 
-static int software_update_success_case(const gen_family_t *family,
-                                        const gen_case_t *c) {
+static int software_update_case(const gen_family_t *family,
+                                const gen_case_t *c) {
     const char *event;
 
     if (family == NULL || c == NULL || c->event_count == 0 ||
@@ -753,13 +761,19 @@ static int software_update_success_case(const gen_family_t *family,
     }
 
     event = c->events[0];
-    return ulab_streq(event, "software_update_tower") ||
+    return tower_rollback(c) ||
+           ulab_streq(event, "software_update_tower") ||
            ulab_streq(event, "software_update_amplifier") ||
            ulab_streq(event, "software_update_controller");
 }
 
 static void write_software_description(FILE *f, const gen_case_t *c) {
     const char *node_type;
+
+    if (tower_rollback(c)) {
+        fprintf(f, "description: Verify rollback after the tower app hangs.\n");
+        return;
+    }
 
     node_type = software_node_type(c->events[0]);
     fprintf(f,
@@ -768,6 +782,20 @@ static void write_software_description(FILE *f, const gen_case_t *c) {
             "healthy, update the app, and confirm the target version "
             "is running and healthy.\n",
             node_type);
+}
+
+static void write_rollback_status(FILE *f, const char *status) {
+    fprintf(f,
+            "      - type: software_status_equals\n"
+            "        type_selector: tower\n"
+            "        count_per_network: 1\n"
+            "        app: example\n"
+            "        status: %s\n"
+            "        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}\n"
+            "        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}\n"
+            "        timeout_seconds: 300\n"
+            "        poll_seconds: 2\n"
+            "        immediate: true\n", status);
 }
 
 static void write_software_preflight(FILE *f, const gen_case_t *c) {
@@ -787,6 +815,16 @@ static void write_software_preflight(FILE *f, const gen_case_t *c) {
             "        app: example\n"
             "        version: ${ULAB_SOFTWARE_CURRENT_VERSION}\n\n",
             node_type, node_type);
+    if (tower_rollback(c)) {
+        fprintf(f,
+                "  - name: expose_release\n"
+                "    events:\n"
+                "      - type: promote_release\n"
+                "        app: example\n"
+                "        tag: ${ULAB_SOFTWARE_TARGET_VERSION}\n"
+                "    checks:\n");
+        write_rollback_status(f, "update_available");
+    }
 }
 
 static int write_one_event(FILE *f, const char *event,
@@ -920,6 +958,18 @@ static int write_one_event(FILE *f, const char *event,
         fprintf(f, "      - type: restore_node\n");
         return ULAB_OK;
     }
+    if (ulab_streq(event, "software_update_tower_hang")) {
+        fprintf(f,
+                "      - type: software_update\n"
+                "        type_selector: tower\n"
+                "        count_per_network: 1\n"
+                "        app: example\n"
+                "        tag: ${ULAB_SOFTWARE_TARGET_VERSION}\n"
+                "        verify_update: rolledBack\n"
+                "        fault: hang\n"
+                "        seconds: 1800\n");
+        return ULAB_OK;
+    }
     if (ulab_streq(event, "software_update_tower") ||
         ulab_streq(event, "software_update_amplifier") ||
         ulab_streq(event, "software_update_controller")) {
@@ -1049,6 +1099,20 @@ static void write_one_check(FILE *f, const char *check, const char *family,
         } else {
             fprintf(f, "      - type: node_health_ok\n");
         }
+    } else if (ulab_streq(check, "rollback_completed")) {
+        write_rollback_status(f, "update_failed");
+        fprintf(f,
+                "      - type: node_version_equals\n"
+                "        type_selector: tower\n"
+                "        count_per_network: 1\n"
+                "        app: example\n"
+                "        version: ${ULAB_SOFTWARE_CURRENT_VERSION}\n"
+                "      - type: node_operation_status_equals\n"
+                "        type_selector: tower\n"
+                "        count_per_network: 1\n"
+                "        busy: false\n"
+                "        immediate: true\n"
+                "        timeout_seconds: 120\n");
     } else if (ulab_streq(check, "node_version_equals")) {
         fprintf(f,
                 "      - type: node_version_equals\n"
@@ -1206,7 +1270,7 @@ static int write_case_scenario(const gen_opts_t *opts,
 
     normalized_tags(c, tags, sizeof(tags));
     wip = case_is_wip(family, c);
-    software_only = software_update_success_case(family, c);
+    software_only = software_update_case(family, c);
     needs_ues = software_only ? 0 : case_needs_ues(family, c);
     site_restart = !wip && case_has_event(c, "restart_site");
     package_mb = p->traffic_mb_per_ue ? p->traffic_mb_per_ue : 1024;
