@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Copyright (c) 2025-present, Ukama Inc.
+# Copyright (c) 2026-present, Ukama Inc.
 
 # Ukama package and starter manifest utilities.
 
@@ -143,6 +143,73 @@ _manifest_emit_env() {
     return 0
 }
 
+# Only emit the fields a recipe declares. Omitted fields use Starter defaults.
+# Match the types and ranges in starterd/src/policy.c.
+_manifest_policy() {
+    local file=$1
+
+    awk '
+        function invalid(reason) {
+            failed = 1
+            print FILENAME ":" FNR ": " reason > "/dev/stderr"
+            exit 1
+        }
+        function number(lo, hi) {
+            return value ~ /^(0|[1-9][0-9]*)$/ && value >= lo && value <= hi
+        }
+        function valid() {
+            if (key == "enabled") return value ~ /^(true|false)$/
+            if (group == "health") {
+                if (key == "intervalSec") return number(1, 3600)
+                if (key == "failureThreshold") return number(1, 100)
+                if (key == "maxRestarts") return number(0, 10)
+                if (key == "recoveryMode") {
+                    return value ~ /^"(never|always|afterUpdate)"$/
+                }
+            } else {
+                if (key == "trialSec") return number(3, 3600)
+                if (key == "observeSec") return number(1, 86400)
+                if (key == "rollback" || key == "requireBackend") {
+                    return value ~ /^(true|false)$/
+                }
+            }
+            return 0
+        }
+        {
+            sub(/#.*/, "")
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+        }
+        /^$/ { next }
+        /^\[/ {
+            group = ""
+            if ($0 == "[capp-health]") group = "health"
+            if ($0 == "[capp-update]") group = "update"
+            if (group && seen[group]++) invalid("duplicate " $0)
+            next
+        }
+        group {
+            if (split($0, field, "=") != 2) invalid("expected key=value")
+            key = field[1]
+            value = field[2]
+            sub(/[[:space:]]+$/, "", key)
+            sub(/^[[:space:]]+/, "", value)
+            if (seen[group,key]++) invalid("duplicate " group "." key)
+            if (!valid()) invalid("invalid " group "." key)
+            if (json[group]) json[group] = json[group] ", "
+            json[group] = json[group] "\"" key "\": " value
+        }
+        END {
+            if (failed) exit 1
+            if (json["health"]) {
+                printf ",\n          \"health\": {%s}", json["health"]
+            }
+            if (json["update"]) {
+                printf ",\n          \"update\": {%s}", json["update"]
+            }
+        }
+    ' "$file"
+}
+
 _manifest_emit_app() {
     local manifest_file="$1"
     local config_key="$2"
@@ -156,6 +223,8 @@ _manifest_emit_app() {
     local args
     local cmd
     local readiness
+    local policy=""
+    local service=""
 
     builder_root="$(_manifest_builder_root)"
     config_file="${builder_root}/configs/${config_key}.toml"
@@ -172,6 +241,9 @@ _manifest_emit_app() {
     args="$(_manifest_toml_value "$config_file" "capp-exec" "args")"
     readiness="$(_manifest_toml_value \
         "$config_file" "capp-exec" "readiness")"
+
+    policy=$(_manifest_policy "$config_file") || return 1
+    service=$(_manifest_toml_value "$config_file" capp-exec service)
 
     [[ -n "$name" ]] || name="$config_key"
     [[ -n "$version" ]] || version="latest"
@@ -198,6 +270,11 @@ _manifest_emit_app() {
             "$(_manifest_json_escape "$cmd")"
         printf '          "argv": '
         _manifest_emit_argv "$binary" "$args"
+        if [ -n "$service" ]; then
+            printf ',\n          "service": "%s"' \
+                "$(_manifest_json_escape "$service")"
+        fi
+        printf '%s' "$policy"
 
         if [[ "$readiness" == "true" ]]; then
             printf ',\n'
@@ -266,10 +343,10 @@ JSON
             continue
         fi
         if [[ "$first" == "yes" ]]; then
-            _manifest_emit_app "$manifest_file" "$app" "no"
+            _manifest_emit_app "$manifest_file" "$app" "no" || return 1
             first=no
         else
-            _manifest_emit_app "$manifest_file" "$app" "yes"
+            _manifest_emit_app "$manifest_file" "$app" "yes" || return 1
         fi
     done
 
@@ -285,10 +362,10 @@ JSON
     first=yes
     for app in "${service_order[@]}"; do
         if [[ "$first" == "yes" ]]; then
-            _manifest_emit_app "$manifest_file" "$app" "no"
+            _manifest_emit_app "$manifest_file" "$app" "no" || return 1
             first=no
         else
-            _manifest_emit_app "$manifest_file" "$app" "yes"
+            _manifest_emit_app "$manifest_file" "$app" "yes" || return 1
         fi
     done
 
@@ -309,6 +386,10 @@ create_manifest_file() {
 function copy_all_apps() {
     local repo_pkg="$1"
     local dest_pkg="$2"
+    local app=""
+    local app_file=""
+    local name=""
+    local config_file=""
 
     log "INFO" "Copying selected apps from ${repo_pkg} to ${dest_pkg}"
 
@@ -316,7 +397,7 @@ function copy_all_apps() {
 
     for app in "${APPS[@]}"; do
         # packages are named after capp-exec.name (switchd.toml builds switch)
-        local config_file name="$app"
+        name=$app
         config_file="$(_manifest_builder_root)/configs/${app}.toml"
         if [[ -f "$config_file" ]]; then
             name="$(_manifest_toml_value "$config_file" "capp-exec" "name")"
@@ -327,7 +408,8 @@ function copy_all_apps() {
             log "INFO" "Copying $app_file"
             cp "$app_file" "$dest_pkg/"
         else
-            log "WARN" "App package not found: $app_file"
+            log "ERROR" "App package not found: $app_file"
+            return 1
         fi
     done
 }
@@ -347,7 +429,8 @@ get_enabled_apps() {
     local common_config="$1"
     local board_config="$2"
     declare -A app_map
-    local line key val
+    local key=""
+    local val=""
 
     while IFS='=' read -r key val || [[ -n "$key" ]]; do
         [[ -n "$key" && "$key" != \#* ]] && app_map["$key"]="$val"

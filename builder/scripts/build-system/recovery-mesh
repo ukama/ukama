@@ -1,0 +1,22 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
+# Only this service waits for discovery. Local repairs can start immediately.
+set -eu
+
+bin=${0%/*}
+conf=/etc/ukama
+run=/run/ukama
+
+umask 077
+mkdir -p "$run"
+rm -f "$run/org" "$run/ip_file"
+
+"$bin/bootstrap" --once --config "$conf/bootstrap.toml"
+test -s "$run/org"
+test -s "$run/ip_file"
+exec "$bin/mesh.d" --config "$conf/mesh.toml"

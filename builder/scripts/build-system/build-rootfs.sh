@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Copyright (c) 2025-present, Ukama Inc.
+# Copyright (c) 2026-present, Ukama Inc.
 
 set -e
 
@@ -17,17 +17,9 @@ MIRROR=""
 
 UKAMA_ROOT="/ukamarepo"
 UKAMA_REPO_APP_PKG="${UKAMA_ROOT}/build/pkgs"
-UKAMA_REPO_LIB_PKG="${UKAMA_ROOT}/build/libs"
-
-UKAMA_APP_PKG="/ukama/apps/pkgs"
 
 LOG_FILE=/setup.log
 NODE_ID="uk-sa12-4567-a1"
-
-MANIFEST_FILE="manifest.json"
-
-# Need to pass this as arg or read from file
-APP_NAMES=("wimcd" "configd" "metricsd" "lookoutd" "deviced" "notifyd" "noded" "rlog")
 
 # Logging function
 log_message() {
@@ -36,9 +28,7 @@ log_message() {
 
 # Function to show usage
 usage() {
-    echo "Usage: $0 -p <partition_type> -r <rootfs_version> -n <service_name> -c <service_command> -a <service_args>"
-    echo "  -p   Partition type (active or passive)"
-    echo "  -r   RootFS version"
+    echo "Usage: $0 -n NAME -c COMMAND -a ARGS -A ARCH -V VERSION -M MIRROR"
     echo "  -n   Service name"
     echo "  -c   Service command"
     echo "  -a   Service arguments (optional)"
@@ -77,7 +67,8 @@ log() {
             ;;
     esac
 
-    printf "%s %b%s%b %s:%s \"%s\"\n" "$timestamp" "$color" "$type" "$reset" "$file_name" "$func_name" "$message" | tee -a "$LOG_FILE"
+    printf "%s %b%s%b %s:%s \"%s\"\n" "$timestamp" "$color" "$type" \
+        "$reset" "$file_name" "$func_name" "$message" | tee -a "$LOG_FILE"
 }
 
 LOG_EXEC() {
@@ -112,159 +103,12 @@ install_starter_app() {
     rm -rf "$tmp"
 }
 
-install_rpi4_kernel_from_tarball() {
-    log "INFO" "Installing RPi4 kernel and boot files via Alpine RPi tarball"
-
-    ALPINE_VERSION="${VERSION#v}"
-    ALPINE_RPI_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION}/releases/aarch64/alpine-rpi-${ALPINE_VERSION}.0-aarch64.tar.gz"
-    TMP_RPI_DIR="/tmp/alpine-rpi"
-    FINAL_BOOT="/boot"
-
-    mkdir -p "$TMP_RPI_DIR/rootfs" "$FINAL_BOOT"
-
-    log "INFO" "Downloading: $ALPINE_RPI_URL"
-    wget -qO "$TMP_RPI_DIR/rpi.tar.gz" "$ALPINE_RPI_URL" || {
-        log "ERROR" "Failed to download $ALPINE_RPI_URL"
-        exit 1
-    }
-
-    log "INFO" "Extracting Alpine RPi image"
-    tar -xzf "$TMP_RPI_DIR/rpi.tar.gz" -C "$TMP_RPI_DIR/rootfs"
-
-    log "INFO" "Copying kernel to /boot/kernel.img"
-    cp "$TMP_RPI_DIR/rootfs/boot/vmlinuz-rpi" "$FINAL_BOOT/kernel.img" || {
-        log "ERROR" "Missing vmlinuz-rpi in tarball"
-        exit 1
-    }
-
-    log "INFO" "Copying bootloader firmware and configs"
-    cp "$TMP_RPI_DIR/rootfs"/bootcode.bin "$FINAL_BOOT/" 2>/dev/null || true
-    cp "$TMP_RPI_DIR/rootfs"/start*.elf   "$FINAL_BOOT/" 2>/dev/null || true
-    cp "$TMP_RPI_DIR/rootfs"/fixup*.dat   "$FINAL_BOOT/" 2>/dev/null || true
-    cp "$TMP_RPI_DIR/rootfs"/config.txt   "$FINAL_BOOT/" 2>/dev/null || true
-    cp "$TMP_RPI_DIR/rootfs"/cmdline.txt  "$FINAL_BOOT/" 2>/dev/null || true
-    cp "$TMP_RPI_DIR/rootfs"/*.dtb        "$FINAL_BOOT/" 2>/dev/null || true
-
-    log "INFO" "Copying overlays"
-    mkdir -p "$FINAL_BOOT/overlays"
-    cp -a "$TMP_RPI_DIR/rootfs/overlays/"* "$FINAL_BOOT/overlays/" 2>/dev/null || true
-
-    if [ -d "$TMP_RPI_DIR/rootfs/lib/modules" ]; then
-        log "INFO" "Copying kernel modules"
-        mkdir -p "/lib/modules"
-        cp -a "$TMP_RPI_DIR/rootfs/lib/modules/"* "/lib/modules/"
-    else
-        log "WARNING" "No /lib/modules found in RPi tarball"
-    fi
-
-    rm -rf "$TMP_RPI_DIR"
-    log "SUCCESS" "RPi4 kernel, firmware, DTBs, and modules installed"
-}
-
-install_amplifier_toolchain() {
-    log_message "INFO: Ensuring ARM cross-toolchain for amplifier is installed"
-
-    # If the expected prefix already exists, nothing to do
-    if command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1; then
-        log_message "INFO: arm-linux-gnueabihf-gcc already available, skipping toolchain install"
-        return 0
-    fi
-
-    log_message "INFO: Installing gcc-arm-none-eabi (provides arm-none-eabi-* tools)"
-    apk update
-    apk add --no-cache gcc-arm-none-eabi || {
-        log_message "ERROR: Failed to install gcc-arm-none-eabi toolchain via apk"
-        exit 1
-    }
-
-    # Create arm-linux-gnueabihf-* symlinks pointing to arm-none-eabi-*
-    local bindir="/usr/bin"
-    # include readelf and size because U-Boot uses them (checkarmreloc, size reports)
-    local tools=(gcc g++ cpp objcopy objdump ar as ld ld.bfd nm ranlib strip readelf size)
-
-    for exe in "${tools[@]}"; do
-        if [ -x "${bindir}/arm-none-eabi-${exe}" ] && [ ! -e "${bindir}/arm-linux-gnueabihf-${exe}" ]; then
-            ln -s "arm-none-eabi-${exe}" "${bindir}/arm-linux-gnueabihf-${exe}"
-            log_message "INFO: Linked arm-linux-gnueabihf-${exe} -> arm-none-eabi-${exe}"
-        fi
-    done
-
-    if ! command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1; then
-        log_message "ERROR: arm-linux-gnueabihf-gcc still not found after installing toolchain"
-        exit 1
-    fi
-
-    log_message "SUCCESS: ARM cross-toolchain for amplifier is ready"
-}
-
-build_armv7_boot() {
-    local node=$1
-    local path="${UKAMA_ROOT}/nodes/ukamaOS/firmware"
-    local boot1="${path}/build/boot/at91bootstrap/at91bootstrap.bin"
-    local boot2="${path}/build/boot/uboot/u-boot.bin"
-
-    cwd=$(pwd)
-    log_message "INFO: Building firmware for Node: ${node}"
-
-    # 1) Ensure the cross-toolchain is installed and on PATH
-    install_amplifier_toolchain
-
-    cd "${path}"
-
-    # 2) Full firmware-level distclean to remove *all* host-built artifacts
-    log_message "INFO: Running firmware-level distclean for TARGET=${node}"
-    make distclean TARGET="${node}" ROOTFSPATH="${path}/build" || true
-    make TARGET="${node}" ROOTFSPATH="${path}/build"
-
-    if [ ! -f "$boot1" ]; then
-        log_message "ERROR: Firmware build failure. boot file does not exist: $boot1"
-        exit 1
-    fi
-
-    if [ ! -f "$boot2" ]; then
-        log_message "ERROR: Firmware build failure. boot file does not exist: $boot2"
-        exit 1
-    fi
-
-    log_message "INFO: Firmware build OK"
-    cd "${cwd}"
-}
-
-copy_armv7_boot() {
-
-    local path="${UKAMA_ROOT}/nodes/ukamaOS/firmware"
-    local boot1="${path}/build/boot/at91bootstrap/at91bootstrap.bin"
-    local boot2="${path}/build/boot/uboot/u-boot.bin"
-
-    cp "$boot1" /boot/BOOT.BIN
-    cp "$boot2" /boot/
-
-    # XXX also need to copy the ukama_anode.dtb and uboot.env file XXX
-    # tree boot
-    #boot
-    #├── BOOT.BIN
-    #├── boot.tar
-    #├── firmware
-    #├── u-boot.bin
-    #├── uboot.env
-    #└── ukama_anode.dtb
-}
-
-copy_armv7_kernel() {
-    log_message "Installing linux-lts kernel and modules"
-
-    # Update the APK index and install the package
-    apk update
-    apk add --no-cache linux-lts
-
-    log_message "SUCCESS: linux-lts package and modules installed"
-}
-
 copy_x86_64_boot() {
     log_message "Extracting boot files from Alpine ISO"
 
     local ver="${VERSION#v}"
-    local iso_url="${MIRROR}/${VERSION}/releases/x86_64/alpine-standard-${ver}.0-x86_64.iso"
+    local iso_url="${MIRROR}/${VERSION}/releases/x86_64"
+    iso_url+="/alpine-standard-${ver}.0-x86_64.iso"
     local tmpdir mnt
     tmpdir=$(mktemp -d)
     mnt="$tmpdir/mnt"
@@ -312,7 +156,7 @@ copy_misc_files() {
 
     # copy mocksysfs related files (not needed for actual HW) - XXX
     mkdir -p "/tmp/sys"
-    cp -rf ${UKAMA_ROOT}/builder/scripts/build-system/mocksysfs/* \
+    cp -rf "$UKAMA_ROOT"/builder/scripts/build-system/mocksysfs/* \
        "/tmp/sys/"
     cp -rf "${UKAMA_ROOT}/nodes/ukamaOS/distro/system/noded/mfgdata" \
        "/ukama/mocksysfs/"
@@ -339,7 +183,8 @@ depend() {
 
 start() {
     ebegin "Starting $SERVICE_NAME"
-    start-stop-daemon --start --background --exec "$SERVICE_CMD" -- $SERVICE_ARGS
+    start-stop-daemon --start --background \\
+        --exec "$SERVICE_CMD" -- $SERVICE_ARGS
     eend $?
 }
 
@@ -354,7 +199,7 @@ SERVICE
     chmod +x /etc/init.d/$SERVICE_NAME
     rc-update add $SERVICE_NAME default
 
-    log_message "INFO" "OpenRC service $SERVICE_NAME created and added to startup."
+    log_message "OpenRC service $SERVICE_NAME enabled"
 }
 
 setup_rootfs() {
@@ -376,6 +221,7 @@ EOF
             readline autoconf automake cmake
             alpine-sdk build-base libtool
             openssl-dev gnutls-dev curl curl-dev
+            libarchive
             sqlite-dev zlib libuuid libcap libidn2 libmicrohttpd-dev
             protobuf e2fsprogs util-linux rsync jansson zstd zstd-dev tree
             git tcpdump ethtool iperf3 htop vim doas
@@ -401,7 +247,7 @@ EOF
 
     # sysinit: early, before any daemons
     rc-update add devfs           sysinit    # mounts /dev,/proc,/sys
-    rc-update add modules         sysinit    # modprobe usbcore, ehci_hcd, usbhid, vfat, etc.
+    rc-update add modules         sysinit
     rc-update add loadkmap        sysinit    # apply your US keymap
     rc-update add udev-trigger    sysinit    # now sees the USB HID devices
     rc-update add udev-settle     sysinit
@@ -437,16 +283,17 @@ EOF
     ln -sf /usr/share/zoneinfo/UTC /etc/localtime
     echo "ukama-linux" > /etc/hostname
 
-    echo "root:root" | chpasswd
-    id ukama &>/dev/null || adduser -D -s /bin/bash -G wheel ukama
-    echo "ukama:ukama" | chpasswd
-    addgroup ukama wheel 2>/dev/null || true
-    echo "%wheel ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
-
-    cat > /etc/doas.d/doas.conf <<EOF
-permit persist ukama as root
-EOF
-    chmod 600 /etc/doas.d/doas.conf
+    if ! id ukama >/dev/null 2>&1; then
+        adduser -D -s /bin/bash -G wheel ukama
+    fi
+    if [ "$ARCH" = x86_64 ]; then
+        # Retain the original access settings for legacy virtual images.
+        echo "root:root" | chpasswd
+        echo "ukama:ukama" | chpasswd
+        echo "%wheel ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
+        echo "permit persist ukama as root" > /etc/doas.d/doas.conf
+        chmod 600 /etc/doas.d/doas.conf
+    fi
 
     log_message "INFO" "Root filesystem setup completed."
 }
@@ -463,10 +310,47 @@ setup_ukama_dirs() {
     mkdir -p "/ukama/logs"
     mkdir -p "/ukama/state/starterd/log-spool"
 
-    echo "${NODE_ID}" > "/ukama/nodeid"
+    if [ "$ARCH" = x86_64 ]; then
+        echo "$NODE_ID" > /ukama/nodeid
+    fi
     echo "localhost"  > "/ukama/bootstrap"
 
     log "SUCCESS" "Ukama directories created."
+}
+
+setup_arm_services() {
+    local board=$1
+    local system=$UKAMA_ROOT/nodes/ukamaOS/distro/system
+    local scripts=$UKAMA_ROOT/builder/scripts/build-system
+
+    apk add --no-cache ca-certificates linux-headers libarchive-dev \
+        jansson-dev zlib-dev
+    bash "$scripts/build-recovery.sh" "$board" "$system" ""
+
+    # The RAM filesystem and DATA are already mounted by the initramfs.
+    # Avoid making local supervision wait on DHCP or backend reachability.
+    cat >/etc/init.d/starterd <<'SERVICE'
+#!/sbin/openrc-run
+
+description="Ukama application supervisor"
+command="/sbin/starter.d"
+command_background=yes
+pidfile="/run/starterd.pid"
+export STARTERD_RECOVERY_DIR=/ukama/data/recovery
+export LIFECYCLED_BOOT_ID_FILE=/run/ukama/boot-id
+
+depend() {
+    want healthd
+    after localmount healthd ukama-sysfs
+}
+
+start_pre() {
+    checkpath -d -m 0755 /run/ukama || return 1
+    cat /proc/sys/kernel/random/boot_id > "$LIFECYCLED_BOOT_ID_FILE"
+}
+SERVICE
+    chmod 0755 /etc/init.d/starterd
+    rc-update add starterd default
 }
 
 # Main
@@ -493,21 +377,20 @@ done
 
 setup_rootfs
 setup_ukama_dirs
-setup_openrc_service "${SERVICE_NAME}" "${SERVICE_CMD}"
 copy_misc_files
 
 case "${ARCH}" in
     aarch64)
-        # The Pi image builder installs the kernel, modules and boot firmware.
+        setup_arm_services cnode
         ;;
     x86_64)
+        setup_openrc_service
         copy_x86_64_boot
         copy_x86_64_kernel
         ;;
     armv7|armv7l)
-        build_armv7_boot "amplifier"
-        copy_armv7_kernel
-        copy_armv7_boot
+        # Firmware is built once, by build-amplifier-image.sh.
+        setup_arm_services anode
         ;;
     *)
         echo "Unsupported architecture: ${ARCH}"

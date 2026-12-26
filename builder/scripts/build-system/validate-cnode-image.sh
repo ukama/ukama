@@ -191,7 +191,7 @@ check_tools() {
     local commands=(
         sfdisk losetup blockdev blkid fsck.fat e2fsck mount umount
         jq tar gzip readelf sha256sum cmp diff find awk realpath stat
-        readlink head cut tr grep
+        readlink head cut tr grep cpio
     )
 
     for cmd in "${commands[@]}"; do
@@ -227,6 +227,7 @@ check_prerequisites() {
     [[ -f $common_config ]] || die "Missing common.config"
     [[ -f $cnode_config ]] || die "Missing cnode.config"
 
+    # shellcheck source=pkg-utils.sh
     source "$PKG_UTILS"
     declare -F get_enabled_apps create_manifest_file \
         _manifest_toml_value >/dev/null || die "Missing package helpers"
@@ -242,7 +243,8 @@ check_prerequisites() {
     WORK=$(mktemp -d /tmp/cnode-check.XXXXXXXX)
     BOOT_MOUNT="${WORK}/boot"
     PRIMARY_MOUNT="${WORK}/primary"
-    PASSIVE_MOUNT="${WORK}/passive"
+    DATA_MOUNT="${WORK}/data"
+    RECOVERY_MOUNT="${WORK}/recovery"
 
     create_manifest_file "${WORK}/expected-manifest.json" "${APPS[@]}"
     log INFO "Apps: ${APPS[*]}"
@@ -253,7 +255,7 @@ wait_for_partitions() {
     local device
     local attempt
 
-    for partition in 1 2 5 6 7 8; do
+    for partition in 1 2 3 4; do
         device="${LOOPDISK}p${partition}"
 
         for ((attempt=0; attempt<50; attempt++)); do
@@ -285,7 +287,7 @@ check_partition() {
     local partition=$1
     local label=$2
     local type=$3
-    local gib=$4
+    local mib=$4
     local device="${LOOPDISK}p${partition}"
     local actual
     local bytes
@@ -299,8 +301,8 @@ check_partition() {
         test "$actual" = "$type"
 
     bytes=$(blockdev --getsize64 "$device")
-    check "Partition $partition size: $gib GiB" \
-        test "$bytes" -eq "$((gib * 1024 * 1024 * 1024))"
+    check "Partition $partition size: $mib MiB" \
+        test "$bytes" -eq "$((mib * 1024 * 1024))"
 
     case "$type" in
         vfat)
@@ -316,7 +318,7 @@ check_partitions() {
     local partition
     local label
     local type
-    local gib
+    local mib
 
     STAGE="check_partitions"
 
@@ -328,18 +330,16 @@ check_partitions() {
     check "DOS partition layout" jq -e '
         .partitiontable |
         .label == "dos" and
-        ([.partitions[].type] == ["c","83","5","83","83","83","82"])
+        ([.partitions[].type] == ["c","83","83","82"])
     ' "${WORK}/partitions.json"
 
-    while read -r partition label type gib; do
-        check_partition "$partition" "$label" "$type" "$gib"
+    while read -r partition label type mib; do
+        check_partition "$partition" "$label" "$type" "$mib"
     done <<'LAYOUT'
-1 boot vfat 1
-2 recovery ext4 4
-5 primary ext4 6
-6 passive ext4 6
-7 data ext4 10
-8 swap swap 1
+1 UKAMA_B vfat 2048
+2 UKAMA_A ext4 8192
+3 UKAMA_DATA ext4 17535
+4 swap swap 1024
 LAYOUT
 }
 
@@ -449,7 +449,8 @@ has_kernel_modules() {
 check_boot() {
     local file
     local boot_files=(
-        kernel.img kernel8.img config.txt cmdline.txt
+        kernel.img kernel8.img config.txt cmdline.txt ukama-initramfs.gz
+        recovery.squashfs
         overlays/disable-bt.dtbo overlays/disable-wifi.dtbo
     )
 
@@ -468,15 +469,20 @@ check_boot() {
         END { exit !(arm64 && kernel) }
     ' "${BOOT_MOUNT}/config.txt"
 
-    check "Boot command line selects primary" awk '
+    check "Firmware loads the selector" grep -Fxq \
+        "initramfs ukama-initramfs.gz followkernel" "$BOOT_MOUNT/config.txt"
+    check "Hardware watchdog enabled" grep -Fxq \
+        "dtparam=watchdog=on" "$BOOT_MOUNT/config.txt"
+    check "Firmware arms the kernel watchdog" grep -Fxq \
+        "kernel_watchdog_timeout=120" "$BOOT_MOUNT/config.txt"
+    check "CNode initramfs chooses the root" awk '
         {
             for (i=1; i<=NF; i++) {
-                if ($i=="root=/dev/mmcblk0p5") root=1
-                if ($i=="rootfstype=ext4") ext4=1
-                if ($i=="rootwait") wait=1
+                if ($i=="ukama.board=cnode") cnode++
+                if ($i ~ /^(root|ukama\.root|ukama\.state)=/) fixed=1
             }
         }
-        END { exit !(NR==1 && root && ext4 && wait) }
+        END { exit !(NR==1 && cnode==1 && !fixed) }
     ' "${BOOT_MOUNT}/cmdline.txt"
 
     if [[ $MODEL != cm5 ]]; then
@@ -539,14 +545,20 @@ check_fstab() {
     local root=$1
     local label=$2
 
-    check "$label root fstab" awk -v label="$label" '
-        $1=="LABEL="label && $2=="/" && $3=="ext4" { ok=1 }
+    check "$label root fstab" awk '
+        $1=="/dev/mmcblk0p2" && $2=="/" && $3=="ext4" { ok=1 }
         END { exit !ok }
     ' "$root/etc/fstab"
 
     check "$label boot fstab" awk '
-        $1=="LABEL=boot" && $2=="/boot/firmware" &&
-            $3=="vfat" && $4=="ro" { ok=1 }
+        $1=="/dev/mmcblk0p1" && $2=="/boot/firmware" &&
+            $3=="vfat" && $4~/^ro,/ { ok=1 }
+        END { exit !ok }
+    ' "$root/etc/fstab"
+
+    check "$label DATA fstab" awk '
+        $1=="/dev/mmcblk0p3" && $2=="/ukama/data" &&
+            $3=="ext4" && $4~/^rw,/ { ok=1 }
         END { exit !ok }
     ' "$root/etc/fstab"
 }
@@ -567,20 +579,6 @@ check_app_configs() {
     done
 }
 
-has_mock_sysfs() {
-    local root=$1
-    local path="/ukama/mocksysfs/sys"
-    local directory
-
-    directory=$(resolve_file "$root" "$path") || return 1
-    if [[ ! -d $directory ]]; then
-        echo "Missing directory in image: $path"
-        echo 'ukama-sysfs needs this directory to link /tmp/sys at boot.'
-        echo 'Populate it with generated sysfs data during the image build.'
-        return 1
-    fi
-}
-
 check_rootfs() {
     local root=$1
     local label=$2
@@ -590,10 +588,8 @@ check_rootfs() {
     check_rootfs_executables "$root"
     check "$label manifest matches board apps" compare_json \
         "$root/ukama/manifest.json" "$WORK/expected-manifest.json"
-    check "$label cnode schema" \
-        jq -e 'type == "object" and length > 0' \
-        "$root/ukama/mocksysfs/mfgdata/schema/cnode.json"
-    check "$label mock sysfs" has_mock_sysfs "$root"
+    check "$label factory inventory on DATA" check_factory_inventory \
+        cnode "$root" "$DATA_MOUNT"
     check "$label DHCP config" test -s "$root/etc/dhcpcd.conf"
     check "$label bootstrap server" test -s "$root/ukama/bootstrap"
 
@@ -1093,7 +1089,7 @@ check_apps() {
     echo 'INSTALLED = executable also checked in rootfs; see RESULT.'
 }
 
-# Shared libraries and primary/passive consistency.
+# Shared libraries and update services.
 
 check_libraries() {
     local root=$1
@@ -1114,29 +1110,98 @@ check_libraries() {
     done
 }
 
-package_names() {
-    local root=$1
+check_initramfs() {
+    local archive=$WORK/init.cpio
+    local system=$UKAMA_ROOT/nodes/ukamaOS/distro/system
+    local hash=""
+    local member=""
 
-    cd "$root/ukama/apps/pkgs" || return 1
-    printf '%s\n' *.tar.gz
+    STAGE="check_initramfs"
+    gzip -dc "$BOOT_MOUNT/ukama-initramfs.gz" > "$archive" ||
+        die "Cannot read initramfs"
+    cpio --quiet -t < "$archive" > "$WORK/list" ||
+        die "Invalid initramfs"
+    for member in init bin/busybox bin/sh bin/switch_root usr/sbin/bootctl \
+                  lib/ld-musl-aarch64.so.1 recovery.sha256; do
+        check "initramfs: $member" grep -Fxq "$member" "$WORK/list"
+    done
+    cpio --quiet -i --to-stdout init < "$archive" > "$WORK/init"
+    check "Both roots invoke the watchdog handoff" test \
+        "$(grep -c 'exec /bin/switch_root ' "$WORK/init")" = 2
+    sed 's|exec /bin/switch_root |exec switch_root |' "$WORK/init" \
+        > "$WORK/selector"
+    check "CNode selector matches bootctl" cmp -s "$WORK/selector" \
+        "$system/bootctl/selectors/cnode/init"
+    cpio --quiet -i --to-stdout bin/switch_root < "$archive" > "$WORK/switch"
+    check "ARM watchdog helper" cmp -s "$WORK/switch" \
+        "$SCRIPT_DIR/arm-switch-root"
+    hash=$(sha256sum "$BOOT_MOUNT/recovery.squashfs")
+    cpio --quiet -i --to-stdout recovery.sha256 < "$archive" > "$WORK/hash"
+    check "Selector verifies B" grep -Fxq \
+        "${hash%% *}  /run/recovery.squashfs" "$WORK/hash"
 }
 
-check_copies() {
-    local file
+check_seed() {
+    local state=$DATA_MOUNT/boot/state
+    local release=""
+    local slot=""
 
-    for file in manifest.json bootstrap; do
-        check "Primary/passive $file" same_file \
-            "$PRIMARY_MOUNT/ukama/$file" "$PASSIVE_MOUNT/ukama/$file"
+    STAGE="check_seed"
+    release=$(cat "$PRIMARY_MOUNT/etc/ukama/release-id") ||
+        die "Missing release ID"
+    check "Factory state slots agree" same_file "$state/even" "$state/odd"
+    check "No pending write" test ! -e "$state/state.pending"
+    for slot in even odd; do
+        check "Root-owned boot slot $slot" test \
+            "$(stat -c %u:%a "$state/$slot")" = 0:600
     done
+    check "Factory boot state has two attempts for $release" awk \
+        -v release="$release" '
+        $1=="UKB1" && $2==1 && $3==1 && $4==2 && $5==0 &&
+            $6=="-" && $7==release && $8=="-" && NF==9 { ok=1 }
+        END { exit !(NR==1 && ok) }
+    ' "$state/even"
+}
 
-    check "Primary/passive package lists" diff -q \
-        <(package_names "$PRIMARY_MOUNT") \
-        <(package_names "$PASSIVE_MOUNT")
+check_services() {
+    local root=$1
+    local mode=$2
+    local binary=""
+    local service=""
+    local file=""
+    local binaries=(bootctl healthd)
+    local services=(healthd)
 
-    for file in "$PRIMARY_MOUNT"/ukama/apps/pkgs/*.tar.gz; do
-        check "Primary/passive ${file##*/}" same_file \
-            "$file" "$PASSIVE_MOUNT/ukama/apps/pkgs/${file##*/}"
+    STAGE="check_services:$mode"
+    if [ "$mode" = B ]; then
+        binaries+=(recovery bootstrap mesh.d)
+        services+=(recovery recovery-mesh)
+        check "Matching production and recovery releases" cmp -s \
+            "$PRIMARY_MOUNT/etc/ukama/release-id" "$root/etc/ukama/release-id"
+        check "Recovery Mesh configuration" check_recovery_mesh \
+            "$PRIMARY_MOUNT" "$root"
+        check "Recovery Mesh launcher" is_executable \
+            "$root/usr/sbin/recovery-mesh"
+        file=$(resolve_file "$root" /etc/runlevels/boot/loopback) || file=""
+        check "Recovery loopback enabled" is_executable "$file"
+        check "B has no Starter" test ! -e "$root/etc/init.d/starterd"
+        check "B has no production apps" test ! -e "$root/ukama/apps"
+    fi
+    for binary in "${binaries[@]}"; do
+        file="$root/usr/sbin/$binary"
+        check "$mode: $binary executable" is_executable "$file"
+        check "$mode: $binary libraries" check_dependencies \
+            "$WORK/empty" "$root" "$file" ""
     done
+    for service in "${services[@]}"; do
+        file=$(resolve_file "$root" "/etc/runlevels/default/$service") ||
+            file=""
+        check "$mode: $service enabled" is_executable "$file"
+    done
+    check "$mode: active healthd" grep -Fxq \
+        "command_args=\"$mode --active\"" "$root/etc/init.d/healthd"
+    check "$mode: watchdog handoff" grep -q '/run/watchdog-takeover' \
+        "$root/etc/init.d/healthd"
 }
 
 print_summary() {
@@ -1169,22 +1234,29 @@ setup_loop_device
 check_partitions
 
 mount_partition 1 "$BOOT_MOUNT"
-mount_partition 5 "$PRIMARY_MOUNT"
-mount_partition 6 "$PASSIVE_MOUNT"
+mount_partition 2 "$PRIMARY_MOUNT"
+mount_partition 3 "$DATA_MOUNT"
 
+# shellcheck source=recovery-image.sh
+source "$SCRIPT_DIR/recovery-image.sh"
 check_boot
+check_initramfs
+check_seed
 mkdir -p "$WORK/empty"
 unpack_package "$LIB_PKG" "$WORK/vendor" || die "Invalid vendor_libs.tgz"
 
-for target in "$PRIMARY_MOUNT" "$PASSIVE_MOUNT"; do
-    check_rootfs "$target" "${target##*/}"
-    check_apps "$target"
-    check_libraries "$target"
-done
+check_rootfs "$PRIMARY_MOUNT" A
+check_apps "$PRIMARY_MOUNT"
+check_libraries "$PRIMARY_MOUNT"
+check_services "$PRIMARY_MOUNT" A
 
-check_copies
-log INFO 'Recovery is empty; data and swap require runtime setup.'
-log INFO 'Boot selects primary.'
+mkdir "$RECOVERY_MOUNT"
+mount -t squashfs -o loop,ro,nosuid,nodev,noexec \
+    "$BOOT_MOUNT/recovery.squashfs" "$RECOVERY_MOUNT" ||
+    die "Cannot mount recovery"
+MOUNTS+=("$RECOVERY_MOUNT")
+check_services "$RECOVERY_MOUNT" B
+
 print_summary
 
 [[ $FAIL -eq 0 ]]

@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Copyright (c) 2024-present, Ukama Inc.
+# Copyright (c) 2026-present, Ukama Inc.
 
 # Script to build and package ukamaOS app
 
@@ -18,8 +18,8 @@ export BUILD_MODE=release
 echo "nameserver 8.8.8.8" > /etc/resolv.conf
 
 # set Up Package Repositories
-echo "https://dl-cdn.alpinelinux.org/alpine/${MAJOR_VERSION}/main" > /etc/apk/repositories
-echo "https://dl-cdn.alpinelinux.org/alpine/${MAJOR_VERSION}/community" >> /etc/apk/repositories
+mirror="https://dl-cdn.alpinelinux.org/alpine/$MAJOR_VERSION"
+printf '%s\n' "$mirror/main" "$mirror/community" >/etc/apk/repositories
 
 # Update Package Manager
 apk update
@@ -37,6 +37,7 @@ apk add readline bash autoconf automake libmicrohttpd-dev gnutls-dev \
     openssl-dev readline cmake autoconf automake alpine-sdk build-base \
     git tcpdump ethtool iperf3 htop vim doas \
     libunistring-dev \
+    libarchive-dev zlib-dev \
     zstd zstd-dev \
     patchelf
 
@@ -47,7 +48,8 @@ case "$(uname -m)" in
     *)       GO_ARCH=armv6l ;;
 esac
 rm -rf /usr/local/go
-wget -qO- "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | tar -C /usr/local -xzf -
+wget -qO- "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | \
+    tar -C /usr/local -xzf -
 export PATH="/usr/local/go/bin:${PATH}"
 go version
 

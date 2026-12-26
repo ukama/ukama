@@ -1,3 +1,9 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
 [build-from]
         rootfs="default"
         contained="default"
@@ -15,6 +21,7 @@
         to="/sbin"
 
 [capp-exec]
+        service="wimc"
         name="wimcd"
         version="latest"
         bin="wimc.d"
@@ -22,3 +29,17 @@
 
 [capp-output]
         format="tar.gz"
+
+[capp-health]
+        enabled=true
+        intervalSec=10
+        failureThreshold=3
+        maxRestarts=3
+        recoveryMode="afterUpdate"
+
+[capp-update]
+        enabled=true
+        trialSec=300
+        observeSec=1800
+        rollback=true
+        requireBackend=false

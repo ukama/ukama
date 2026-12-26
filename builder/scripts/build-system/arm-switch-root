@@ -1,0 +1,75 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
+# The selector has already moved /run and /dev into the chosen root.
+# Start the feeder in that root before discarding the initramfs.
+set -eu
+ROOT=$1
+LEFT=3
+
+if [ "$ROOT" = /rescue ]; then
+    for dir in cache lib lib/dhcpcd lock log spool tmp; do
+        mkdir -p "$ROOT/run/var/$dir"
+    done
+    mkdir -p "$ROOT/run/tmp"
+    chmod 1777 "$ROOT/run/tmp" "$ROOT/run/var/tmp"
+    ln -s /run "$ROOT/run/var/run"
+    touch "$ROOT/run/resolv.conf"
+fi
+
+if [ -c "$ROOT/dev/watchdog0" ]; then
+    cat > "$ROOT/run/watchdog-takeover" <<'EOF'
+# OpenRC calls this just before healthd opens the watchdog. Closing
+# without a magic 'V' keeps the timer armed during the transition.
+if [ "${1:-}" = feed ]; then
+    : > /run/watchdog-start
+    left=90
+    while [ ! -f /run/watchdog-stop ] && [ "$left" -gt 0 ]; do
+        printf . >&3
+        sleep 1
+        left=$((left - 1))
+    done
+    exec 3>&-
+    rm -f /run/watchdog-start
+    exit 0
+fi
+
+: > /run/watchdog-stop
+left=5
+while [ -f /run/watchdog-start ] && [ "$left" -gt 0 ]; do
+    sleep 1
+    left=$((left - 1))
+done
+[ ! -f /run/watchdog-start ]
+EOF
+
+    exec 3>"$ROOT/dev/watchdog0"
+    # ash opens /dev/null for the background command before chroot.
+    # /dev has already moved to the selected root.
+    if [ ! -c /dev/null ]; then
+        ln -s "$ROOT/dev/null" /dev/null
+    fi
+    chroot "$ROOT" /bin/sh /run/watchdog-takeover feed &
+    while [ ! -f "$ROOT/run/watchdog-start" ]; do
+        if [ "$LEFT" -eq 0 ]; then
+            echo "initramfs: watchdog handoff failed" >&2
+            reboot -f
+            exit 1
+        fi
+        sleep 1
+        LEFT=$((LEFT - 1))
+    done
+    exec 3>&-
+elif [ "$ROOT" = /production ]; then
+    echo "initramfs: cannot supervise A without the watchdog" >&2
+    sync
+    reboot -f
+    exit 1
+fi
+
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+exec /bin/busybox switch_root "$@"

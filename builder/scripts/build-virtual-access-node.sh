@@ -3,12 +3,13 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Copyright (c) 2024-present, Ukama Inc.
+# Copyright (c) 2026-present, Ukama Inc.
 
 set -e
 set -x
 
 PKG_UTILS="$(dirname "$0")/build-system/pkg-utils.sh"
+# shellcheck source=/dev/null
 source "$PKG_UTILS"
 
 # Variables
@@ -20,13 +21,7 @@ RPI_IMG="2024-11-19-raspios-bookworm-arm64-lite.img"
 RPI_IMG_OFFSET="541065216"
 PRIMARY_MOUNT="/mnt/access-node"
 
-# for 32-bit ARM
-#RPI_URL_PATH="raspios_oldstable_armhf/images/raspios_oldstable_armhf-2024-10-28"
-#RPI_IMG="2024-10-22-raspios-bullseye-armhf.img"
-#RPI_IMG_OFFSET="272629248"
-
 TMP_DIR="/tmp/access-node"
-TMP_ROOTFS="${TMP_DIR}/alpine-rootfs"
 TMP_LINUX="${TMP_DIR}/linux"
 
 USER_NAME="ukama"
@@ -37,7 +32,7 @@ trap cleanup EXIT
 
 function check_sudo() {
     if ! sudo -v; then
-        echo "You do not have sudo privileges or sudo is not configured correctly."
+        echo "This build requires sudo privileges."
         exit 1
     fi
 }
@@ -74,7 +69,8 @@ function log() {
             ;;
     esac
 
-    printf "%s %b%s%b %s:%s \"%s\"\n" "$timestamp" "$color" "$type" "$reset" "$file_name" "$func_name" "$message" | tee -a "$LOG_FILE"
+    printf "%s %b%s%b %s:%s \"%s\"\n" "$timestamp" "$color" "$type" \
+        "$reset" "$file_name" "$func_name" "$message" | tee -a "$LOG_FILE"
 }
 
 function LOG_EXEC() {
@@ -205,7 +201,8 @@ EOF
 
 function copy_linux_kernel() {
     log "INFO" "Copying linux kernel..."
-    cp "${TMP_LINUX}/arch/arm64/boot/Image" "${CWD}/build_access_node/kernel.img"
+    cp "${TMP_LINUX}/arch/arm64/boot/Image" \
+        "${CWD}/build_access_node/kernel.img"
     log "SUCCESS" "Linux kernel copied"
 }
 
@@ -265,7 +262,7 @@ resize_disk_image() {
     sudo resize2fs "${loop_device}p2"
     sudo losetup -d "$loop_device"
 
-    log "SUCCESS" "disk image '${RPI_IMG}' has been resized and parition extended."
+    log "SUCCESS" "Resized ${RPI_IMG} and extended its partition."
 }
 
 function install_required_libs() {
@@ -318,6 +315,7 @@ apt-get update && apt-get install -y \
     libmicrohttpd-dev \
     libcurl4-openssl-dev \
     libjansson-dev \
+    libarchive-dev \
     libzstd-dev \
     zstd \
     gcc-aarch64-linux-gnu \
@@ -342,7 +340,8 @@ git clone https://github.com/babelouest/ulfius.git && \
     cd ulfius && \
     mkdir build && \
     cd build && \
-    cmake -DWITH_YDER=off -DWITH_JOURNALD=off -DCMAKE_C_FLAGS="-Wno-stringop-overflow" .. && \
+    cmake -DWITH_YDER=off -DWITH_JOURNALD=off \
+        -DCMAKE_C_FLAGS="-Wno-stringop-overflow" .. && \
     make YDERFLAG=1 && \
     make install && \
     cd ../../ && rm -rf ulfius
@@ -399,7 +398,8 @@ function mount_partitions() {
     log "INFO" "Mounting partitions..."
 
     sudo mkdir -p "$PRIMARY_MOUNT"
-    sudo mount -o loop,offset="${RPI_IMG_OFFSET}" "${RPI_IMG}" "${PRIMARY_MOUNT}" || \
+    sudo mount -o loop,offset="${RPI_IMG_OFFSET}" \
+        "${RPI_IMG}" "${PRIMARY_MOUNT}" || \
         { log "ERROR" "Unable to mount rootfs partition"; exit 1; }
        
     log "SUCCESS" "Partitions mounted."
@@ -508,7 +508,8 @@ function create_ssh_user() {
     chmod 700       "${PRIMARY_MOUNT}/home/${USER_NAME}"
 
     # Add to sudoer
-    echo "ukama ALL=(ALL:ALL) ALL" | sudo tee "${PRIMARY_MOUNT}/etc/sudoers.d/ukama"
+    echo "ukama ALL=(ALL:ALL) ALL" | \
+        sudo tee "${PRIMARY_MOUNT}/etc/sudoers.d/ukama"
     sudo chmod 0440 "${PRIMARY_MOUNT}/etc/sudoers.d/ukama"
 
     log "SUCCESS" "User $USER_NAME added with no password."
@@ -533,8 +534,6 @@ function pre_cleanup_and_dir_setup() {
 }
 
 # Main Script Execution
-OS_TYPE="alpine"
-OS_VERSION="0.0.1"
 MANIFEST_FILE="manifest.json"
 export TARGET="access"
 
