@@ -15,4 +15,5 @@
 
 int restart_policy_next_delay(Config *config, App *app, time_t now);
 void restart_policy_on_start(Config *config, App *app, time_t now);
+void restart_policy_on_check(Config *config, App *app, time_t now, bool alive);
 void restart_policy_on_exit(Config *config, App *app, time_t now);

@@ -10,6 +10,7 @@
 
 #include "service_api.h"
 #include "lifecycle_guard.h"
+#include "health.h"
 #include "guard_client.h"
 #include <stdint.h>
 #include <time.h>
@@ -23,7 +24,7 @@
 
 static uint64_t guard_clock_msec(void) {
 
-    struct timespec now;
+    struct timespec now = {0};
 
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         return 0;
@@ -35,8 +36,8 @@ static uint64_t guard_clock_msec(void) {
 
 static int notify_guard(App *app, bool active) {
 
-    json_t *body;
-    int code;
+    json_t *body = NULL;
+    int code = 0;
 
     body = json_pack("{s:s,s:b,s:I}", "app", app->name, "active", active,
                      "token", (json_int_t)app->guardToken);
@@ -53,9 +54,9 @@ static int notify_guard(App *app, bool active) {
 
 bool lifecycle_guard_begin(App *app) {
 
-    uint64_t deadline;
-    struct timespec now;
-    int code;
+    uint64_t deadline = 0;
+    struct timespec now = {0};
+    int code = 0;
 
     if (app->lifecycleGuard == NULL) {
         return true;
@@ -78,6 +79,7 @@ bool lifecycle_guard_begin(App *app) {
     deadline         = guard_clock_msec() + GUARD_WAIT_MSEC;
     do {
         code = notify_guard(app, true);
+        health_progress();
 
         if (code == HttpStatus_OK) {
             return true;

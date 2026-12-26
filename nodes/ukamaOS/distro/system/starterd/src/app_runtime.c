@@ -16,10 +16,12 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/prctl.h>
 #include <time.h>
 
 #include "usys_log.h"
 #include "log_router.h"
+#include "health.h"
 
 extern char **environ;
 
@@ -50,7 +52,7 @@ static bool runtime_set_workdir(const char *workdir, const char *appRoot) {
 
 static int runtime_env_count(char **envp) {
 
-    int n;
+    int n = 0;
 
     n = 0;
     if (!envp) {
@@ -66,7 +68,7 @@ static int runtime_env_count(char **envp) {
 
 static size_t runtime_env_key_len(const char *kv) {
 
-    const char *eq;
+    const char *eq = NULL;
 
     if (!kv) {
         return 0;
@@ -82,8 +84,8 @@ static size_t runtime_env_key_len(const char *kv) {
 
 static bool runtime_env_same_key(const char *a, const char *b) {
 
-    size_t alen;
-    size_t blen;
+    size_t alen = 0;
+    size_t blen = 0;
 
     if (!a || !b) {
         return false;
@@ -101,7 +103,7 @@ static bool runtime_env_same_key(const char *a, const char *b) {
 
 static void runtime_free_env_array(char **envp) {
 
-    int i;
+    int i = 0;
 
     if (!envp) {
         return;
@@ -116,9 +118,9 @@ static void runtime_free_env_array(char **envp) {
 
 static char **runtime_dup_env_array(char **src) {
 
-    int i;
-    int n;
-    char **dst;
+    int i = 0;
+    int n = 0;
+    char **dst = NULL;
 
     n = runtime_env_count(src);
 
@@ -141,8 +143,8 @@ static char **runtime_dup_env_array(char **src) {
 
 static char **runtime_env_add(char **envp, const char *kv) {
 
-    int n;
-    char **newEnvp;
+    int n = 0;
+    char **newEnvp = NULL;
 
     if (!kv) {
         return envp;
@@ -168,9 +170,9 @@ static char **runtime_env_add(char **envp, const char *kv) {
 
 static bool runtime_env_set(char ***envpRef, const char *kv) {
 
-    int i;
-    char **envp;
-    char *dup;
+    int i = 0;
+    char **envp = NULL;
+    char *dup = NULL;
 
     if (!envpRef || !kv) {
         return false;
@@ -203,8 +205,8 @@ static bool runtime_env_setf(char ***envpRef,
                              const char *key,
                              const char *value) {
 
-    char *kv;
-    bool ok;
+    char *kv = NULL;
+    bool ok = false;
 
     if (!envpRef || !key || !value) {
         return false;
@@ -225,8 +227,8 @@ static char **runtime_build_child_envp(App *app,
                                        RuntimeLaunch *launch,
                                        char **appEnvp) {
 
-    int i;
-    char **merged;
+    int i = 0;
+    char **merged = NULL;
 
     merged = runtime_dup_env_array(environ);
     if (!merged) {
@@ -281,7 +283,7 @@ static char **runtime_build_child_envp(App *app,
 
 static char *runtime_path_join(const char *a, const char *b) {
 
-    char *p;
+    char *p = NULL;
 
     if (!a || !b) {
         return NULL;
@@ -298,10 +300,10 @@ static char *runtime_path_join(const char *a, const char *b) {
 static char *runtime_app_root_from_exec(const App *app,
                                         const char *execPath) {
 
-    size_t execLen;
-    size_t cmdLen;
-    size_t rootLen;
-    char *root;
+    size_t execLen = 0;
+    size_t cmdLen = 0;
+    size_t rootLen = 0;
+    char *root = NULL;
 
     if (!app || !app->cmd || !execPath) {
         return NULL;
@@ -344,7 +346,7 @@ static char *runtime_app_root_from_exec(const App *app,
 
 static char *runtime_make_library_path(const char *appRoot) {
 
-    char *path;
+    char *path = NULL;
 
     if (!appRoot) {
         return NULL;
@@ -362,7 +364,7 @@ static char *runtime_make_library_path(const char *appRoot) {
 
 static int runtime_argv_count(char **argv) {
 
-    int n;
+    int n = 0;
 
     n = 0;
     while (argv && argv[n]) {
@@ -374,7 +376,7 @@ static int runtime_argv_count(char **argv) {
 
 static void runtime_free_argv_array(char **argv) {
 
-    int i;
+    int i = 0;
 
     if (!argv) {
         return;
@@ -392,11 +394,11 @@ static char **runtime_build_loader_argv(const char *loaderPath,
                                         const char *execPath,
                                         char **appArgv) {
 
-    int appArgc;
-    int i;
-    int j;
-    int srcStart;
-    char **argv;
+    int appArgc = 0;
+    int i = 0;
+    int j = 0;
+    int srcStart = 0;
+    char **argv = NULL;
 
     if (!loaderPath || !libraryPath || !execPath) {
         return NULL;
@@ -463,10 +465,10 @@ static bool runtime_launch_build(App *app,
                                  const char *execPath,
                                  RuntimeLaunch *launch) {
 
-    char *loaderPath;
-    char *appRoot;
-    char *libraryPath;
-    char **loaderArgv;
+    char *loaderPath = NULL;
+    char *appRoot = NULL;
+    char *libraryPath = NULL;
+    char **loaderArgv = NULL;
 
     if (!app || !execPath || !launch) {
         return false;
@@ -543,25 +545,23 @@ static void runtime_child_fail(int fd, int err) {
 
 bool app_runtime_start(Config *config, App *app, const char *execPath) {
 
-    pid_t pid;
-    char **envp;
-    int errPipe[2];
-    int stdoutPipe[2];
-    int stderrPipe[2];
-    int childErr;
-    ssize_t n;
+    pid_t pid = 0;
+    pid_t parent = getpid();
+    char **envp = NULL;
+    int errPipe[2] = {-1, -1};
+    int stdoutPipe[2] = {-1, -1};
+    int stderrPipe[2] = {-1, -1};
+    int childErr = 0;
+    ssize_t n = 0;
+    RuntimeLaunch launch = {0};
+    char **childEnvp = NULL;
+    const char *realExec = NULL;
 
     if (!config || !app || !execPath) {
         return false;
     }
 
     envp = app->envp;
-    errPipe[0] = -1;
-    errPipe[1] = -1;
-    stdoutPipe[0] = -1;
-    stdoutPipe[1] = -1;
-    stderrPipe[0] = -1;
-    stderrPipe[1] = -1;
 
     if (pipe2(errPipe, O_CLOEXEC) != 0 ||
         pipe2(stdoutPipe, O_CLOEXEC) != 0 ||
@@ -591,9 +591,10 @@ bool app_runtime_start(Config *config, App *app, const char *execPath) {
     }
 
     if (pid == 0) {
-        RuntimeLaunch launch;
-        char **childEnvp;
-        const char *realExec;
+        /* A dead supervisor must not leave a trial serving the port. */
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) {
+            runtime_child_fail(errPipe[1], ECHILD);
+        }
 
         close(errPipe[0]);
         close(stdoutPipe[0]);
@@ -643,7 +644,9 @@ bool app_runtime_start(Config *config, App *app, const char *execPath) {
     close(stderrPipe[1]);
 
     childErr = 0;
-    n = read(errPipe[0], &childErr, sizeof(childErr));
+    do {
+        n = read(errPipe[0], &childErr, sizeof(childErr));
+    } while (n < 0 && errno == EINTR);
     close(errPipe[0]);
 
     if (n == sizeof(childErr)) {
@@ -655,7 +658,8 @@ bool app_runtime_start(Config *config, App *app, const char *execPath) {
         return false;
     }
 
-    if (n < 0) {
+    if (n != 0) {
+        kill(pid, SIGKILL);
         close(stdoutPipe[0]);
         close(stderrPipe[0]);
         (void)waitpid(pid, NULL, 0);
@@ -674,7 +678,7 @@ bool app_runtime_start(Config *config, App *app, const char *execPath) {
                              app->generation,
                              stdoutPipe[0],
                              stderrPipe[0])) {
-        killpg(pid, SIGTERM);
+        killpg(pid, SIGKILL);
         (void)waitpid(pid, NULL, 0);
         app->pid = 0;
         app->pgid = 0;
@@ -688,11 +692,10 @@ bool app_runtime_start(Config *config, App *app, const char *execPath) {
 
 static int runtime_wait_pid(pid_t pid, int timeoutSec, int *statusOut) {
 
-    time_t start;
-    int status;
-    pid_t r;
+    time_t start = health_now();
+    int status = 0;
+    pid_t r = 0;
 
-    start = time(NULL);
     while (true) {
         r = waitpid(pid, &status, WNOHANG);
         if (r == pid) {
@@ -706,7 +709,7 @@ static int runtime_wait_pid(pid_t pid, int timeoutSec, int *statusOut) {
             return -1;
         }
 
-        if ((int)(time(NULL) - start) >= timeoutSec) {
+        if (!start || health_now() - start >= timeoutSec) {
             break;
         }
 
@@ -718,8 +721,8 @@ static int runtime_wait_pid(pid_t pid, int timeoutSec, int *statusOut) {
 
 bool app_runtime_stop(Config *config, App *app) {
 
-    int status;
-    int rc;
+    int status = 0;
+    int rc = 0;
 
     if (!config || !app) {
         return false;

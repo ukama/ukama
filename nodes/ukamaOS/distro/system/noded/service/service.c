@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2021-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include "service.h"
@@ -35,7 +35,10 @@ int service_at_bootup(char *invtDb, char *propCfg, char *notifServer) {
 
     ret = ldgr_init(propCfg);
     if (!ret) {
-        invt_init(invtDb, &ldgr_register);
+        ret = invt_init(invtDb, &ldgr_register);
+        if (ret) {
+            usys_log_error("Failed to load inventory from %s", invtDb);
+        }
     }
 
     return ret;

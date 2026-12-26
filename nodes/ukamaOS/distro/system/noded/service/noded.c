@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2021-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <service.h>
@@ -16,7 +16,7 @@
 #include "version.h"
 
 #define DEV_PROPERTY_JSON "mfgdata/property/property.json"
-#define INVENTORY_DB      "/tmp/sys/tnode_inventory_db"
+#define INVENTORY_DB      "/tmp/sys/inventory_db"
 #define NOTIF_SERVER_URL  "http://localhost:8085"
 #define DEF_LOG_LEVEL     "TRACE"
 #define SERVICE_NAME      SERVICE_NODE
@@ -110,7 +110,7 @@ void set_log_level(char *slevel) {
 void verify_file(char *file) {
     if (!usys_file_exist(file)) {
         usys_log_error("NodeD: File %s is missing.", file);
-        exit(0);
+        usys_exit(EXIT_FAILURE);
     }
 }
 

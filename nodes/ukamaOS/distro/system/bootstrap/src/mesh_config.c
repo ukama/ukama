@@ -3,12 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2022-present, Ukama Inc.
- */
-
-/*
- * mesh_config.c
- *
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <stdlib.h>
@@ -21,20 +16,17 @@
 #include "mesh_config.h"
 #include "toml.h"
 
-/*
- * read_mesh_config_file -- read and parse the mesh config file for
- *                          IP and cert/key filename
- *
- */
+/* Plain WebSocket deployments only require the endpoint file. */
 int read_mesh_config_file(char *fileName, MeshConfig *meshConfig) {
 
 	int ret=FALSE;
 	FILE *fp=NULL;
 	toml_table_t *fileData=NULL;
 	toml_table_t *clientConfig=NULL;
-  	toml_datum_t cert, key, remoteIPFile;
-
-	char errBuf[MAX_BUFFER];
+	toml_datum_t cert = {0};
+	toml_datum_t key = {0};
+	toml_datum_t remoteIPFile = {0};
+	char errBuf[MAX_BUFFER] = {0};
 
 	/* Sanity check. */
 	if (fileName == NULL || meshConfig == NULL) return FALSE;
@@ -66,29 +58,25 @@ int read_mesh_config_file(char *fileName, MeshConfig *meshConfig) {
 	cert          = toml_string_in(clientConfig, CFG_CERT);
 	key           = toml_string_in(clientConfig, CFG_KEY);
 
-	if (!remoteIPFile.ok) {
+	if (!remoteIPFile.ok || !*remoteIPFile.u.s) {
 		log_error("[%s] is missing from %s", REMOTE_IP_FILE, fileName);
 		goto done;
 	}
 
-	if (!cert.ok || !key.ok) {
-		log_error("[%s] or [%s] is missing from %s", CFG_CERT, CFG_KEY,
-				  fileName);
-		goto done;
-	}
-
-	meshConfig->remoteIPFile = strdup(remoteIPFile.u.s);
-	meshConfig->certFile     = strdup(cert.u.s);
-	meshConfig->keyFile      = strdup(key.u.s);
+	meshConfig->remoteIPFile = remoteIPFile.u.s;
+	meshConfig->certFile = cert.ok ? cert.u.s : NULL;
+	meshConfig->keyFile = key.ok ? key.u.s : NULL;
 
 	ret = TRUE;
 
  done:
 	toml_free(fileData);
 
-	if (remoteIPFile.u.s) free(remoteIPFile.u.s);
-	if (cert.u.s)         free(cert.u.s);
-	if (key.u.s)          free(key.u.s);
+	if (!ret) {
+		if (remoteIPFile.ok) free(remoteIPFile.u.s);
+		if (cert.ok) free(cert.u.s);
+		if (key.ok) free(key.u.s);
+	}
 
 	return ret;
 }

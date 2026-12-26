@@ -9,6 +9,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include "update.h"
 
 typedef enum {
     ACTION_NONE = 0,
@@ -25,6 +26,8 @@ typedef struct Action {
     char *name;
     char *tag;
     char *hub;
+    char operationId[UPDATE_ID_SIZE];
+    char digest[UPDATE_SHA_SIZE];
     struct Action *next;
 } Action;
 
@@ -35,6 +38,7 @@ typedef struct ActionQueue {
 
 void actions_init(ActionQueue *q);
 void actions_free(ActionQueue *q);
+void action_free(Action *a);
 bool actions_enqueue(ActionQueue *q, Action *a);
 Action* actions_dequeue(ActionQueue *q);
 Action* action_new(ActionType type,

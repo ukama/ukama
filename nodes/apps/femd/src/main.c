@@ -3,11 +3,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2025-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <fcntl.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "app.h"
@@ -46,42 +49,81 @@ static void set_log_level(char *slevel) {
 
 static void usage(void) {
 
-    usys_puts("Usage: backhaul.d [options]");
+    usys_puts("Usage: fem.d [options]");
     usys_puts("Options:");
     usys_puts("-h, --help                    Help menu");
-    usys_puts("-c, --config                  Saftey config (json)");
+    usys_puts("-c, --config                  Safety config (json)");
     usys_puts("-l, --logs <TRACE|DEBUG|INFO> Log level for the process");
     usys_puts("-v, --version                 Software version");
 }
 
-static int validate_fem_band_env(void) {
+static int read_fem_band(const char *path, char *band, size_t size) {
 
-    const char *env = getenv(ENV_FEM_BAND);
-    char band[16];
-    size_t i = 0;
-    size_t j = 0;
+    struct stat st = { 0 };
+    ssize_t len = 0;
+    int fd = -1;
 
-    if (!env || !*env) {
-        usys_log_error("Band env not set: %s Supported values: B1, B41, B48",
-                       ENV_FEM_BAND);
+    fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
         return STATUS_NOK;
     }
 
-    while (env[i] && j < sizeof(band) - 1) {
-        if (env[i] != ' ' && env[i] != '\t' &&
-            env[i] != '\n' && env[i] != '\r') {
-            band[j++] = env[i];
-        }
-        i++;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+        st.st_size < 3 || st.st_size > (off_t)size) {
+        close(fd);
+        return STATUS_NOK;
     }
-    band[j] = '\0';
 
-    if (strcasecmp(band, "B1") != 0 &&
-        strcasecmp(band, "B41") != 0 &&
-        strcasecmp(band, "B48") != 0) {
+    len = read(fd, band, size);
+    close(fd);
 
-        usys_log_error("Invalid %s='%s'. Supported values: B1, B41, B48",
-                       ENV_FEM_BAND, env);
+    /* The flasher writes one band followed by a newline. */
+    if (len < 3 || len != st.st_size || band[len - 1] != '\n' ||
+        memchr(band, '\0', len)) {
+        return STATUS_NOK;
+    }
+
+    band[len - 1] = '\0';
+    return STATUS_OK;
+}
+
+static int load_fem_band(void) {
+
+    const char *path = getenv(ENV_FEM_BAND_FILE);
+    const char *env = getenv(ENV_FEM_BAND);
+    const char *end = NULL;
+    char band[4] = { 0 };
+    size_t len = 0;
+
+    if (path) {
+        if (read_fem_band(path, band, sizeof(band)) != STATUS_OK) {
+            usys_log_error("Cannot read factory FEM band from %s", path);
+            return STATUS_NOK;
+        }
+    } else if (env) {
+        /* Older manifests pass the band directly. */
+        env += strspn(env, " \t\r\n");
+        len = strcspn(env, " \t\r\n");
+        end = env + len;
+        end += strspn(end, " \t\r\n");
+        if (len >= sizeof(band) || *end) {
+            usys_log_error("Invalid %s", ENV_FEM_BAND);
+            return STATUS_NOK;
+        }
+
+        memcpy(band, env, len);
+        if (band[0] == 'b') {
+            band[0] = 'B';
+        }
+    }
+
+    if (strcmp(band, "B1") && strcmp(band, "B41") && strcmp(band, "B48")) {
+        usys_log_error("Missing or invalid FEM band, expected B1, B41 or B48");
+        return STATUS_NOK;
+    }
+
+    if (setenv(ENV_FEM_BAND, band, 1)) {
+        usys_log_error("Cannot set %s", ENV_FEM_BAND);
         return STATUS_NOK;
     }
 
@@ -90,7 +132,8 @@ static int validate_fem_band_env(void) {
 
 int main(int argc, char **argv) {
 
-    int opt, optIdx;
+    int opt = 0;
+    int optIdx = 0;
     const char *cfgPath = NULL;
 
     usys_log_set_service(SERVICE_NAME);
@@ -98,14 +141,12 @@ int main(int argc, char **argv) {
     signal(SIGINT,  on_signal);
     signal(SIGTERM, on_signal);
 
-    if (validate_fem_band_env() != STATUS_OK) {
-        return 1;
-    }
-    
     while (1) {
-        opt = 0; optIdx = 0;
-        opt = usys_getopt_long(argc, argv, "vh:l:c:", longOptions, &optIdx);
-        if (opt == -1) break;
+        optIdx = 0;
+        opt = usys_getopt_long(argc, argv, "vhl:c:", longOptions, &optIdx);
+        if (opt == -1) {
+            break;
+        }
 
         switch (opt) {
         case 'h':
@@ -127,10 +168,14 @@ int main(int argc, char **argv) {
             usys_exit(0);
         }
     }
-    
+
     if (cfgPath == NULL) {
         usys_log_error("Missing arg");
         usage();
+        return 1;
+    }
+
+    if (load_fem_band() != STATUS_OK) {
         return 1;
     }
 

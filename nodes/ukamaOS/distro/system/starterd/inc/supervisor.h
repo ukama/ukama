@@ -11,6 +11,7 @@
 #include <stdbool.h>
 
 #include "config.h"
+#include "app.h"
 #include "space.h"
 #include "actions.h"
 #include "web_service.h"
@@ -24,4 +25,7 @@ Supervisor* supervisor_start(Config *config,
 
 void supervisor_stop(Supervisor *s);
 
-bool supervisor_signal(Supervisor *s);
+int supervisor_update(Supervisor *s, Action *action, json_t **receipt);
+bool supervisor_start_app(Supervisor *s, App *app);
+bool supervisor_stop_app(Supervisor *s, App *app, AppReason reason);
+bool supervisor_submit(Supervisor *s, Action *action);

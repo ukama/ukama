@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #ifndef LOOKOUT_H_
@@ -31,6 +31,7 @@
 #define DEF_NODE_SYSTEM_EP     "v1/nodes/%s/status"
 #define DEF_NODED_EP           "/v1/nodeinfo"
 #define DEF_STARTERD_EP        "v1/status"
+#define DEF_STARTERD_ACK_EP    "v1/results/ack"
 #define DEF_NODE_ID            "ukama-aaa-bbbb-ccc-dddd"
 #define ENV_LOOKOUT_DEBUG_MODE "LOOKOUT_DEBUG_MODE"
 
@@ -88,6 +89,8 @@ typedef struct {
     bool  switchRequested;
     bool  terminateRequested;
     int   exitCode;
+    JsonObj *update;
+    JsonObj *repair;
 } StarterStatusData;
 
 typedef struct {

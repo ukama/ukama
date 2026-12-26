@@ -3,13 +3,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #pragma once
 
 #include <stdbool.h>
-#include <signal.h>
+#include <stdatomic.h>
+#include "health.h"
 
 #include "config.h"
 #include "space.h"
@@ -26,13 +27,14 @@ typedef struct StarterContext {
     ReadinessMonitor *readiness;
     struct _u_instance *uInstance;
 
-    volatile sig_atomic_t terminateRequested;
-    volatile sig_atomic_t restartRequested;
-    volatile sig_atomic_t switchRequested;
-    volatile sig_atomic_t updateInProgress;
-    volatile sig_atomic_t bootCompleted;
+    Health health;
+    atomic_bool terminateRequested;
+    atomic_bool restartRequested;
+    atomic_bool switchRequested;
+    atomic_bool updateInProgress;
+    atomic_bool bootCompleted;
 
-    int exitCode;
+    atomic_int exitCode;
 } StarterContext;
 
 bool web_service_start(StarterContext *ctx);

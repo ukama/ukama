@@ -13,20 +13,26 @@
 
 static char* a_strdup(const char *s) {
 
-    if (!s || !*s) return NULL;
+    if (!s || !*s) {
+        return NULL;
+    }
     return strdup(s);
 }
 
 void actions_init(ActionQueue *q) {
 
-    if (!q) return;
+    if (!q) {
+        return;
+    }
     q->head = NULL;
     q->tail = NULL;
 }
 
-static void action_free(Action *a) {
+void action_free(Action *a) {
 
-    if (!a) return;
+    if (!a) {
+        return;
+    }
 
     free(a->space);
     free(a->name);
@@ -37,10 +43,12 @@ static void action_free(Action *a) {
 
 void actions_free(ActionQueue *q) {
 
-    Action *a;
-    Action *n;
+    Action *a = NULL;
+    Action *n = NULL;
 
-    if (!q) return;
+    if (!q) {
+        return;
+    }
 
     a = q->head;
     while (a) {
@@ -59,10 +67,12 @@ Action* action_new(ActionType type,
                    const char *tag,
                    const char *hub) {
 
-    Action *a;
+    Action *a = NULL;
 
     a = calloc(1, sizeof(*a));
-    if (!a) return NULL;
+    if (!a) {
+        return NULL;
+    }
 
     a->type  = type;
     a->space = a_strdup(space);
@@ -71,12 +81,20 @@ Action* action_new(ActionType type,
     a->hub   = a_strdup(hub);
     a->next  = NULL;
 
+    if ((space && !a->space) || (name && !a->name) ||
+        (tag && !a->tag) || (hub && !a->hub)) {
+        action_free(a);
+        return NULL;
+    }
+
     return a;
 }
 
 bool actions_enqueue(ActionQueue *q, Action *a) {
 
-    if (!q || !a) return false;
+    if (!q || !a) {
+        return false;
+    }
 
     if (!q->head) {
         q->head = a;
@@ -91,13 +109,17 @@ bool actions_enqueue(ActionQueue *q, Action *a) {
 
 Action* actions_dequeue(ActionQueue *q) {
 
-    Action *a;
+    Action *a = NULL;
 
-    if (!q || !q->head) return NULL;
+    if (!q || !q->head) {
+        return NULL;
+    }
 
     a = q->head;
     q->head = a->next;
-    if (!q->head) q->tail = NULL;
+    if (!q->head) {
+        q->tail = NULL;
+    }
 
     a->next = NULL;
     return a;

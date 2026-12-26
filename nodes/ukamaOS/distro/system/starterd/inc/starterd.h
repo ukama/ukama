@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #pragma once
@@ -12,6 +12,11 @@
 #include <stdint.h>
 
 #include "usys_services.h"
+
+/* Older platform service registries lack the lifecycle name. */
+#ifndef SERVICE_LIFECYCLE
+#define SERVICE_LIFECYCLE "lifecycled"
+#endif
 
 #define STARTERD_SERVICE_NAME          SERVICE_STARTER
 #define STARTERD_DEFAULT_MANIFEST_FILE "/ukama/manifest.json"

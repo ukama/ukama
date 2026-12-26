@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2023-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <stdio.h>
@@ -21,14 +21,16 @@
 #include "usys_api.h"
 #include "usys_file.h"
 
-/* forward decleration */
+/* Forward declaration */
 static void m_free_app(App *a);
 
 static bool m_is_valid_name(const char *s) {
 
-    const char *p;
+    const char *p = NULL;
 
-    if (!s || !*s) return false;
+    if (!s || !*s) {
+        return false;
+    }
 
     p = s;
     while (*p) {
@@ -47,58 +49,81 @@ static bool m_is_valid_name(const char *s) {
 
 static char** m_parse_str_array(json_t *arr, int *countOut) {
 
-    size_t i;
-    size_t n;
-    char **out;
-    json_t *v;
+    size_t i = 0;
+    size_t n = 0;
+    char **out = NULL;
+    json_t *v = NULL;
 
-    if (countOut) *countOut = 0;
-    if (!arr || !json_is_array(arr)) return NULL;
+    if (countOut) {
+        *countOut = 0;
+    }
+    if (!arr || !json_is_array(arr)) {
+        return NULL;
+    }
 
     n = json_array_size(arr);
-    if (n == 0) return NULL;
+    if (n == 0) {
+        return NULL;
+    }
 
     out = calloc(n + 1, sizeof(char*));
-    if (!out) return NULL;
+    if (!out) {
+        return NULL;
+    }
 
     for (i = 0; i < n; i++) {
         v = json_array_get(arr, i);
-        if (!json_is_string(v)) continue;
+        if (!json_is_string(v)) {
+            continue;
+        }
         out[i] = strdup(json_string_value(v));
     }
 
     out[n] = NULL;
-    if (countOut) *countOut = (int)n;
+    if (countOut) {
+        *countOut = (int)n;
+    }
     return out;
 }
 
 static char** m_parse_env_object(json_t *obj, int *countOut) {
 
-    const char *key;
-    json_t *val;
-    size_t n;
-    size_t i;
-    char **out;
-    char *kv;
-    const char *vs;
+    const char *key = NULL;
+    json_t *val = NULL;
+    size_t n = 0;
+    size_t i = 0;
+    char **out = NULL;
+    char *kv = NULL;
+    const char *vs = NULL;
+    char tmp[64] = {0};
 
-    if (countOut) *countOut = 0;
-    if (!obj || !json_is_object(obj)) return NULL;
+    if (countOut) {
+        *countOut = 0;
+    }
+    if (!obj || !json_is_object(obj)) {
+        return NULL;
+    }
 
     n = json_object_size(obj);
-    if (n == 0) return NULL;
+    if (n == 0) {
+        return NULL;
+    }
 
     out = calloc(n + 1, sizeof(char*));
-    if (!out) return NULL;
+    if (!out) {
+        return NULL;
+    }
 
     i = 0;
     json_object_foreach(obj, key, val) {
-        if (!key) continue;
+        if (!key) {
+            continue;
+        }
         if (json_is_string(val)) {
             vs = json_string_value(val);
         } else if (json_is_integer(val)) {
-            static char tmp[64];
-            snprintf(tmp, sizeof(tmp), "%lld", (long long)json_integer_value(val));
+            snprintf(tmp, sizeof(tmp), "%lld",
+                     (long long)json_integer_value(val));
             vs = tmp;
         } else if (json_is_boolean(val)) {
             vs = json_is_true(val) ? "true" : "false";
@@ -107,47 +132,64 @@ static char** m_parse_env_object(json_t *obj, int *countOut) {
         }
 
         kv = NULL;
-        if (asprintf(&kv, "%s=%s", key, vs) < 0) kv = NULL;
+        if (asprintf(&kv, "%s=%s", key, vs) < 0) {
+            kv = NULL;
+        }
         out[i++] = kv;
-        if (i >= n) break;
+        if (i >= n) {
+            break;
+        }
     }
 
     out[i] = NULL;
-    if (countOut) *countOut = (int)i;
+    if (countOut) {
+        *countOut = (int)i;
+    }
     return out;
 }
 
 static void m_free_argv(char **argv) {
 
-    int i;
+    int i = 0;
 
-    if (!argv) return;
-    for (i = 0; argv[i]; i++) free(argv[i]);
+    if (!argv) {
+        return;
+    }
+    for (i = 0; argv[i]; i++) {
+        free(argv[i]);
+    }
     free(argv);
 }
 
 static void m_free_envp(char **envp) {
 
-    int i;
+    int i = 0;
 
-    if (!envp) return;
-    for (i = 0; envp[i]; i++) free(envp[i]);
+    if (!envp) {
+        return;
+    }
+    for (i = 0; envp[i]; i++) {
+        free(envp[i]);
+    }
     free(envp);
 }
 
-static App* m_parse_app(const char *spaceName, json_t *j) {
+static App* m_parse_app(const Config *config, const char *spaceName,
+                        json_t *j) {
 
-    App *a;
-    json_t *v;
-    const char *name;
-    const char *service;
-    const char *tag;
-    const char *cmd;
-    const char *workdir;
-    const char *guard;
-    int svcPort;
+    App *a = NULL;
+    json_t *v = NULL;
+    const char *name = NULL;
+    const char *service = NULL;
+    const char *tag = NULL;
+    const char *cmd = NULL;
+    const char *workdir = NULL;
+    const char *guard = NULL;
+    int svcPort = 0;
 
-    if (!json_is_object(j)) return NULL;
+    if (!json_is_object(j)) {
+        return NULL;
+    }
 
     v = json_object_get(j, "name");
     name = json_is_string(v) ? json_string_value(v) : NULL;
@@ -184,14 +226,18 @@ static App* m_parse_app(const char *spaceName, json_t *j) {
         return NULL;
     }
 
-    if (!tag || !*tag) tag = "latest";
+    if (!tag || !*tag) {
+        tag = "latest";
+    }
     if (!cmd || !*cmd) {
         usys_log_error("manifest: missing cmd for %s/%s", spaceName, name);
         return NULL;
     }
 
     a = calloc(1, sizeof(*a));
-    if (!a) return NULL;
+    if (!a) {
+        return NULL;
+    }
 
     a->space   = strdup(spaceName);
     a->name    = strdup(name);
@@ -233,7 +279,10 @@ static App* m_parse_app(const char *spaceName, json_t *j) {
         a->port = svcPort;
     } else {
         v = json_object_get(j, "port");
-        a->port = json_is_integer(v) ? (int)json_integer_value(v) : 0;
+        if (json_is_integer(v) && json_integer_value(v) > 0 &&
+            json_integer_value(v) <= 65535) {
+            a->port = (int)json_integer_value(v);
+        }
         if (a->port <= 0) {
             usys_log_warn("manifest: app %s service %s has no port",
                           a->name,
@@ -263,7 +312,7 @@ static App* m_parse_app(const char *spaceName, json_t *j) {
                  "waiting for startup");
     }
 
-    if (!a->lastGoodTag) {
+    if (!a->lastGoodTag || !policy_load(config, a, j)) {
         m_free_app(a);
         return NULL;
     }
@@ -273,7 +322,9 @@ static App* m_parse_app(const char *spaceName, json_t *j) {
 
 static void m_free_app(App *a) {
 
-    if (!a) return;
+    if (!a) {
+        return;
+    }
 
     free(a->space);
     free(a->name);
@@ -290,10 +341,12 @@ static void m_free_app(App *a) {
 
 static void m_free_space(Space *s) {
 
-    App *a;
-    App *n;
+    App *a = NULL;
+    App *n = NULL;
 
-    if (!s) return;
+    if (!s) {
+        return;
+    }
 
     a = s->appList;
     while (a) {
@@ -308,30 +361,34 @@ static void m_free_space(Space *s) {
 
 bool manifest_load(Config *config, Space **spaceListOut) {
 
-    json_error_t err;
-    json_t *root;
-    json_t *spaces;
-    size_t i;
-    size_t n;
-    json_t *js;
-    json_t *apps;
-    json_t *capps;
-    json_t *arr;
-    const char *spaceName;
-    Space *head;
-    Space *tail;
-    Space *s;
-    App *a;
-    App *alast;
-    json_t *readyTimeout;
+    json_error_t err = {0};
+    json_t *root = NULL;
+    json_t *spaces = NULL;
+    size_t i = 0;
+    size_t n = 0;
+    json_t *js = NULL;
+    json_t *apps = NULL;
+    json_t *capps = NULL;
+    json_t *arr = NULL;
+    const char *spaceName = NULL;
+    Space *head = NULL;
+    Space *tail = NULL;
+    Space *s = NULL;
+    App *a = NULL;
+    App *alast = NULL;
+    json_t *readyTimeout = NULL;
+    size_t j = 0;
 
-    if (!config || !spaceListOut) return false;
+    if (!config || !spaceListOut) {
+        return false;
+    }
 
     *spaceListOut = NULL;
 
-    root = json_load_file(config->manifestPath, 0, &err);
+    root = json_load_file(config->manifestPath, JSON_REJECT_DUPLICATES, &err);
     if (!root) {
-        usys_log_error("manifest: load failed %s:%d %s", err.source, err.line, err.text);
+        usys_log_error("manifest: load failed %s:%d %s",
+                       err.source, err.line, err.text);
         return false;
     }
 
@@ -356,53 +413,63 @@ bool manifest_load(Config *config, Space **spaceListOut) {
     for (i = 0; i < n; i++) {
 
         js = json_array_get(spaces, i);
-        if (!json_is_object(js)) continue;
-
-        spaceName = NULL;
-        if (json_is_string(json_object_get(js, "name"))) {
-            spaceName = json_string_value(json_object_get(js, "name"));
+        spaceName = json_string_value(json_object_get(js, "name"));
+        if (!m_is_valid_name(spaceName) || space_find(head, spaceName)) {
+            usys_log_error("manifest: invalid or duplicate space name");
+            goto error;
         }
 
-        if (!m_is_valid_name(spaceName)) {
-            usys_log_error("manifest: invalid space name");
+        apps = json_object_get(js, "apps");
+        capps = json_object_get(js, "capps");
+        arr = apps ? apps : capps;
+        if (!json_is_array(arr) || (apps && capps)) {
+            usys_log_error("manifest: expected one app list for %s",
+                           spaceName);
+            goto error;
+        }
+        if (!json_array_size(arr)) {
             continue;
         }
 
         s = calloc(1, sizeof(*s));
-        if (!s) continue;
-
+        if (!s) {
+            goto error;
+        }
         s->name = strdup(spaceName);
-        s->appList = NULL;
-        s->next = NULL;
-
-        apps = json_object_get(js, "apps");
-        capps = json_object_get(js, "capps");
-        arr = json_is_array(apps) ? apps : (json_is_array(capps) ? capps : NULL);
-        if (!arr) {
-            usys_log_error("manifest: space %s missing apps/capps array", spaceName);
-            m_free_space(s);
-            continue;
+        if (!s->name) {
+            goto error;
         }
 
         alast = NULL;
-        for (size_t j = 0; j < json_array_size(arr); j++) {
-            a = m_parse_app(spaceName, json_array_get(arr, j));
-            if (!a) continue;
+        for (j = 0; j < json_array_size(arr); j++) {
+            a = m_parse_app(config, spaceName, json_array_get(arr, j));
+            if (!a) {
+                goto error;
+            }
+            if (app_find(s, spaceName, a->name)) {
+                usys_log_error("manifest: duplicate app %s/%s",
+                               spaceName, a->name);
+                m_free_app(a);
+                goto error;
+            }
 
-            if (!s->appList) s->appList = a;
-            if (alast) alast->next = a;
+            if (!s->appList) {
+                s->appList = a;
+            }
+            if (alast) {
+                alast->next = a;
+            }
             alast = a;
         }
 
-        if (!s->appList) {
-            usys_log_error("manifest: space %s has no valid apps", spaceName);
-            m_free_space(s);
-            continue;
+        if (!head) {
+            head = s;
         }
-
-        if (!head) head = s;
-        if (tail) tail->next = s;
+        if (tail) {
+            tail->next = s;
+        }
         tail = s;
+        s = NULL;
     }
 
     json_decref(root);
@@ -414,12 +481,18 @@ bool manifest_load(Config *config, Space **spaceListOut) {
 
     *spaceListOut = head;
     return true;
+
+error:
+    m_free_space(s);
+    manifest_free(head);
+    json_decref(root);
+    return false;
 }
 
 void manifest_free(Space *spaceList) {
 
-    Space *s;
-    Space *n;
+    Space *s = NULL;
+    Space *n = NULL;
 
     s = spaceList;
     while (s) {

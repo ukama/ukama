@@ -1,0 +1,20 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026-present, Ukama Inc.
+
+[Unit]
+Description=Ukama recovery for offline production root
+After=local-fs.target healthd.service
+Wants=healthd.service
+Conflicts=starterd.service
+
+[Service]
+Type=simple
+ExecStart=@SBINDIR@/recovery run
+Restart=no
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

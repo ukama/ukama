@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2022-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #include <stdlib.h>
@@ -11,10 +11,6 @@
 #include <errno.h>
 #include <stdio.h>
 #include <ctype.h>
-#include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <stdbool.h>
 
 #include "usys_log.h"
@@ -24,12 +20,25 @@
 
 int parse_config(Config *config, toml_table_t *configData) {
 
-	toml_datum_t nodedHost;
-	toml_datum_t meshConfig, remoteIPFile;
+	toml_datum_t nodedHost = {0};
+	toml_datum_t meshConfig = {0};
+	toml_datum_t remoteIPFile = {0};
+	toml_datum_t nodeIDFile = {0};
+	toml_datum_t orgFile = {0};
 
 	/* sanity check */
 	if (config == NULL) return FALSE;
 	if (configData == NULL) return FALSE;
+
+	nodeIDFile = toml_string_in(configData, NODE_ID_FILE);
+	orgFile = toml_string_in(configData, ORG_FILE);
+	config->nodeIDFile = nodeIDFile.ok ? nodeIDFile.u.s : NULL;
+	config->orgFile = orgFile.ok ? orgFile.u.s : strdup(DEF_ORG_FILE);
+	if (!config->orgFile || !*config->orgFile ||
+		(config->nodeIDFile && !*config->nodeIDFile)) {
+		usys_log_error("Invalid node-id-file or org-file");
+		return FALSE;
+	}
 
 	/* Read the config data from the config.toml and load into Config. */
 	/* noded-host */
@@ -55,8 +64,8 @@ int parse_config(Config *config, toml_table_t *configData) {
 	/* remote-IP-file */
 	remoteIPFile = toml_string_in(configData, REMOTE_IP_FILE);
 	if (!remoteIPFile.ok) {
-		usys_log_debug("[%s] is missing, setting to default: %s", REMOTE_IP_FILE,
-				  DEF_REMOTE_IP_FILE);
+		usys_log_debug("[%s] is missing, setting to default: %s",
+					   REMOTE_IP_FILE, DEF_REMOTE_IP_FILE);
 		config->remoteIPFile = strdup(DEF_REMOTE_IP_FILE);
 	} else {
 		config->remoteIPFile = strdup(remoteIPFile.u.s);
@@ -66,108 +75,83 @@ int parse_config(Config *config, toml_table_t *configData) {
 	if (meshConfig.ok)      free(meshConfig.u.s);
 	if (remoteIPFile.ok)    free(remoteIPFile.u.s);
 
-    return TRUE;
+	return config->nodedHost && config->meshConfig && config->remoteIPFile;
 }
 
 static bool is_valid_hostname_strict(const char *s) {
 
-    if (!s || !*s) return false;
+	size_t i = 0;
+	size_t len = 0;
+	unsigned char c = 0;
 
-    size_t n = strlen(s);
-    if (n > 253) return false;                  // DNS max hostname length (practical)
-    if (s[0] == '.' || s[0] == '-') return false;
-    if (s[n - 1] == '.' || s[n - 1] == '-') return false;
+	if (!s || !*s || strlen(s) > 253) {
+		return false;
+	}
 
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
+	for (i = 0; s[i]; i++) {
+		c = (unsigned char)s[i];
+		if (c == '.') {
+			if (len == 0 || s[i - 1] == '-') {
+				return false;
+			}
+			len = 0;
+			continue;
+		}
+		if (!isalnum(c) && (c != '-' || len == 0)) {
+			return false;
+		}
+		len++;
+		if (len > 63) {
+			return false;
+		}
+	}
 
-        // Absolutely forbid any whitespace or control chars
-        if (isspace(c) || iscntrl(c)) return false;
-
-        // Allow only letters, digits, dot, hyphen
-        if (!(isalnum(c) || c == '.' || c == '-')) return false;
-
-        // Forbid consecutive dots
-        if (c == '.' && i + 1 < n && s[i + 1] == '.') return false;
-    }
-
-    // Label rules: each label 1..63, no leading/trailing hyphen per label
-    size_t label_len = 0;
-    for (size_t i = 0; i <= n; i++) {
-        char c = s[i];
-        if (c == '.' || c == '\0') {
-            if (label_len == 0 || label_len > 63) return false;
-
-            // check label doesn't end with '-'
-            if (i > 0 && s[i - 1] == '-') return false;
-
-            // check label doesn't start with '-'
-            size_t start = i - label_len;
-            if (s[start] == '-') return false;
-
-            label_len = 0;
-        } else {
-            label_len++;
-        }
-    }
-
-    return true;
+	return len > 0 && s[i - 1] != '-';
 }
 
 bool read_bootstrap_server_info(char **out) {
-    if (!out) return false;
-    *out = NULL;
 
-    FILE *fp = fopen(DEF_BOOTSTRAP_FILE, "rb");
-    if (!fp) {
-        usys_log_error("Error opening bootstrap file '%s': %s",
-                       DEF_BOOTSTRAP_FILE, strerror(errno));
-        return false;
-    }
+	FILE *fp = NULL;
+	char line[512] = {0};
+	size_t len = 0;
 
-    /* Read first line only; if line is longer than this, we reject */
-    char line[512];
-    if (!fgets(line, sizeof(line), fp)) {
-        usys_log_error("Bootstrap file '%s' is empty/unreadable", DEF_BOOTSTRAP_FILE);
-        fclose(fp);
-        return false;
-    }
+	if (!out) {
+		return false;
+	}
 
-    /* If there's a second line or extra bytes, we don't care, but we DO reject 
-     * newline chars in the token.
-     */
-    fclose(fp);
+	*out = NULL;
+	fp = fopen(DEF_BOOTSTRAP_FILE, "r");
+	if (!fp) {
+		usys_log_error("Cannot open %s: %s",
+					   DEF_BOOTSTRAP_FILE, strerror(errno));
+		return false;
+	}
 
-    /* Strip ONLY trailing newline chars produced by fgets (we do not "trim" spaces/tabs/etc.)
-     * This allows the file to be a normal text file with newline at end, 
-     * but the hostname token itself will still be strict (no whitespace allowed inside).
-     */
-    size_t len = strcspn(line, "\r\n");
-    line[len] = '\0';
+	if (!fgets(line, sizeof(line), fp)) {
+		fclose(fp);
+		return false;
+	}
+	fclose(fp);
 
-    /* Reject if there was any whitespace/control in the token (strict) */
-    if (!is_valid_hostname_strict(line)) {
-        /* Helpful logging: show escaped bytes around the token */
-        usys_log_error("Invalid bootstrap server value in '%s' (must be strict hostname [A-Za-z0-9.-], no whitespace/control chars): '%s'",
-                       DEF_BOOTSTRAP_FILE, line);
-        return false;
-    }
+	len = strcspn(line, "\r\n");
+	line[len] = '\0';
+	if (!is_valid_hostname_strict(line)) {
+		usys_log_error("Invalid hostname in %s", DEF_BOOTSTRAP_FILE);
+		return false;
+	}
 
-    char *dup = strdup(line);
-    if (!dup) {
-        usys_log_error("Memory allocation failed duplicating bootstrap server");
-        return false;
-    }
-
-    *out = dup;
-    return true;
+	*out = strdup(line);
+	return *out != NULL;
 }
 
 int process_config_file(char *fileName, Config *config) {
 
-	FILE *fp;
-	toml_table_t *fileData, *configData;
-	char errBuf[MAX_BUFFER];
+	FILE *fp = NULL;
+	toml_table_t *fileData = NULL;
+	toml_table_t *configData = NULL;
+	char errBuf[MAX_BUFFER] = {0};
+
+	if (!fileName || !config) return FALSE;
 
 	if ((fp = fopen(fileName, "r")) == NULL) {
 		usys_log_error("Error opening config file: %s: %s", fileName,
@@ -175,11 +159,11 @@ int process_config_file(char *fileName, Config *config) {
 		return FALSE;
 	}
 
-	/* Prase the TOML file entries. */
+	/* Parse the TOML file entries. */
 	fileData = toml_parse_file(fp, errBuf, sizeof(errBuf));
 	fclose(fp);
 	if (!fileData) {
-		usys_log_error("Error parsing the config file %s: %s", fileName, errBuf);
+		usys_log_error("Cannot parse %s: %s", fileName, errBuf);
 		return FALSE;
 	}
 
@@ -193,18 +177,18 @@ int process_config_file(char *fileName, Config *config) {
 	}
 
 	if (!parse_config(config, configData)) {
-        usys_log_error("Unable to prase config file: %s", fileName);
-        toml_free(fileData);
-        return FALSE;
-    }
+		usys_log_error("Unable to parse config file: %s", fileName);
+		toml_free(fileData);
+		return FALSE;
+	}
 
-    if (!read_bootstrap_server_info(&config->bootstrapRemoteServer)) {
-        usys_log_debug("Unable to read bootstrap server info");
-        config->bootstrapRemoteServer = strdup(DEF_BOOTSTRAP_SERVER);
-    }
+	if (!read_bootstrap_server_info(&config->bootstrapRemoteServer)) {
+		usys_log_debug("Unable to read bootstrap server info");
+		config->bootstrapRemoteServer = strdup(DEF_BOOTSTRAP_SERVER);
+	}
 
 	toml_free(fileData);
-	return TRUE;
+	return config->bootstrapRemoteServer != NULL;
 }
 
 void print_config(Config *config) {
@@ -226,12 +210,14 @@ void print_config(Config *config) {
 	}
 
 	if (config->bootstrapRemoteServer) {
-	    usys_log_debug("bootstrap remote server: %s", config->bootstrapRemoteServer);
+		usys_log_debug("bootstrap remote server: %s",
+					   config->bootstrapRemoteServer);
 	}
 
-    if (config->bootstrapRemotePort) {
-        usys_log_debug("bootstrap remote port: %d", config->bootstrapRemotePort);
-    }
+	if (config->bootstrapRemotePort) {
+		usys_log_debug("bootstrap remote port: %d",
+					   config->bootstrapRemotePort);
+	}
 }
 
 void clear_config(Config *config) {
@@ -239,6 +225,8 @@ void clear_config(Config *config) {
 	if (!config) return;
 
 	free(config->nodedHost);
+	free(config->nodeIDFile);
+	free(config->orgFile);
 	free(config->meshConfig);
 	free(config->remoteIPFile);
 	free(config->bootstrapRemoteServer);

@@ -5,6 +5,7 @@
  *
  * Copyright (c) 2026-present, Ukama Inc.
  */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,8 @@
 #include <jansson.h>
 
 #include "web_client.h"
+#include "health.h"
+#include "installer.h"
 #include "http_status.h"
 
 #include "usys_log.h"
@@ -24,7 +27,7 @@
 
 static bool wc_file_exists_non_empty(const char *path) {
 
-    struct stat st;
+    struct stat st = {0};
 
     if (!path) {
         return false;
@@ -43,11 +46,11 @@ static bool wc_file_exists_non_empty(const char *path) {
 
 static bool wc_json_status_is(const char *body, const char *expected) {
 
-    json_t *root;
-    json_t *status;
-    json_error_t error;
-    const char *value;
-    bool ok;
+    json_t *root = NULL;
+    json_t *status = NULL;
+    json_error_t error = {0};
+    const char *value = NULL;
+    bool ok = false;
 
     root   = NULL;
     status = NULL;
@@ -77,11 +80,11 @@ static bool wc_json_status_is(const char *body, const char *expected) {
 
 static char *wc_json_dup_string(const char *body, const char *key) {
 
-    json_t *root;
-    json_t *value;
-    json_error_t error;
-    const char *s;
-    char *dup;
+    json_t *root = NULL;
+    json_t *value = NULL;
+    json_error_t error = {0};
+    const char *s = NULL;
+    char *dup = NULL;
 
     root = NULL;
     value = NULL;
@@ -113,10 +116,12 @@ static URequest* wc_create_request(const char *url,
                                    const char *method,
                                    int timeoutSec) {
 
-    URequest *req;
+    URequest *req = NULL;
 
     req = (URequest *)usys_calloc(1, sizeof(URequest));
-    if (!req) return NULL;
+    if (!req) {
+        return NULL;
+    }
 
     if (ulfius_init_request(req) != U_OK) {
         usys_free(req);
@@ -134,10 +139,12 @@ static URequest* wc_create_request(const char *url,
 
 static bool wc_send(URequest *req, UResponse **respOut) {
 
-    UResponse *resp;
+    UResponse *resp = NULL;
 
     resp = (UResponse *)usys_calloc(1, sizeof(UResponse));
-    if (!resp) return false;
+    if (!resp) {
+        return false;
+    }
 
     if (ulfius_init_response(resp) != U_OK) {
         usys_free(resp);
@@ -168,8 +175,8 @@ static void wc_clean(URequest *req, UResponse *resp) {
 
 static char *wc_copy_response_body(UResponse *resp) {
 
-    char *copy;
-    size_t len;
+    char *copy = NULL;
+    size_t len = 0;
 
     copy = NULL;
     len  = 0;
@@ -197,9 +204,11 @@ static bool wc_build_url(char *buf,
                          int port,
                          const char *path) {
 
-    int n;
+    int n = 0;
 
-    if (!buf || buflen == 0 || !addr || !path) return false;
+    if (!buf || buflen == 0 || !addr || !path) {
+        return false;
+    }
 
     n = snprintf(buf, buflen, "http://%s:%d%s", addr, port, path);
     return (n > 0 && (size_t)n < buflen);
@@ -207,12 +216,12 @@ static bool wc_build_url(char *buf,
 
 bool wc_lifecycle_check_in(Config *config, bool bootHealthy) {
 
-    char url[256];
-    char *body;
-    URequest *req;
-    UResponse *resp;
-    JsonObj *json;
-    bool accepted;
+    char url[256] = {0};
+    char *body = NULL;
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    JsonObj *json = NULL;
+    bool accepted = false;
 
     body = NULL;
     req = NULL;
@@ -235,11 +244,15 @@ bool wc_lifecycle_check_in(Config *config, bool bootHealthy) {
     json = json_pack("{s:s}",
                      "bootResult",
                      bootHealthy ? "ready" : "degraded");
-    if (!json) return false;
+    if (!json) {
+        return false;
+    }
 
     body = json_dumps(json, JSON_COMPACT);
     json_decref(json);
-    if (!body) return false;
+    if (!body) {
+        return false;
+    }
 
     req = wc_create_request(url, "POST", config->pingTimeoutSec);
     if (!req) {
@@ -263,13 +276,13 @@ bool wc_lifecycle_check_in(Config *config, bool bootHealthy) {
 
 LifecycleGateState wc_lifecycle_gate(Config *config) {
 
-    char url[256];
-    URequest *req;
-    UResponse *resp;
-    JsonObj *root;
-    JsonObj *proceed;
-    JsonErrObj error;
-    LifecycleGateState state;
+    char url[256] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    JsonObj *root = NULL;
+    JsonObj *proceed = NULL;
+    JsonErrObj error = {0};
+    LifecycleGateState state = LIFECYCLE_GATE_UNAVAILABLE;
 
     req = NULL;
     resp = NULL;
@@ -289,7 +302,9 @@ LifecycleGateState wc_lifecycle_gate(Config *config) {
     }
 
     req = wc_create_request(url, "GET", config->pingTimeoutSec);
-    if (!req) return state;
+    if (!req) {
+        return state;
+    }
 
     if (!wc_send(req, &resp) || !resp) {
         wc_clean(req, resp);
@@ -322,11 +337,13 @@ LifecycleGateState wc_lifecycle_gate(Config *config) {
 
 static int wc_get_probe_port(App *app) {
 
-    int port;
+    int port = 0;
 
     port = -1;
 
-    if (!app) return -1;
+    if (!app) {
+        return -1;
+    }
 
     /* some apps expose /v1/ping and /v1/version on their admin port,
      * not on the main app port.
@@ -357,13 +374,13 @@ static bool wc_wait_for_available(Config *config,
                                   char **pathOut,
                                   char **versionOut) {
 
-    char url[512];
-    char path[256];
-    URequest *req;
-    UResponse *resp;
-    char *body;
-    time_t start;
-    int ret;
+    char url[512] = {0};
+    char path[256] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    char *body = NULL;
+    time_t start = 0;
+    int ret = 0;
 
     req = NULL;
     resp = NULL;
@@ -403,7 +420,7 @@ static bool wc_wait_for_available(Config *config,
         return false;
     }
 
-    start = time(NULL);
+    start = health_now();
 
     while (true) {
         req = wc_create_request(url, "GET", config->pingTimeoutSec);
@@ -461,7 +478,8 @@ static bool wc_wait_for_available(Config *config,
 
         wc_clean(req, resp);
 
-        if ((int)(time(NULL) - start) >= config->commitTimeoutSec) {
+        health_progress();
+        if (!start || health_now() - start >= config->commitTimeoutSec) {
             break;
         }
 
@@ -472,70 +490,69 @@ static bool wc_wait_for_available(Config *config,
     return false;
 }
 
-bool wc_app_ping(Config *config, App *app) {
+LocalState wc_app_local(Config *config, App *app) {
 
-    char url[256];
-    URequest *req;
-    UResponse *resp;
-    bool ok;
-    int probePort;
+    char url[256] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    int port = wc_get_probe_port(app);
+    LocalState state = LOCAL_UNKNOWN;
 
-    req       = NULL;
-    resp      = NULL;
-    ok        = false;
-    probePort = -1;
+    if (!config || port <= 0 || port > 65535) {
+        return LOCAL_UNKNOWN;
+    }
 
-    if (!config || !app) return false;
-
-    probePort = wc_get_probe_port(app);
-    if (probePort <= 0) return false;
-
-    if (!wc_build_url(url, sizeof(url),
-                      "127.0.0.1",
-                      probePort,
-                      "/v1/ping")) {
-        return false;
+    if (!wc_build_url(url, sizeof(url), "127.0.0.1", port, "/v1/ping")) {
+        return LOCAL_UNKNOWN;
     }
 
     req = wc_create_request(url, "GET", config->pingTimeoutSec);
-    if (!req) return false;
-
-    if (!wc_send(req, &resp)) {
-        wc_clean(req, NULL);
-        return false;
+    if (!req) {
+        return LOCAL_UNKNOWN;
     }
 
-    if (resp->status == HttpStatus_OK) {
-        ok = true;
+    if (!wc_send(req, &resp)) {
+        state = LOCAL_UNREACHABLE;
+    } else if (resp->status == HttpStatus_OK) {
+        state = LOCAL_ALIVE;
     }
 
     wc_clean(req, resp);
-    return ok;
+    return state;
+}
+
+bool wc_app_ping(Config *config, App *app) {
+
+    return wc_app_local(config, app) == LOCAL_ALIVE;
 }
 
 bool wc_app_ready(Config *config, App *app, AppReadyResponse *result) {
 
-    char url[256];
-    URequest *req;
-    UResponse *resp;
-    JsonObj *root;
-    JsonObj *value;
-    JsonErrObj error;
-    const char *reason;
-    const char *requestId;
-    int probePort;
-    bool valid;
+    char url[256] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    JsonObj *root = NULL;
+    JsonObj *value = NULL;
+    JsonErrObj error = {0};
+    const char *reason = NULL;
+    const char *requestId = NULL;
+    int probePort = 0;
+    bool valid = false;
 
     req = NULL;
     resp = NULL;
     root = NULL;
     valid = false;
 
-    if (!config || !app || !result) return false;
+    if (!config || !app || !result) {
+        return false;
+    }
 
     memset(result, 0, sizeof(*result));
     probePort = wc_get_probe_port(app);
-    if (probePort <= 0) return false;
+    if (probePort <= 0) {
+        return false;
+    }
 
     if (!wc_build_url(url, sizeof(url),
                       "127.0.0.1",
@@ -545,7 +562,9 @@ bool wc_app_ready(Config *config, App *app, AppReadyResponse *result) {
     }
 
     req = wc_create_request(url, "GET", config->pingTimeoutSec);
-    if (!req) return false;
+    if (!req) {
+        return false;
+    }
 
     if (!wc_send(req, &resp)) {
         wc_clean(req, NULL);
@@ -612,15 +631,15 @@ bool wc_mesh_status(Config *config,
                     char *reason,
                     size_t reasonSize) {
 
-    char url[256];
-    URequest *req;
-    UResponse *resp;
-    JsonObj *root;
-    JsonObj *value;
-    JsonErrObj error;
-    const char *text;
-    int probePort;
-    bool valid;
+    char url[256] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    JsonObj *root = NULL;
+    JsonObj *value = NULL;
+    JsonErrObj error = {0};
+    const char *text = NULL;
+    int probePort = 0;
+    bool valid = false;
 
     req = NULL;
     resp = NULL;
@@ -635,7 +654,9 @@ bool wc_mesh_status(Config *config,
     reason[0] = '\0';
 
     probePort = wc_get_probe_port(app);
-    if (probePort <= 0) return false;
+    if (probePort <= 0) {
+        return false;
+    }
 
     if (!wc_build_url(url, sizeof(url),
                       "127.0.0.1",
@@ -645,7 +666,9 @@ bool wc_mesh_status(Config *config,
     }
 
     req = wc_create_request(url, "GET", config->pingTimeoutSec);
-    if (!req) return false;
+    if (!req) {
+        return false;
+    }
 
     if (!wc_send(req, &resp)) {
         wc_clean(req, NULL);
@@ -688,43 +711,18 @@ bool wc_mesh_status(Config *config,
     return valid;
 }
 
-static const char *wc_strip_v_prefix(const char *s) {
-
-    if (s != NULL && s[0] == 'v' && s[1] != '\0') {
-        return s + 1;
-    }
-
-    return s;
-}
-
-static bool wc_versions_equal(const char *a, const char *b) {
-
-    if (a == NULL || b == NULL) {
-        return false;
-    }
-
-    if (strcmp(a, b) == 0) {
-        return true;
-    }
-
-    a = wc_strip_v_prefix(a);
-    b = wc_strip_v_prefix(b);
-
-    return strcmp(a, b) == 0;
-}
-
 bool wc_app_version_matches(Config *config,
                             App *app,
                             const char *tag) {
 
-    char url[512];
-    URequest *req;
-    UResponse *resp;
-    char *copy;
-    char *p;
-    char *end;
-    int probePort;
-    bool ok;
+    char url[512] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    char *copy = NULL;
+    char *p = NULL;
+    char *end = NULL;
+    int probePort = 0;
+    bool ok = false;
 
     req = NULL;
     resp = NULL;
@@ -736,7 +734,9 @@ bool wc_app_version_matches(Config *config,
     }
 
     probePort = wc_get_probe_port(app);
-    if (probePort <= 0) return false;
+    if (probePort <= 0) {
+        return false;
+    }
 
     if (!wc_build_url(url, sizeof(url),
                       "127.0.0.1",
@@ -745,15 +745,19 @@ bool wc_app_version_matches(Config *config,
         return false;
     }
 
-    req = wc_create_request(url, "GET", config->commitTimeoutSec);
-    if (!req) return false;
+    req = wc_create_request(url, "GET", config->pingTimeoutSec);
+    if (!req) {
+        return false;
+    }
 
     if (!wc_send(req, &resp)) {
         wc_clean(req, NULL);
         return false;
     }
 
-    if (resp->status == HttpStatus_OK) {
+    if (resp->status == HttpStatus_OK && resp->binary_body &&
+        resp->binary_body_length > 0 && resp->binary_body_length < 256 &&
+        !memchr(resp->binary_body, 0, resp->binary_body_length)) {
         copy = wc_copy_response_body(resp);
         if (copy) {
             p = copy;
@@ -771,7 +775,7 @@ bool wc_app_version_matches(Config *config,
             }
             *end = '\0';
 
-            if (wc_versions_equal(p, tag)) {
+            if (installer_tag_matches(tag, p)) {
                 ok = true;
             }
         }
@@ -790,17 +794,17 @@ bool wc_fetch_package(Config *config,
                       char **pathOut,
                       char **versionOut) {
 
-    char url[512];
-    char path[256];
-    URequest *req;
-    UResponse *resp;
-    JsonObj *jreq;
-    JsonObj *jhub;
-    char *body;
-    char *availablePath;
-    char *actualVersion;
-    bool ok;
-    int ret;
+    char url[512] = {0};
+    char path[256] = {0};
+    URequest *req = NULL;
+    UResponse *resp = NULL;
+    JsonObj *jreq = NULL;
+    JsonObj *jhub = NULL;
+    char *body = NULL;
+    char *availablePath = NULL;
+    char *actualVersion = NULL;
+    bool ok = false;
+    int ret = 0;
 
     req = NULL;
     resp = NULL;
@@ -846,7 +850,7 @@ bool wc_fetch_package(Config *config,
         return false;
     }
 
-    req = wc_create_request(url, "POST", 30);
+    req = wc_create_request(url, "POST", config->pingTimeoutSec);
     if (req == NULL) {
         usys_log_error("wimc: failed creating request %s", url);
         goto done;

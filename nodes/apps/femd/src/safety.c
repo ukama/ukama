@@ -6,9 +6,11 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "femd.h"
 #include "safety.h"
 #include "safety_config.h"
 #include "usys_log.h"
@@ -90,6 +92,14 @@ int safety_init(Safety *s, Jobs *jobs, SnapshotStore *snap, Notifier *notifier, 
         }
     } else {
         usys_log_debug("Safety: no config path provided (using defaults)");
+    }
+
+    if (getenv(ENV_FEM_BAND_FILE) &&
+        (!loaded || !s->cfg.fem1_temp_table.num_points ||
+         !s->cfg.fem2_temp_table.num_points)) {
+        usys_log_error("Missing FEM safety tables for the factory band");
+        pthread_mutex_destroy(&s->mu);
+        return STATUS_NOK;
     }
 
     if (!loaded) {
