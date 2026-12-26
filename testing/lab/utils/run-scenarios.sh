@@ -37,7 +37,8 @@ usage: $0 <smoke|p0|resilience|resilience-hooks|webapp>[/selector] [options] [se
 Select a suite first, optionally with a category or YAML path after a slash.
 Examples: resilience/allocation, p0/billing, webapp/p0/session,
 or resilience billing sim. Webapp batches support --mode local.
-With no selectors, every scenario below SCENARIO_ROOT is run.
+With no selectors, all ordinary scenarios below SCENARIO_ROOT are run.
+Select a recovery YAML explicitly with --hardware for a board test.
 Selectors are paths relative to SCENARIO_ROOT and may name a top-level
 category, a nested directory, or one scenario YAML file. Examples:
   console
@@ -97,6 +98,11 @@ Environment overrides:
   SCENARIO_ROOT              Scenario root (webapp: scenarios/webapp/p0;
                              other suites: scenarios/<suite>)
   LAB_BIN                    ukama-lab executable (default: ./bin/ukama-lab)
+  ULAB_SOFTWARE_TARGET_VERSION  Exact example release on the lab Hub
+  ULAB_SOFTWARE_NEXT_VERSION    Second release for TC-064
+  ULAB_SOFTWARE_BAD_VERSION     Available but invalid lab package for retry
+  ULAB_RECOVERY_ARM             Physical node ID for recovery testing
+  ULAB_RECOVERY_ADAPTER         Absolute path to the isolated bench adapter
   P0_STATUS_FILE             Optional live worker status TSV
   ULAB_WEBAPP_BASE_URL        Console URL (default: https://app.udev.ukama.com)
   ULAB_WEBAPP_BROWSER         chromium (default), firefox or webkit
@@ -484,6 +490,10 @@ else
             selected_scenarios=()
             seen_scenarios=()
             while IFS= read -r -d '' scenario; do
+                # Faults on real boards always need an explicit selection.
+                if [[ $scenario == */resilience/recovery/* ]]; then
+                    continue
+                fi
                 add_scenario "$scenario"
             done < <(
                 find "$SCENARIO_ROOT" -type f \
@@ -599,6 +609,22 @@ if ((LIST_ONLY)); then
     list_scenarios
     exit 0
 fi
+
+for scenario in "${selected_scenarios[@]}"; do
+    if [[ $scenario == */resilience/recovery/* ]] && (( ! HARDWARE_BATCH ))
+    then
+        echo "recovery scenarios require --hardware and a bench adapter" >&2
+        exit 2
+    fi
+    [[ $RUN_MODE == local ]] || continue
+    if [[ $scenario == */software-update/tc-064-* ]]; then
+        require_env ULAB_SOFTWARE_NEXT_VERSION || exit 2
+    fi
+    if [[ $scenario == */software-update/software-update-controller-failure-* ]]
+    then
+        require_env ULAB_SOFTWARE_BAD_VERSION || exit 2
+    fi
+done
 
 if [[ "$RUN_MODE" == aws ]]; then
     # Select once here. Workers call this same script with an exact list in local mode.

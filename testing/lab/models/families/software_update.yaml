@@ -49,10 +49,9 @@ cases:
     checks: [expected_failure, node_version_unchanged]
   - name: software_update_failure_rolls_back
     topology: simple
-    priority: p2
-    tags: [software_update, rollback]
-    setup: [update_failure]
-    events: [software_update_tower]
+    priority: p1
+    tags: [tower, rollback]
+    events: [software_update_tower_hang]
     checks: [rollback_completed, node_health_ok]
   - name: software_update_restart_required_health_ok
     topology: simple

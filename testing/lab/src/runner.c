@@ -16,6 +16,7 @@
 #include <jansson.h>
 
 #include "runner.h"
+#include "update_lab.h"
 #include "bff.h"
 #include "event.h"
 #include "runtime.h"
@@ -1375,6 +1376,7 @@ static int runner_validate_one(const runner_opts_t *opts) {
     runtime_t runtime;
     report_t report;
     ulab_error_t err;
+    ulab_error_t restore_err = {{0}};
     char runDir[ULAB_MAX_PATH];
     check_ctx_t check_ctx;
     size_t i;
@@ -1461,6 +1463,12 @@ static int runner_validate_one(const runner_opts_t *opts) {
         goto done;
     }
 
+    if (update_preflight(scenario, &world, opts->script_dir, 1, &err)) {
+        preparation_failed = 1;
+        skip_cleanup = 1;
+        rc = ULAB_ERUNTIME;
+        goto done;
+    }
     rc = runtime_init(&runtime, scenario->provider.type,
                       opts->script_dir, runDir, opts->repo);
     if (rc != ULAB_OK) { rc = ULAB_ERUNTIME; goto done; }
@@ -1607,6 +1615,13 @@ done:
         ulab_log_error("%s", err.msg);
     }
 
+    if (runtime.failure_controls) {
+        if (runtime_restore_failure_controls(&runtime, &restore_err)) {
+            ulab_log_error("%s", restore_err.msg);
+            rc = ULAB_ERUNTIME;
+            preparation_failed = 1;
+        }
+    }
     if (rc != ULAB_OK && !skip_cleanup) {
         collect_failure_logs_once(&runtime, &world,
                                   &failure_logs_attempted);
@@ -1630,6 +1645,10 @@ done:
             !report_cleanup_errors_suppressed()) {
             rc = ULAB_ERR;
         }
+    }
+
+    if (runtime.failure_controls) {
+        report_set_cleanup(&report, 1);
     }
 
     /* Rack cleanup failures, including lease loss during teardown, cannot turn

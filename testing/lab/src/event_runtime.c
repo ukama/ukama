@@ -7,6 +7,7 @@
  */
 
 #include "event.h"
+#include "update_lab.h"
 #include "log.h"
 #include "selector.h"
 #include "util.h"
@@ -821,8 +822,9 @@ static int event_software_update(event_ctx_t *ctx,
         ulab_status("SOFTWARE", "update node=%s app=%s tag=%s",
                     node->bff_id, event->app, event->tag);
 
-        if (bff_update_software(ctx->bff, node, event->app,
-                                event->tag, err)) {
+        if (update_observe(ctx->runtime, node, event, "before", err) ||
+            bff_update_software(ctx->bff, node, event->app, event->tag, err) ||
+            update_observe(ctx->runtime, node, event, "after", err)) {
             selector_result_free(&res);
             return ULAB_ERR;
         }
@@ -1031,6 +1033,8 @@ int event_runtime(event_ctx_t *ctx,
 
     case EVT_SOFTWARE_UPDATE:
         return event_software_update(ctx, event, err);
+    case EVT_BOARD_RECOVERY:
+        return board_recovery(ctx, event, err);
 
     case EVT_DISCONNECT_NODES:
         rc = selector_resolve_nodes(ctx->world, &event->nodes, &res, err);

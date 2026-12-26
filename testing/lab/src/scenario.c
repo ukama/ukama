@@ -150,6 +150,7 @@ const char *scenario_event_name(event_type_t type) {
     case EVT_CONFIGURE_SITES: return "configure_sites";
     case EVT_PROMOTE_RELEASE: return "promote_release";
     case EVT_SOFTWARE_UPDATE: return "software_update";
+    case EVT_BOARD_RECOVERY: return "board_recovery";
     case EVT_DISCONNECT_NODES: return "disconnect_nodes";
     case EVT_RECONNECT_NODES: return "reconnect_nodes";
     case EVT_MARK_NODE_OFFLINE: return "mark_node_offline";
@@ -338,6 +339,8 @@ int scenario_event_from_name(const char *name, event_type_t *out) {
         *out = EVT_PROMOTE_RELEASE;
     } else if (ulab_streq(name, "software_update")) {
         *out = EVT_SOFTWARE_UPDATE;
+    } else if (ulab_streq(name, "board_recovery")) {
+        *out = EVT_BOARD_RECOVERY;
     } else if (ulab_streq(name, "disconnect_nodes")) {
         *out = EVT_DISCONNECT_NODES;
     } else if (ulab_streq(name, "reconnect_nodes")) {
@@ -1150,6 +1153,14 @@ static int apply_check_field(check_spec_t *c, const char *key,
 
 static int apply_event_field(event_spec_t *e, const char *key,
                              const char *val, int version) {
+    if (e->type == EVT_SOFTWARE_UPDATE) {
+        if (ulab_streq(key, "verify_update") && !e->verify_update[0] && *val) {
+            return ulab_copy(e->verify_update, sizeof(e->verify_update), val);
+        }
+        if (ulab_streq(key, "fault") && !e->fault[0] && *val) {
+            return ulab_copy(e->fault, sizeof(e->fault), val);
+        }
+    }
     if (version == ULAB_WEBAPP_SCHEMA_VER && (e->type == EVT_START_UES || e->type == EVT_TRAFFIC) &&
         ulab_streq(key, "timeout_seconds") && !web_once(&e->web_fields, 0))
         return web_u32(val, &e->timeout_seconds);
