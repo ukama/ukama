@@ -55,12 +55,12 @@
         },
         "manufacturingDate":"31-07-2020",
         "manufacturerName":"AVALON",
-        "deviceCount":11
+        "deviceCount":8
     },
     "moduleConfig":[
         {
             "name":"LM75A",
-            "description":"FEM1 temperature sensor (bus1 addr 0x49)",
+            "description":"FEM1 temp 1:0x49",
             "type":1,
             "class":2,
             "devSysFsFile":"/tmp/sys/class/hwmon/hwmon0/temp2_input",

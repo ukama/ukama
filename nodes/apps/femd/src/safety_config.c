@@ -17,9 +17,14 @@
 #include "usys_log.h"
 
 static const char *env_band(void) {
-    const char *b = getenv("ENV_FEM_BAND");
-    if (!b || !*b) return "B41";
-    return b;
+
+    const char *band = getenv(ENV_FEM_BAND);
+
+    if (!band) {
+        return EMPTY_STRING;
+    }
+
+    return band;
 }
 
 static json_t *obj_get(json_t *obj, const char *key) {

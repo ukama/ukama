@@ -204,7 +204,7 @@
     "moduleConfig":[
         {
             "name":"TMP10x",
-            "description":"Controller temp sensor (bus0 addr 0x48)",
+            "description":"Controller temp 0:0x48",
             "type":1,
             "class":2,
             "devSysFsFile":"/tmp/sys/class/hwmon/hwmon0/temp1_input",

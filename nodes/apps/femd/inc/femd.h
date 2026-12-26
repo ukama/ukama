@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Copyright (c) 2025-present, Ukama Inc.
+ * Copyright (c) 2026-present, Ukama Inc.
  */
 
 #ifndef FEMD_H
@@ -52,6 +52,7 @@
 /* for sysroot */
 #define ENV_FEMD_SYSROOT      "FEMD_SYSROOT"
 #define ENV_FEM_BAND          "FEM_BAND"
+#define ENV_FEM_BAND_FILE     "FEM_BAND_FILE"
 
 #define I2C_DEV_PATH_MAX      128
 #define I2C_TX_MAX            256  /* reg + payload */
