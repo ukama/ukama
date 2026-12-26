@@ -43,7 +43,7 @@ prepare() {
     local version=""
 
     mkdir apps pkgs state spool
-    cc -Wall -Wextra "$SCRIPT_DIR/starter-probe.c" -o probe
+    cc -Wall -Wextra "$SCRIPT_DIR/../tests/runner/starter-probe.c" -o probe
     for version in 1.0 2.0 3.0; do
         echo "$version" >VERSION
         tar -czf "pkgs/labprobe_$version.tar.gz" VERSION probe
