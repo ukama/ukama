@@ -428,17 +428,13 @@ depend() {
 
 start() {
     ebegin "Linking /tmp/sys to /ukama/mocksysfs/sys"
-    if [ -d /ukama/mocksysfs/sys ]; then
-        rm -rf /tmp/sys
-        ln -sfn /ukama/mocksysfs/sys /tmp/sys
-    fi
-    eend 0
+    ln -sfnT /ukama/mocksysfs/sys /tmp/sys
+    eend $?
 }
 EOF
     sudo chmod 0755 "${target}/etc/init.d/ukama-sysfs"
     sudo ln -sfn /etc/init.d/ukama-sysfs \
         "${target}/etc/runlevels/boot/ukama-sysfs"
-    sudo ln -sfn /sys "${target}/ukama/mocksysfs/sys"
 }
 
 deploy_to_rootfs() {

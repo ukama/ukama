@@ -579,20 +579,6 @@ check_app_configs() {
     done
 }
 
-has_mock_sysfs() {
-    local root=$1
-    local path="/ukama/mocksysfs/sys"
-    local directory
-
-    directory=$(resolve_file "$root" "$path") || return 1
-    if [[ ! -d $directory ]]; then
-        echo "Missing directory in image: $path"
-        echo 'ukama-sysfs needs this directory to link /tmp/sys at boot.'
-        echo 'Populate it with generated sysfs data during the image build.'
-        return 1
-    fi
-}
-
 check_rootfs() {
     local root=$1
     local label=$2
@@ -602,10 +588,8 @@ check_rootfs() {
     check_rootfs_executables "$root"
     check "$label manifest matches board apps" compare_json \
         "$root/ukama/manifest.json" "$WORK/expected-manifest.json"
-    check "$label cnode schema" \
-        jq -e 'type == "object" and length > 0' \
-        "$root/ukama/mocksysfs/mfgdata/schema/cnode.json"
-    check "$label mock sysfs" has_mock_sysfs "$root"
+    check "$label factory inventory on DATA" check_factory_inventory \
+        cnode "$root" "$DATA_MOUNT"
     check "$label DHCP config" test -s "$root/etc/dhcpcd.conf"
     check "$label bootstrap server" test -s "$root/ukama/bootstrap"
 
@@ -1194,8 +1178,6 @@ check_services() {
         services+=(recovery recovery-mesh)
         check "Matching production and recovery releases" cmp -s \
             "$PRIMARY_MOUNT/etc/ukama/release-id" "$root/etc/ukama/release-id"
-        # shellcheck source=recovery-image.sh
-        source "$SCRIPT_DIR/recovery-image.sh"
         check "Recovery Mesh configuration" check_recovery_mesh \
             "$PRIMARY_MOUNT" "$root"
         check "Recovery Mesh launcher" is_executable \
@@ -1255,6 +1237,8 @@ mount_partition 1 "$BOOT_MOUNT"
 mount_partition 2 "$PRIMARY_MOUNT"
 mount_partition 3 "$DATA_MOUNT"
 
+# shellcheck source=recovery-image.sh
+source "$SCRIPT_DIR/recovery-image.sh"
 check_boot
 check_initramfs
 check_seed

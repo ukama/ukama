@@ -112,6 +112,86 @@ factory_state() {
     grep -Fxq 'tries=2' "$work/status"
 }
 
+# A and DATA are mounted separately here. Check the link text without
+# following it into the empty DATA mount point on A.
+check_factory_inventory() {
+    local board=$1
+    local root=$2
+    local factory=$3/factory
+    local mock=$root/ukama/mocksysfs
+    local file=""
+    local schemas=()
+
+    case "$board" in
+        com)   schemas=(com trx mask) ;;
+        cnode) schemas=(cnode) ;;
+        anode) schemas=(ctrl fe1 fe2) ;;
+        *) return 1 ;;
+    esac
+
+    [[ $(stat -c '%u:%g:%a' "$factory") = 0:0:700 ]] || return 1
+    for file in "$root/ukama" "$mock" "$mock/mfgdata" "$factory/schema"; do
+        [[ -d $file && ! -L $file ]] || return 1
+    done
+    for file in "$factory"/{sys,flash-attempt,fem-band}; do
+        [[ ! -e $file && ! -L $file ]] || return 1
+    done
+    for file in "${schemas[@]}"; do
+        file="$factory/schema/$file.json"
+        [[ -f $file && ! -L $file ]] || return 1
+        [[ $(stat -c %h "$file") = 1 ]] || return 1
+        jq -e '
+            (.moduleConfig | type == "array" and length > 0) and
+            .moduleInfo.deviceCount == (.moduleConfig | length)
+        ' "$file" >/dev/null || return 1
+    done
+
+    [[ $(readlink "$mock/sys") = ../data/factory/sys ]] || return 1
+    [[ $(readlink "$mock/mfgdata/schema") = ../../data/factory/schema ]] ||
+        return 1
+    if [ "$board" = anode ]; then
+        jq -e '
+            [.spaces[].apps[] | select(.name == "femd") | .env] |
+            length == 1 and
+            .[0].FEM_BAND_FILE == "/ukama/data/factory/fem-band" and
+            (.[0] | has("FEM_BAND") | not)
+        ' "$root/ukama/manifest.json" >/dev/null
+    else
+        [[ $(readlink "$root/ukama/flash-attempt") = \
+            data/factory/flash-attempt ]]
+    fi
+}
+
+# Only the schema templates belong in a blank image. Microfactory generates
+# the per-device inventory and writes the band when it provisions the board.
+stage_inventory() {
+    local board=$1
+    local root=$2
+    local data=$3
+    local mock=$root/ukama/mocksysfs
+    local schema=$mock/mfgdata/schema
+    local dir=""
+
+    for dir in "$root/ukama" "$mock" "$mock/mfgdata" "$schema"; do
+        if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            recovery_error "Expected a local directory at $dir"
+            return 1
+        fi
+    done
+    # The flashers bind the generator kit here with A mounted read-only.
+    mkdir -p "$root/mnt" || return 1
+    mkdir -m 0700 "$data/factory" || return 1
+    mv -T "$schema" "$data/factory/schema" || return 1
+    ln -sT ../../data/factory/schema "$schema" || return 1
+    ln -sT ../data/factory/sys "$mock/sys" || return 1
+    if [ "$board" != anode ]; then
+        ln -sT data/factory/flash-attempt "$root/ukama/flash-attempt" ||
+            return 1
+    fi
+    check_factory_inventory "$board" "$root" "$data" ||
+        recovery_error "Invalid $board factory inventory layout"
+}
+
 install_identity() {
     local root=$1
     local conf=$1/etc/ukama
@@ -444,7 +524,8 @@ stage_recovery() (
         recovery_error "Expected separate image roots, boot and DATA"
         return 1
     fi
-    if [ -e "$data/boot" ] || [ -e "$data/identity" ] ||
+    if [ -e "$data/factory" ] || [ -L "$data/factory" ] ||
+       [ -e "$data/boot" ] || [ -e "$data/identity" ] ||
        [ -e "$data/recovery" ] || [ -e "$boot/recovery.squashfs" ]; then
         recovery_error "Expected a freshly formatted image"
         return 1
@@ -455,6 +536,7 @@ stage_recovery() (
     check_manifest "$root" "$staging/services"
     factory_state "$board" "$src" "$data" "$staging"
     prepare_production "$root"
+    stage_inventory "$board" "$root" "$data"
     printf '%s\n' "$board" >"$root/etc/ukama/board"
     pack_recovery "$board" "$root" "$boot" "$staging/root"
 )

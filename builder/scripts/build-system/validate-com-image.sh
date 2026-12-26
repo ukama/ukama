@@ -913,8 +913,6 @@ validate_os() {
     validate_check "$label bootstrap server" test -s "$root/ukama/bootstrap"
     validate_check "$label noded property config" \
         jq -e 'type == "object" and length > 0' "$property"
-    validate_check "$label physical sysfs link" \
-        validate_link "$root/ukama/mocksysfs/sys" /sys
 
     for path in "${executables[@]}"; do
         if ! file=$(com_resolve_file "$root" "$path"); then
@@ -1372,6 +1370,8 @@ validate_recovery() {
     # shellcheck source=recovery-image.sh
     source "$VREPO/builder/scripts/build-system/recovery-image.sh"
     validate_factory_state
+    validate_check "Production factory inventory on DATA" \
+        check_factory_inventory com "$a" "$VWORK/data"
     validate_health "$a" A
     validate_health "$b" B
     validate_check "Production watchdog startup timeout" \

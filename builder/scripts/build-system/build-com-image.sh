@@ -690,8 +690,9 @@ WantedBy=multi-user.target
 EOF
     cat >"$overlay/etc/systemd/system/ukama-sysfs.service" <<'EOF'
 [Unit]
-Description=Expose COM sysfs to noded
+Description=Expose factory inventory to noded
 After=local-fs.target systemd-tmpfiles-setup.service
+After=ukama-data.mount
 Before=starterd.service
 
 [Service]
@@ -713,7 +714,6 @@ SystemMaxUse=128M
 RuntimeMaxUse=32M
 EOF
     cp -a "$distro/system/noded/mfgdata" "$overlay/ukama/mocksysfs/"
-    ln -s /sys "$overlay/ukama/mocksysfs/sys"
     # Service discovery is needed before starter.d can unpack any app.
     cp "$distro/scripts/files/services" "$overlay/etc/services"
     printf '%s\n' "$BOOTSTRAP_SERVER" >"$overlay/ukama/bootstrap"
