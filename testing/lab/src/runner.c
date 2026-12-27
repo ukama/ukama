@@ -1524,6 +1524,11 @@ static int runner_validate_one(const runner_opts_t *opts) {
         goto done;
     }
 
+    if (update_versions(scenario, &world, &runtime, &err)) {
+        rc = ULAB_ERUNTIME;
+        goto done;
+    }
+
     ulab_status("BACKEND", "creating backend world resources");
     backend_started = 1;
     rc = setup_bff_world(&bff, scenario, &world, opts, runDir, &err);

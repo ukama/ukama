@@ -71,7 +71,7 @@ typedef int (*webapp_job_fn)(void *ctx, ulab_error_t *err);
 int webapp_bounded_job(webapp_job_fn fn, void *ctx, double deadline,
                         volatile sig_atomic_t *cancel, ulab_error_t *err);
 
-int webapp_run_local(const runner_opts_t *opts, const scenario_t *scenario,
+int webapp_run_local(const runner_opts_t *opts, scenario_t *scenario,
                      world_t *world, report_t *report, const char *run_dir, ulab_error_t *err);
 int webapp_execute(const runner_opts_t *opts, const scenario_t *scenario,
                     world_t *world, report_t *report, const char *run_dir,

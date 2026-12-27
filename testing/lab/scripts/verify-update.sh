@@ -5,8 +5,8 @@
 #
 # Copyright (c) 2026-present, Ukama Inc.
 
-# Called on either side of the existing BFF request. Only the lab's own
-# virtual example process may be faulted. Starter owns the rollback.
+# Read the running app version and verify BFF update requests. Only the
+# lab's own virtual example process may be faulted. Starter owns rollback.
 # The node shell and awk expand their own variables.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -24,25 +24,33 @@ if [[ ${1:-} == --preflight ]]; then
     exit 0
 fi
 
-[[ $# == 9 && $5 == example ]] || die "invalid update arguments"
+if [[ ${1:-} == --version ]]; then
+    [[ $# == 5 ]] || die "invalid version arguments"
+else
+    [[ $# == 9 && $5 == example ]] || die "invalid update arguments"
+fi
 step=$1
 node=$2
 factory=$3
 run=$4
-tag=$6
-expected=$7
-fault=$8
-limit=$9
+app=$5
 starter=${ULAB_STARTER_PORT:-18001}
-port=${ULAB_EXAMPLE_PORT:-}
+port=
 [[ $node =~ ^[[:alnum:]][[:alnum:]_.-]+$ ]] || die "invalid node"
-[[ $tag =~ ^[[:alnum:]][[:alnum:]_.+-]*$ ]] || die "invalid release"
-[[ $limit =~ ^[0-9]+$ ]] || die "invalid timeout"
-if (( limit == 0 )); then
-    limit=2400
+[[ $app =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || die "invalid application"
+if [[ $step != --version ]]; then
+    tag=$6
+    expected=$7
+    fault=$8
+    limit=$9
+    [[ $tag =~ ^[[:alnum:]][[:alnum:]_.+-]*$ ]] || die "invalid release"
+    [[ $limit =~ ^[0-9]+$ ]] || die "invalid timeout"
+    if (( limit == 0 )); then
+        limit=2400
+    fi
+    out="$run/updates/$node/$tag"
 fi
 state="$run/runtime-nodes/$node.env"
-out="$run/updates/$node/$tag"
 down=0
 stopped=
 candidate=
@@ -78,12 +86,19 @@ bind_node() {
         jq -e --arg net "$net" 'keys == [$net]' >/dev/null ||
         die "not on the selected lab network"
     [[ $(inside cat /ukama/nodeid) == "$factory" ]] || die "node ID changed"
-    if [[ -z $port ]]; then
-        port=$(inside awk '$1=="example"{split($2,a,"/");print a[1];exit}' \
-            /etc/services)
-        port=${port:-18888}
+    if [[ $app == example ]]; then
+        port=${ULAB_EXAMPLE_PORT:-}
     fi
-    [[ $port =~ ^[0-9]+$ && $starter =~ ^[0-9]+$ ]] || die "invalid port"
+    if [[ -z $port ]]; then
+        port=$(inside awk -v app="$app" '
+            $1 == app { split($2, a, "/"); print a[1]; exit }
+        ' /etc/services)
+    fi
+    if [[ $app == example && -z $port ]]; then
+        port=18888
+    fi
+    [[ $port =~ ^[0-9]+$ && $starter =~ ^[0-9]+$ ]] ||
+        die "$node $app: missing or invalid port"
 }
 
 get() {
@@ -91,10 +106,32 @@ get() {
 }
 
 snapshot() {
-    get "$starter" status | jq -e '
-        [.spaces[].apps[] | select(.name == "example")] as $apps |
+    get "$starter" status | jq -e --arg app "$app" '
+        [.spaces[].apps[] | select(.name == $app)] as $apps |
         select(($apps | length) == 1 and .starterd.recoveryRequired == false) |
         {starter: .starterd, app: $apps[0]}'
+}
+
+current_version() {
+    local version active
+    local end=$((SECONDS + 30))
+
+    while (( SECONDS < end )); do
+        if active=$(snapshot | jq -er '
+            select(.starter.updateInProgress == false) |
+            .app | select(.state == "running") | .tag | strings
+        ') && version=$(get "$port" version); then
+            if [[ $version == "$active" && $version != latest &&
+                  $version != current &&
+                  $version =~ ^[[:alnum:]][[:alnum:]_.+-]*$ ]]; then
+                printf '%s\n' "$version"
+                return
+            fi
+        fi
+        sleep 1
+    done
+    die "$node $app: cannot confirm running version" \
+        "(tag=${active:-missing}, version=${version:-missing})"
 }
 
 ready() {
@@ -375,6 +412,7 @@ observe() {
 
 bind_node
 case "$step" in
+    --version) current_version ;;
     before) baseline ;;
     after) observe ;;
     *) die "invalid step" ;;

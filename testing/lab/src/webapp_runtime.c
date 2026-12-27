@@ -2,6 +2,7 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 #include "webapp.h"
+#include "update_lab.h"
 #include "runtime.h"
 #include "bff.h"
 #include "sim_factory.h"
@@ -17,7 +18,7 @@
 
 typedef struct {
     const runner_opts_t *opts;
-    const scenario_t *scenario;
+    scenario_t *scenario;
     world_t *world;
     runtime_t runtime;
     webapp_client_t *client;
@@ -226,6 +227,9 @@ static int provision(void *ctx, webapp_client_t *client, webapp_journal_t *journ
                            "network_id", network->bff_id, "tower_id", site->tnode_id, "components", components);
         if (!inputs || create(local, journal, "site", inputs, err)) return ULAB_ERR;
     }
+    if (update_versions(local->scenario, world, &local->runtime, err)) {
+        return ULAB_ERR;
+    }
     return recover(local, journal, err);
 }
 static int runtime_event(void *ctx, const event_spec_t *event, ulab_error_t *err) {
@@ -294,7 +298,7 @@ static int cleanup_resource(void *ctx, const char *kind, const char *id, ulab_er
     else webapp_error(err, "cannot initialize BFF teardown authentication");
     bff_close(&bff); return rc;
 }
-int webapp_run_local(const runner_opts_t *opts, const scenario_t *scenario,
+int webapp_run_local(const runner_opts_t *opts, scenario_t *scenario,
                      world_t *world, report_t *report, const char *run_dir, ulab_error_t *err) {
     local_t local;
     webapp_hooks_t hooks;

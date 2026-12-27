@@ -18,6 +18,8 @@
 #define ULAB_MAX_BUCKETS  16
 #define ULAB_MAX_LIST     32
 
+#define ULAB_CURRENT_VERSION "${ULAB_SOFTWARE_CURRENT_VERSION}"
+
 typedef enum {
     SEL_NONE = 0,
     SEL_ALL,

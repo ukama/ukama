@@ -275,8 +275,17 @@ static int check_node_status_equals(check_ctx_t *ctx,
     return ULAB_OK;
 }
 
-static int software_matches(const bff_software_t *software,
+static int software_matches(const node_t *node,
+                            const bff_software_t *software,
                             const check_spec_t *check) {
+    const char *current = check->current_version;
+
+    if (ulab_streq(current, ULAB_CURRENT_VERSION)) {
+        current = world_app_version(node, check->app);
+        if (!current) {
+            return 0;
+        }
+    }
     if (check->status[0] != '\0') {
         if (ulab_streq(check->status, "terminal")) {
             if (strcasecmp(software->status, "up_to_date") != 0 &&
@@ -287,9 +296,7 @@ static int software_matches(const bff_software_t *software,
             return 0;
         }
     }
-    if (check->current_version[0] != '\0' &&
-        !ulab_streq(software->current_version,
-                    check->current_version)) {
+    if (current[0] && !ulab_streq(software->current_version, current)) {
         return 0;
     }
     if (check->desired_version[0] != '\0' &&
@@ -360,7 +367,7 @@ static int check_software_status(check_ctx_t *ctx,
                 }
                 ok = count > 0;
                 for (j = 0; ok && j < count; j++) {
-                    ok = software_matches(&rows[j], check) &&
+                    ok = software_matches(node, &rows[j], check) &&
                         (!check->required ||
                          software_required_fields(&rows[j]));
                     last = rows[j];
@@ -378,7 +385,7 @@ static int check_software_status(check_ctx_t *ctx,
                     selector_result_free(&nodes);
                     return ULAB_ERR;
                 }
-                ok = found && software_matches(&software, check) &&
+                ok = found && software_matches(node, &software, check) &&
                     (!check->required ||
                      software_required_fields(&software));
                 last = software;
