@@ -20,10 +20,12 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+const packageQueueOrder = "start_date ASC, created_at ASC, id ASC"
+
 var ErrPackageInUse = errors.New("package is currently in use")
 
 type PackageRepo interface {
-	Add(pkg *Package, nestedFunc func(*Package, *gorm.DB) error) error
+	Add(pkg *Package, nestedFunc func(*Package, []Package, *gorm.DB) error) error
 	Get(packageId uuid.UUID) (*Package, error)
 	List(simId, dataPlanId, fromStartDate, toSartDate, fromEndDate, toEndDate string,
 		isCurrentlyInUse, isExpired *bool, count uint32, sort bool) ([]Package, error)
@@ -44,10 +46,25 @@ func NewPackageRepo(db sql.Db) PackageRepo {
 	}
 }
 
-func (p *packageRepo) Add(pkg *Package, nestedFunc func(pkg *Package, tx *gorm.DB) error) error {
+func (p *packageRepo) Add(pkg *Package,
+	nestedFunc func(pkg *Package, queue []Package, tx *gorm.DB) error) error {
 	err := p.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Take(&Sim{}, "id = ?", pkg.SimId).Error
+		if err != nil {
+			return err
+		}
+
+		var queue []Package
+
+		err = tx.Where("sim_id = ?", pkg.SimId).Order(packageQueueOrder).
+			Find(&queue).Error
+		if err != nil {
+			return err
+		}
+
 		if nestedFunc != nil {
-			nestErr := nestedFunc(pkg, tx)
+			nestErr := nestedFunc(pkg, queue, tx)
 			if nestErr != nil {
 				return nestErr
 			}
@@ -115,7 +132,7 @@ func (p *packageRepo) List(simId, dataPlanId, fromStartDate, toStartDate, fromEn
 	}
 
 	if sort {
-		tx = tx.Order("start_date ASC")
+		tx = tx.Order(packageQueueOrder)
 	}
 
 	if count > 0 {

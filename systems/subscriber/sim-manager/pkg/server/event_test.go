@@ -187,10 +187,6 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			Type: ukama.SimTypeUkamaData,
 		}, nil)
 
-		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return([]sims.Package{}, nil)
-
 		packageRepo.On("Add", mock.MatchedBy(func(p *sims.Package) bool {
 			return !p.IsCurrentlyInUse
 		}), mock.Anything).Return(nil)
@@ -446,10 +442,6 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			Id:   simId,
 			Type: ukama.SimTypeUkamaData,
 		}, nil)
-
-		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return([]sims.Package{}, nil)
 
 		packageRepo.On("Add", mock.MatchedBy(func(p *sims.Package) bool {
 			return p.PackageId == packageId && p.SimId == simId

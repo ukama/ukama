@@ -32,85 +32,119 @@ var (
 )
 
 func TestPackageRepo_Add(t *testing.T) {
-	t.Run("AddPackage", func(t *testing.T) {
-		pkg := db.Package{
-			Id:    uuid.NewV4(),
-			SimId: uuid.NewV4(),
-		}
+	const (
+		lockQuery = `^SELECT "id" FROM "sims" WHERE id = \$1 AND ` +
+			`"sims"."deleted_at" IS NULL LIMIT \$2 FOR UPDATE$`
+		queueQuery = `^SELECT \* FROM "packages" WHERE sim_id = \$1 AND ` +
+			`"packages"."deleted_at" IS NULL ` +
+			`ORDER BY start_date ASC, created_at ASC, id ASC$`
+	)
 
-		mock, gdb := prepareDb(t)
+	errNested := errors.New("nested error")
+	firstId, secondId := uuid.NewV4(), uuid.NewV4()
 
-		mock.ExpectBegin()
+	tests := []struct {
+		name      string
+		lockRows  *sqlmock.Rows
+		lockErr   error
+		queueErr  error
+		nestedErr error
+		insertErr error
+		nilNested bool
+		wantErr   error
+		wantQueue []uuid.UUID
+	}{
+		{name: "Added", wantQueue: []uuid.UUID{firstId, secondId}},
+		{name: "AddedWithoutNestedFunc", nilNested: true},
+		{name: "SimNotFound", lockRows: sqlmock.NewRows([]string{"id"}),
+			wantErr: gorm.ErrRecordNotFound},
+		{name: "LockError", lockErr: sql.ErrConnDone, wantErr: sql.ErrConnDone},
+		{name: "QueueError", queueErr: sql.ErrConnDone, wantErr: sql.ErrConnDone},
+		{name: "NestedFuncError", nestedErr: errNested, wantErr: errNested},
+		{name: "InsertError", insertErr: sql.ErrConnDone, wantErr: sql.ErrConnDone},
+	}
 
-		mock.ExpectExec(regexp.QuoteMeta(`INSERT`)).
-			WithArgs(pkg.Id, pkg.SimId, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg()).
-			WillReturnResult(sqlmock.NewResult(1, 1))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pkg := db.Package{Id: uuid.NewV4(), SimId: uuid.NewV4()}
 
-		mock.ExpectCommit()
+			mock, gdb := prepareDb(t)
+			mock.ExpectBegin()
 
-		r := db.NewPackageRepo(&UkamaDbMock{
-			GormDb: gdb,
+			lock := mock.ExpectQuery(lockQuery).WithArgs(pkg.SimId, 1)
+
+			switch {
+			case tt.lockErr != nil:
+				lock.WillReturnError(tt.lockErr)
+			case tt.lockRows != nil:
+				lock.WillReturnRows(tt.lockRows)
+			default:
+				lock.WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(pkg.SimId))
+			}
+
+			if tt.lockErr == nil && tt.lockRows == nil {
+				queue := mock.ExpectQuery(queueQuery).WithArgs(pkg.SimId)
+
+				if tt.queueErr != nil {
+					queue.WillReturnError(tt.queueErr)
+				} else {
+					queue.WillReturnRows(sqlmock.NewRows([]string{"id", "sim_id"}).
+						AddRow(firstId, pkg.SimId).AddRow(secondId, pkg.SimId))
+				}
+			}
+
+			if tt.lockErr == nil && tt.lockRows == nil && tt.queueErr == nil &&
+				tt.nestedErr == nil {
+				insert := mock.ExpectExec(regexp.QuoteMeta(`INSERT`)).
+					WithArgs(pkg.Id, pkg.SimId, sqlmock.AnyArg(), sqlmock.AnyArg(),
+						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+						sqlmock.AnyArg(), sqlmock.AnyArg())
+
+				if tt.insertErr != nil {
+					insert.WillReturnError(tt.insertErr)
+				} else {
+					insert.WillReturnResult(sqlmock.NewResult(1, 1))
+				}
+			}
+
+			if tt.wantErr == nil {
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectRollback()
+			}
+
+			var gotQueue []uuid.UUID
+
+			nested := func(pckg *db.Package, queue []db.Package, tx *gorm.DB) error {
+				for _, q := range queue {
+					gotQueue = append(gotQueue, q.Id)
+				}
+
+				return tt.nestedErr
+			}
+			if tt.nilNested {
+				nested = nil
+			}
+
+			r := db.NewPackageRepo(&UkamaDbMock{GormDb: gdb})
+
+			err := r.Add(&pkg, nested)
+
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.True(t, errors.Is(err, tt.wantErr))
+			}
+
+			if tt.wantQueue != nil {
+				assert.Equal(t, tt.wantQueue, gotQueue)
+			}
+
+			assert.NoError(t, mock.ExpectationsWereMet())
 		})
-
-		// Act
-		err := r.Add(&pkg, nil)
-
-		// Assert
-		assert.NoError(t, err)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-
-	t.Run("AddPackageError", func(t *testing.T) {
-		pkg := db.Package{
-			Id:    uuid.NewV4(),
-			SimId: uuid.NewV4(),
-		}
-
-		mock, gdb := prepareDb(t)
-
-		mock.ExpectBegin()
-
-		mock.ExpectExec(regexp.QuoteMeta(`INSERT`)).
-			WithArgs(pkg.Id, pkg.SimId, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-				sqlmock.AnyArg(), sqlmock.AnyArg()).
-			WillReturnError(sql.ErrNoRows)
-
-		r := db.NewPackageRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		err := r.Add(&pkg, validNestedPackageFunc)
-
-		// Assert
-		assert.Error(t, err)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-
-	t.Run("AddPackageNestedFuncError", func(t *testing.T) {
-		pkg := db.Package{
-			Id:    uuid.NewV4(),
-			SimId: uuid.NewV4(),
-		}
-
-		mock, gdb := prepareDb(t)
-
-		r := db.NewPackageRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		err := r.Add(&pkg, unvalidNestedPackageFunc)
-
-		// Assert
-		assert.Error(t, err)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
+	}
 }
 
 func TestPackageRepo_Get(t *testing.T) {
@@ -209,7 +243,8 @@ func TestPackageRepo_List(t *testing.T) {
 		packageRow := sqlmock.NewRows([]string{"id", "sim_id"}).
 			AddRow(packageId, simId)
 
-		mock.ExpectQuery(`^SELECT.*packages.*`).
+		mock.ExpectQuery(`^SELECT.*packages.*` +
+			`ORDER BY start_date ASC, created_at ASC, id ASC`).
 			WithArgs().
 			WillReturnRows(packageRow)
 
