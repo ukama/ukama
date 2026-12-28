@@ -244,6 +244,64 @@ func TestPostStartHandler(t *testing.T) {
 	})
 }
 
+func TestPostStartWindow(t *testing.T) {
+	const base = `{"type":"AutoUpdate","system":"node","resource_keys":["node:a"],` +
+		`"requested_by":"update-manager"`
+
+	post := func(body string) (*fakeManager, *httptest.ResponseRecorder) {
+		op := sampleProtoOperation()
+		op.Window = &pb.Window{
+			StartsAt: timestamppb.New(time.Date(2026, 12, 25, 20, 0, 0, 0, time.UTC)),
+			EndsAt:   timestamppb.New(time.Date(2026, 12, 25, 23, 0, 0, 0, time.UTC)),
+		}
+		if !strings.Contains(body, "window") {
+			op.Window = nil
+		}
+		mgr := &fakeManager{startResp: &pb.StartOperationResponse{
+			Operations: []*pb.Operation{op},
+		}}
+		serverConf := rest.DefaultHTTPConfig()
+		r := NewRouter(&Clients{Manager: mgr}, &RouterConfig{
+			serverConf: &serverConf,
+			auth:       &config.Auth{BypassAuthMode: true},
+		}, nil)
+
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/operations",
+			strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.f.Engine().ServeHTTP(w, req)
+		return mgr, w
+	}
+
+	t.Run("PassedThrough", func(t *testing.T) {
+		mgr, w := post(base + `,"window":{"starts_at":"2026-12-26T01:00:00+05:00",` +
+			`"ends_at":"2026-12-26T04:00:00+05:00"}}`)
+
+		assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		sent := mgr.lastStartReq.Window
+		assert.Equal(t, "2026-12-25T20:00:00Z", sent.StartsAt.AsTime().Format(time.RFC3339))
+		assert.Equal(t, "2026-12-25T23:00:00Z", sent.EndsAt.AsTime().Format(time.RFC3339))
+		assert.Contains(t, w.Body.String(),
+			`"window":{"starts_at":"2026-12-25T20:00:00Z","ends_at":"2026-12-25T23:00:00Z"}`)
+	})
+
+	t.Run("AbsentWhenNotSent", func(t *testing.T) {
+		mgr, w := post(base + `,"lease_seconds":60}`)
+
+		assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.Nil(t, mgr.lastStartReq.Window)
+		assert.NotContains(t, w.Body.String(), "window")
+	})
+
+	t.Run("MissingEndIsBadRequest", func(t *testing.T) {
+		mgr, w := post(base + `,"window":{"starts_at":"2026-12-26T01:00:00+05:00"}}`)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		assert.Nil(t, mgr.lastStartReq)
+	})
+}
+
 func TestGetOperationHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	req := &GetOperationRequest{Id: "8e13fa4b-a8a7-40aa-8c61-2891cd16dc7f"}

@@ -10,6 +10,11 @@ package rest
 
 import "time"
 
+type Window struct {
+	StartsAt time.Time `json:"starts_at" validate:"required" example:"2026-12-26T01:00:00+05:00"`
+	EndsAt   time.Time `json:"ends_at" validate:"required" example:"2026-12-26T04:00:00+05:00"`
+}
+
 type StartOperationRequest struct {
 	Type           string   `json:"type" validate:"required" example:"RestartNode"`
 	System         string   `json:"system" validate:"required" example:"node"`
@@ -18,6 +23,7 @@ type StartOperationRequest struct {
 	RequestedBy    string   `json:"requested_by" validate:"required" example:"controller"`
 	IdempotencyKey string   `json:"idempotency_key"`
 	LeaseSeconds   uint32   `json:"lease_seconds"`
+	Window         *Window  `json:"window,omitempty"`
 }
 
 type GetOperationRequest struct {
@@ -78,6 +84,7 @@ type Operation struct {
 	IdempotencyKey string     `json:"idempotency_key"`
 	ResourceKey    string     `json:"resource_key"`
 	LeaseExpiresAt *time.Time `json:"lease_expires_at"`
+	Window         *Window    `json:"window,omitempty"`
 	Error          string     `json:"error"`
 	StartedAt      *time.Time `json:"started_at"`
 	TerminalAt     *time.Time `json:"terminal_at"`

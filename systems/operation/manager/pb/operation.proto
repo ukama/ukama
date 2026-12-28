@@ -33,6 +33,11 @@ enum OperationStatus {
     CANCELLED = 5;
 }
 
+message Window {
+    google.protobuf.Timestamp startsAt = 1;
+    google.protobuf.Timestamp endsAt = 2;
+}
+
 message Operation {
     string id = 1;
     string type = 2;
@@ -48,6 +53,7 @@ message Operation {
     google.protobuf.Timestamp terminalAt = 12;
     google.protobuf.Timestamp createdAt = 13;
     string groupId = 14;
+    Window window = 15;
 }
 
 message StartOperationRequest {
@@ -60,6 +66,7 @@ message StartOperationRequest {
     uint32 leaseSeconds = 6;
     repeated string resourceKeys = 7;
     repeated string mustBeFree = 8;
+    Window window = 9;
 }
 
 message StartOperationResponse {

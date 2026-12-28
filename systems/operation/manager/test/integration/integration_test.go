@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ukama/ukama/systems/common/uuid"
 
@@ -349,6 +350,40 @@ func TestStartLease(t *testing.T) {
 
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	})
+}
+
+func TestStartWindow(t *testing.T) {
+	c := newClient(t)
+	ctx := newContext(t)
+
+	starts := time.Now().UTC().Add(-time.Minute)
+	ends := starts.Add(3 * time.Hour)
+	req := &pb.StartOperationRequest{
+		Type:           "IntegrationTest",
+		System:         "operation",
+		ResourceKeys:   []string{"test:integration:" + uuid.NewV4().String()},
+		RequestedBy:    actor,
+		IdempotencyKey: uuid.NewV4().String(),
+		Window: &pb.Window{
+			StartsAt: timestamppb.New(starts), EndsAt: timestamppb.New(ends),
+		},
+	}
+
+	resp, err := c.StartOperation(ctx, req)
+	assert.NoError(t, err)
+	op := resp.Operations[0]
+	assert.Equal(t, ends.Truncate(time.Microsecond), op.LeaseExpiresAt.AsTime())
+	assert.Equal(t, starts.Truncate(time.Microsecond), op.Window.StartsAt.AsTime())
+
+	replayed, err := c.StartOperation(ctx, req)
+	assert.NoError(t, err)
+	assert.Equal(t, op.Id, replayed.GetOperations()[0].GetId())
+
+	_, err = c.ForceUnlock(ctx, &pb.ForceUnlockRequest{
+		Id: op.Id, Actor: actor, Reason: reason,
+	})
+	assert.NoError(t, err)
+	assertLockFree(t, ctx, c, op)
 }
 
 func TestStartConflict(t *testing.T) {

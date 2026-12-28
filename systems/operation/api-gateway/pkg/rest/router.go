@@ -128,7 +128,7 @@ func (r *Router) init(f func(*gin.Context, string) error) {
 	auth.Use()
 	{
 		ops := auth.Group("/operations", "Operations", "Lock + operation lifecycle")
-		ops.POST("", formatDoc("Start operations", "Locks every resource_keys entry and creates one pending operation per key, in one transaction, provided no must_be_free key is held by an active operation. Returns 409 if any key is busy."), tonic.Handler(r.postStartHandler, http.StatusCreated))
+		ops.POST("", formatDoc("Start operations", "Locks every resource_keys entry and creates one pending operation per key, in one transaction, provided no must_be_free key is held by an active operation. The lock lasts lease_seconds, or until window.ends_at when a window is given; the two cannot be combined. Returns 409 if any key is busy."), tonic.Handler(r.postStartHandler, http.StatusCreated))
 		ops.GET("", formatDoc("Get operation by resource", "Returns explicit lock state for resource_key. When free: locked=false and operation=null. When locked: locked=true and operation is populated."), tonic.Handler(r.getByResourceHandler, http.StatusOK))
 		ops.GET("/:id", formatDoc("Get operation by id", "Returns the current state of an operation."), tonic.Handler(r.getOperationHandler, http.StatusOK))
 		ops.PATCH("/:id", formatDoc("Change operation status",
@@ -156,6 +156,7 @@ func (r *Router) postStartHandler(c *gin.Context, req *StartOperationRequest) (*
 		RequestedBy:    req.RequestedBy,
 		IdempotencyKey: req.IdempotencyKey,
 		LeaseSeconds:   req.LeaseSeconds,
+		Window:         windowToProto(req.Window),
 	})
 	if err != nil {
 		return nil, err
@@ -270,11 +271,29 @@ func operationFromProto(op *pb.Operation) *Operation {
 		IdempotencyKey: op.IdempotencyKey,
 		ResourceKey:    op.ResourceKey,
 		LeaseExpiresAt: timestampAsTime(op.LeaseExpiresAt),
+		Window:         windowFromProto(op.Window),
 		Error:          op.Error,
 		StartedAt:      timestampAsTime(op.StartedAt),
 		TerminalAt:     timestampAsTime(op.TerminalAt),
 		CreatedAt:      timestampAsTime(op.CreatedAt),
 	}
+}
+
+func windowToProto(w *Window) *pb.Window {
+	if w == nil {
+		return nil
+	}
+	return &pb.Window{
+		StartsAt: timestamppb.New(w.StartsAt),
+		EndsAt:   timestamppb.New(w.EndsAt),
+	}
+}
+
+func windowFromProto(w *pb.Window) *Window {
+	if w == nil {
+		return nil
+	}
+	return &Window{StartsAt: w.StartsAt.AsTime(), EndsAt: w.EndsAt.AsTime()}
 }
 
 func timestampAsTime(ts *timestamppb.Timestamp) *time.Time {
