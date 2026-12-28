@@ -283,6 +283,48 @@ func TestSimRepo_AddWithSubscriberLimit(t *testing.T) {
 	})
 }
 
+func TestSimRepo_CountHeldSims(t *testing.T) {
+	countQuery := `^SELECT count\(\*\) FROM "sims" WHERE \(subscriber_id = \$1 AND ` +
+		`status <> \$2\) AND "sims"."deleted_at" IS NULL`
+
+	tests := []struct {
+		name     string
+		held     int
+		countErr error
+	}{
+		{name: "HeldSimsCounted", held: 2},
+		{name: "NoHeldSim"},
+		{name: "CountError", countErr: errors.New("count failure")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			subscriberId := uuid.NewV4()
+			mock, gdb := prepareDb(t)
+
+			query := mock.ExpectQuery(countQuery).
+				WithArgs(subscriberId.String(), ukama.SimStatusTerminated)
+			if tt.countErr != nil {
+				query.WillReturnError(tt.countErr)
+			} else {
+				query.WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tt.held))
+			}
+
+			held, err := db.NewSimRepo(&UkamaDbMock{GormDb: gdb}).
+				CountHeldSims(subscriberId)
+
+			if tt.countErr != nil {
+				assert.True(t, errors.Is(err, tt.countErr))
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, int64(tt.held), held)
+			}
+
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func TestSimRepo_Get(t *testing.T) {
 	t.Run("SimFound", func(t *testing.T) {
 		var (
@@ -441,64 +483,6 @@ func TestSimRepo_List(t *testing.T) {
 		// Assert
 		assert.Error(t, err)
 		assert.Nil(t, list)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-}
-
-func TestSimRepo_GetByIccid(t *testing.T) {
-	t.Run("IccidFound", func(t *testing.T) {
-		var (
-			simId     = uuid.NewV4()
-			netId     = uuid.NewV4()
-			subId     = uuid.NewV4()
-			packageId = uuid.NewV4()
-		)
-
-		mock, gdb := prepareDb(t)
-		simRow := sqlmock.NewRows([]string{"id", "network_id", "subscriber_id", "iccid"}).
-			AddRow(simId, netId, subId, testIccid)
-		packageRow := sqlmock.NewRows([]string{"id", "sim_id"}).
-			AddRow(packageId, simId)
-
-		mock.ExpectQuery(`^SELECT.*sims.*`).
-			WithArgs(testIccid, 1).
-			WillReturnRows(simRow)
-
-		mock.ExpectQuery(`^SELECT.*packages.*`).
-			WithArgs(simId).
-			WillReturnRows(packageRow)
-
-		r := db.NewSimRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		sim, err := r.GetByIccid(testIccid)
-
-		// Assert
-		assert.NoError(t, err)
-		assert.NotNil(t, sim)
-		assert.Equal(t, testIccid, sim.Iccid)
-		assert.NoError(t, mock.ExpectationsWereMet())
-	})
-
-	t.Run("IccidNotFound", func(t *testing.T) {
-		mock, gdb := prepareDb(t)
-
-		mock.ExpectQuery(`^SELECT.*sims.*`).
-			WithArgs(testIccid, 1).
-			WillReturnError(sql.ErrNoRows)
-
-		r := db.NewSimRepo(&UkamaDbMock{
-			GormDb: gdb,
-		})
-
-		// Act
-		sim, err := r.GetByIccid(testIccid)
-
-		// Assert
-		assert.Error(t, err)
-		assert.Nil(t, sim)
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 }

@@ -53,6 +53,8 @@ const (
 	PackageQueueGap      = time.Minute
 	eventPublishErrorMsg = "Failed to publish message %+v with key %+v. Errors %v"
 	emailDateFormat      = "January 2, 2006"
+	packageStateExpired  = "expired"
+	packageStateDrained  = "drained"
 
 	// Payment metadata keys. metadataSimKey ties a payment to a SIM;
 	// metadataProvisionedKey marks a payment whose package was already added by
@@ -173,21 +175,13 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 		return nil, err
 	}
 
-	subscriberSims, err := s.simRepo.List("", "", subscriberId.String(), "", ukama.SimTypeUnknown,
-		ukama.SimStatusUnknown, 0, false, 0, false)
+	// A sim with service off still holds its slot; only termination frees it.
+	heldSims, err := s.simRepo.CountHeldSims(subscriberId)
 	if err != nil {
 		return nil, grpc.SqlErrorToGrpc(err, "sims")
 	}
 
-	// A sim with service off still holds its slot; only termination frees it.
-	var heldSims uint32
-	for _, subscriberSim := range subscriberSims {
-		if subscriberSim.Status != ukama.SimStatusTerminated {
-			heldSims++
-		}
-	}
-
-	if heldSims >= s.maxSimsPerSubscriber {
+	if heldSims >= int64(s.maxSimsPerSubscriber) {
 		return nil, subscriberSimLimitError(s.maxSimsPerSubscriber)
 	}
 
@@ -318,12 +312,8 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 			"without recording a payment sale", sim.Id.String(), packageId.String())
 	}
 
-	err = pushTotalSimsCountMetric(sim.NetworkId.String(), s.simRepo, s.orgId, s.metricsPusher)
-	if err != nil {
-		log.Errorf("Error while pushing metrics on sim allocation operation: %s", err.Error())
-	}
-
-	err = pushInactiveSimsCountMetric(sim.NetworkId.String(), s.simRepo, s.orgId, s.metricsPusher)
+	err = pushNetworkSimsCountMetrics(sim.NetworkId.String(), s.simRepo, s.orgId,
+		s.metricsPusher)
 	if err != nil {
 		log.Errorf("Error while pushing metrics on sim allocation operation: %s", err.Error())
 	}
@@ -379,10 +369,9 @@ func (s *SimManagerServer) GetSim(ctx context.Context, req *pb.SimRequest) (*pb.
 		return nil, err
 	}
 
-	simAgent, ok := s.agentFactory.GetAgentAdapter(sim.Type)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"invalid sim type: %q for sim Id: %q", sim.Type, req.SimId)
+	simAgent, err := simAgentFor(sim, s.agentFactory)
+	if err != nil {
+		return nil, err
 	}
 
 	log.Infof("Getting sim %s active record info from remote agent, if any...", sim.Iccid)
@@ -751,22 +740,9 @@ func (s *SimManagerServer) GetPackagesForSim(ctx context.Context, req *pb.GetPac
 func (s *SimManagerServer) RemovePackageForSim(ctx context.Context, req *pb.PackageRequest) (*pb.PackageResponse, error) {
 	log.Infof("Removing package %v for sim: %v", req.GetPackageId(), req.GetSimId())
 
-	packageId, err := uuid.FromString(req.GetPackageId())
+	pckg, err := getPackageOfSim(req.GetSimId(), req.GetPackageId(), s.packageRepo)
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"invalid format of package uuid. Error %s", err.Error())
-	}
-
-	pckg, err := s.packageRepo.Get(packageId)
-	if err != nil {
-		return nil, grpc.SqlErrorToGrpc(err, "package")
-	}
-
-	if pckg.SimId.String() != req.GetSimId() {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"simId packageId mismatch: package %s does not belong to the provided sim %s",
-			req.GetPackageId(), req.GetSimId())
-
+		return nil, err
 	}
 
 	sim, err := getSim(req.SimId, s.simRepo)
@@ -774,7 +750,7 @@ func (s *SimManagerServer) RemovePackageForSim(ctx context.Context, req *pb.Pack
 		return nil, err
 	}
 
-	err = s.packageRepo.Delete(packageId, nil)
+	err = s.packageRepo.Delete(pckg.Id, nil)
 	if errors.Is(err, sims.ErrPackageInUse) {
 		return nil, status.Errorf(codes.FailedPrecondition,
 			"cannot remove package (%s) from sim: %v", pckg.Id, err)
@@ -791,7 +767,7 @@ func (s *SimManagerServer) RemovePackageForSim(ctx context.Context, req *pb.Pack
 		Iccid:        sim.Iccid,
 		Imsi:         sim.Imsi,
 		NetworkId:    sim.NetworkId.String(),
-		PackageId:    packageId.String(),
+		PackageId:    pckg.Id.String(),
 	}
 
 	err = publishEventMessage(route, evtMsg, s.msgbus)
@@ -872,10 +848,9 @@ func (s *SimManagerServer) setSimServiceOffForAgent(ctx context.Context, reqSimI
 			"sim service state: %s is invalid for turning off", sim.Status)
 	}
 
-	simAgent, ok := s.agentFactory.GetAgentAdapter(sim.Type)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"invalid sim type: %q for sim Id: %q while turning service off", sim.Type, reqSimId)
+	simAgent, err := simAgentFor(sim, s.agentFactory)
+	if err != nil {
+		return nil, err
 	}
 
 	agentRequest := client.AgentRequestData{
@@ -911,15 +886,19 @@ func setSimServiceOffReason(sim *sims.Sim, reason sims.ServiceOffReason,
 	err := simRepo.UpdateWithStatusGuard(simUpdates, ukama.SimStatusServiceOff,
 		sim.ServiceOffReason)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return status.Errorf(codes.FailedPrecondition,
-				"sim %s service status was already changed by another request", sim.Id)
-		}
-
-		return grpc.SqlErrorToGrpc(err, "sim")
+		return simStatusUpdateError(err, sim.Id)
 	}
 
 	return nil
+}
+
+func simStatusUpdateError(err error, simId uuid.UUID) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return status.Errorf(codes.FailedPrecondition,
+			"sim %s service status was already changed by another request", simId)
+	}
+
+	return grpc.SqlErrorToGrpc(err, "sim")
 }
 
 func resumeSimIfPackageInUse(simId string, simRepo sims.SimRepo, orgId string,
@@ -948,6 +927,39 @@ func resumeSimIfPackageInUse(simId string, simRepo sims.SimRepo, orgId string,
 	}
 
 	return err
+}
+
+func simAgentFor(sim *sims.Sim,
+	agentFactory adapters.AgentFactory) (adapters.AgentAdapter, error) {
+	simAgent, ok := agentFactory.GetAgentAdapter(sim.Type)
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"invalid sim type: %q for sim Id: %q", sim.Type, sim.Id)
+	}
+
+	return simAgent, nil
+}
+
+func getPackageOfSim(simId, packageId string,
+	packageRepo sims.PackageRepo) (*sims.Package, error) {
+	parsedPackageId, err := uuid.FromString(packageId)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"invalid format of package uuid. Error %s", err.Error())
+	}
+
+	pckg, err := packageRepo.Get(parsedPackageId)
+	if err != nil {
+		return nil, grpc.SqlErrorToGrpc(err, "package")
+	}
+
+	if pckg.SimId.String() != simId {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"simId packageId mismatch: package %s does not belong to the provided sim %s",
+			packageId, simId)
+	}
+
+	return pckg, nil
 }
 
 func getSim(simId string, simRepo sims.SimRepo) (*sims.Sim, error) {
@@ -993,20 +1005,11 @@ func setSimServiceOn(sim *sims.Sim, simRepo sims.SimRepo, orgId string, metricsP
 			return fmt.Errorf("cannot turn service on for sim %s: %w", sim.Id, err)
 		}
 
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return status.Errorf(codes.FailedPrecondition,
-				"sim %s service status was already changed by another request", sim.Id)
-		}
-
-		return grpc.SqlErrorToGrpc(err, "sim")
+		return simStatusUpdateError(err, sim.Id)
 	}
 
-	err = pushActiveSimsCountMetric(sim.NetworkId.String(), simRepo, orgId, metricsPusher)
-	if err != nil {
-		log.Errorf("Error while pushing metrics on sim service-on operation: %s", err.Error())
-	}
-
-	err = pushInactiveSimsCountMetric(sim.NetworkId.String(), simRepo, orgId, metricsPusher)
+	err = pushNetworkSimsCountMetrics(sim.NetworkId.String(), simRepo, orgId,
+		metricsPusher)
 	if err != nil {
 		log.Errorf("Error while pushing metrics on sim service-on operation: %s", err.Error())
 	}
@@ -1056,20 +1059,11 @@ func setSimServiceOff(sim *sims.Sim, reason sims.ServiceOffReason, simRepo sims.
 	// Guards against concurent status updates.
 	err := simRepo.UpdateWithStatusGuard(simUpdates, sim.Status, sim.ServiceOffReason)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return status.Errorf(codes.FailedPrecondition,
-				"sim %s service status was already changed by another request", sim.Id)
-		}
-
-		return grpc.SqlErrorToGrpc(err, "sim")
+		return simStatusUpdateError(err, sim.Id)
 	}
 
-	err = pushInactiveSimsCountMetric(sim.NetworkId.String(), simRepo, orgId, metricsPusher)
-	if err != nil {
-		log.Errorf("Error while pushing metrics on sim service-off operation: %s", err.Error())
-	}
-
-	err = pushActiveSimsCountMetric(sim.NetworkId.String(), simRepo, orgId, metricsPusher)
+	err = pushNetworkSimsCountMetrics(sim.NetworkId.String(), simRepo, orgId,
+		metricsPusher)
 	if err != nil {
 		log.Errorf("Error while pushing metrics on sim service-off operation: %s", err.Error())
 	}
@@ -1304,21 +1298,9 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string, s
 			sim.Package.Id)
 	}
 
-	packageId, err := uuid.FromString(reqPackageId)
+	pkg, err := getPackageOfSim(reqSimId, reqPackageId, packageRepo)
 	if err != nil {
-		return status.Errorf(codes.InvalidArgument,
-			"invalid format of package uuid. Error %s", err.Error())
-	}
-
-	pkg, err := packageRepo.Get(packageId)
-	if err != nil {
-		return grpc.SqlErrorToGrpc(err, "package")
-	}
-
-	if pkg.SimId.String() != reqSimId {
-		return status.Errorf(codes.InvalidArgument,
-			"simId packageId mismatch: package %s does not belong to the provided sim %s",
-			reqPackageId, reqSimId)
+		return err
 	}
 
 	if pkg.IsExpired {
@@ -1338,10 +1320,9 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string, s
 	}
 
 	// Update package on Ukama Agent
-	simAgent, ok := agentFactory.GetAgentAdapter(sim.Type)
-	if !ok {
-		return status.Errorf(codes.InvalidArgument,
-			"invalid sim type: %q for sim Id: %q", sim.Type, sim.Id)
+	simAgent, err := simAgentFor(sim, agentFactory)
+	if err != nil {
+		return err
 	}
 
 	startDate := time.Now().UTC()
@@ -1455,37 +1436,36 @@ func setNextQueuedPackageInUseIfIdle(ctx context.Context, simId string, simRepo 
 	return setSimServiceOff(sim, sims.ServiceOffReasonNoPackage, simRepo, orgId, metricsPusher, msgbus, baseRoutingKey)
 }
 
-func markPackageExpiredForSim(reqSimId, reqPackageId string, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
+func endPackageForSim(reqSimId, reqPackageId string, reason ukama.PolicyViolationReason,
+	usedData uint64, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
 	msgbus mb.MsgBusServiceClient, baseRoutingKey msgbus.RoutingKeyBuilder) error {
-	log.Infof("Marking package %v as expired for sim: %v", reqPackageId, reqSimId)
+	expired := reason == ukama.PolicyViolationReasonPackageExpired
 
-	packageId, err := uuid.FromString(reqPackageId)
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument,
-			"invalid format of package uuid. Error %s", err.Error())
+	state := packageStateDrained
+	if expired {
+		state = packageStateExpired
 	}
 
-	pckg, err := packageRepo.Get(packageId)
-	if err != nil {
-		return grpc.SqlErrorToGrpc(err, "package")
-	}
+	log.Infof("Marking package %v as %s for sim: %v", reqPackageId, state, reqSimId)
 
-	if pckg.SimId.String() != reqSimId {
-		return status.Errorf(codes.InvalidArgument,
-			"simId packageId mismatch: package %s does not belong to the provided sim %s",
-			reqPackageId, reqSimId)
+	pckg, err := getPackageOfSim(reqSimId, reqPackageId, packageRepo)
+	if err != nil {
+		return err
 	}
 
 	if !pckg.IsCurrentlyInUse {
-		log.Warnf("cannot mark not in-use package (%s) as expired. Skipping operation.", pckg.Id)
+		log.Warnf("cannot mark not in-use package (%s) as %s. Skipping operation.",
+			pckg.Id, state)
 
 		return status.Errorf(codes.FailedPrecondition,
-			"cannot mark not in-use package (%s) as expired. Skipping operation.", pckg.Id)
+			"cannot mark not in-use package (%s) as %s. Skipping operation.", pckg.Id,
+			state)
 	}
 
-	if pckg.IsExpired {
+	if expired && pckg.IsExpired ||
+		!expired && pckg.UsedDataAtExpiry >= pckg.InitialData {
 		return status.Errorf(codes.FailedPrecondition,
-			"package (%s) has already been marked as expired", pckg.Id)
+			"package (%s) has already been marked as %s", pckg.Id, state)
 	}
 
 	sim, err := getSim(reqSimId, simRepo)
@@ -1493,98 +1473,28 @@ func markPackageExpiredForSim(reqSimId, reqPackageId string, simRepo sims.SimRep
 		return err
 	}
 
-	packageToExpire := &sims.Package{
+	packageToEnd := &sims.Package{
 		IsCurrentlyInUse: false,
-		IsExpired:        true,
+		IsExpired:        expired,
+		UsedDataAtExpiry: usedData,
 	}
 
-	err = packageRepo.Update([]uuid.UUID{pckg.Id}, packageToExpire, func(pckg *sims.Package, tx *gorm.DB) error {
-		packageToExpire.EndDate = time.Now().UTC()
+	err = packageRepo.Update([]uuid.UUID{pckg.Id}, packageToEnd,
+		func(pckg *sims.Package, tx *gorm.DB) error {
+			packageToEnd.EndDate = time.Now().UTC()
 
-		return nil
-	})
-
+			return nil
+		})
 	if err != nil {
 		return status.Errorf(codes.Internal,
-			"failed to mark package as expired. Error %s", err.Error())
+			"failed to mark package as %s. Error %s", state, err.Error())
 	}
 
 	route := baseRoutingKey.SetAction("expirepackage").SetObject("sim").MustBuild()
 	evtMsg := &epb.EventSimPackageExpire{
 		Id:              sim.Id.String(),
 		StartDate:       pckg.StartDate.String(),
-		EndDate:         packageToExpire.EndDate.String(),
-		DefaultDuration: pckg.DefaultDuration,
-		PackageId:       pckg.Id.String(),
-		DataPlanId:      pckg.PackageId.String(),
-	}
-
-	err = publishEventMessage(route, evtMsg, msgbus)
-	if err != nil {
-		log.Errorf(eventPublishErrorMsg, evtMsg, route, err)
-	}
-
-	return nil
-}
-
-func markPackageDrainedForSim(reqSimId, reqPackageId string, totalDataUsed uint64, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
-	msgbus mb.MsgBusServiceClient, baseRoutingKey msgbus.RoutingKeyBuilder) error {
-	log.Infof("Marking package %v as drained for sim: %v", reqPackageId, reqSimId)
-
-	packageId, err := uuid.FromString(reqPackageId)
-	if err != nil {
-		return status.Errorf(codes.InvalidArgument,
-			"invalid format of package uuid. Error %s", err.Error())
-	}
-
-	pckg, err := packageRepo.Get(packageId)
-	if err != nil {
-		return grpc.SqlErrorToGrpc(err, "package")
-	}
-
-	if pckg.SimId.String() != reqSimId {
-		return status.Errorf(codes.InvalidArgument,
-			"simId packageId mismatch: package %s does not belong to the provided sim %s",
-			reqPackageId, reqSimId)
-	}
-
-	if !pckg.IsCurrentlyInUse {
-		log.Warnf("cannot mark not in-use package (%s) as drained. Skipping operation.", pckg.Id)
-
-		return status.Errorf(codes.FailedPrecondition,
-			"cannot mark not in-use package (%s) as drained. Skipping operation.", pckg.Id)
-	}
-
-	if pckg.UsedDataAtExpiry >= pckg.InitialData {
-		return status.Errorf(codes.FailedPrecondition,
-			"package (%s) has already been marked as drained", pckg.Id)
-	}
-
-	sim, err := getSim(reqSimId, simRepo)
-	if err != nil {
-		return err
-	}
-
-	packageToDrain := &sims.Package{
-		IsCurrentlyInUse: false,
-		UsedDataAtExpiry: totalDataUsed,
-	}
-
-	err = packageRepo.Update([]uuid.UUID{pckg.Id}, packageToDrain, func(pckg *sims.Package, tx *gorm.DB) error {
-		packageToDrain.EndDate = time.Now().UTC()
-
-		return nil
-	})
-	if err != nil {
-		return status.Errorf(codes.Internal,
-			"failed to mark package as drained. Error %s", err.Error())
-	}
-
-	route := baseRoutingKey.SetAction("expirepackage").SetObject("sim").MustBuild()
-	evtMsg := &epb.EventSimPackageExpire{
-		Id:              sim.Id.String(),
-		StartDate:       pckg.StartDate.String(),
-		EndDate:         packageToDrain.EndDate.String(),
+		EndDate:         packageToEnd.EndDate.String(),
 		DefaultDuration: pckg.DefaultDuration,
 		PackageId:       pckg.Id.String(),
 		DataPlanId:      pckg.PackageId.String(),
@@ -1674,12 +1584,16 @@ func (s *SimManagerServer) PushSimMetrics() {
 		return
 	}
 
+	pushSimsCountMetrics(allSims, s.orgId, s.metricsPusher)
+}
+
+func pushSimsCountMetrics(simList []sims.Sim, orgId string, metricsPusher MetricsPusher) {
 	type simCounts struct {
 		total, active, inactive, terminated int
 	}
 
 	counts := map[string]*simCounts{}
-	for _, sim := range allSims {
+	for _, sim := range simList {
 		networkId := sim.NetworkId.String()
 
 		c, ok := counts[networkId]
@@ -1707,16 +1621,16 @@ func (s *SimManagerServer) PushSimMetrics() {
 	configs := make([]pmetric.MetricConfig, 0, 4*len(counts))
 	for networkId, c := range counts {
 		configs = append(configs,
-			simCountMetric(pkg.NumberOfSims, c.total, networkId, s.orgId),
-			simCountMetric(pkg.ActiveCount, c.active, networkId, s.orgId),
-			simCountMetric(pkg.InactiveCount, c.inactive, networkId, s.orgId),
-			simCountMetric(pkg.TerminatedCount, c.terminated, networkId, s.orgId))
+			simCountMetric(pkg.NumberOfSims, c.total, networkId, orgId),
+			simCountMetric(pkg.ActiveCount, c.active, networkId, orgId),
+			simCountMetric(pkg.InactiveCount, c.inactive, networkId, orgId),
+			simCountMetric(pkg.TerminatedCount, c.terminated, networkId, orgId))
 	}
 
 	log.Infof("Pushing sim count metrics of %d networks to push gateway host: %s",
-		len(counts), s.metricsPusher.GetPushMetricsHost())
+		len(counts), metricsPusher.GetPushMetricsHost())
 
-	s.metricsPusher.PushMetrics(configs, pkg.SystemName)
+	metricsPusher.PushMetrics(configs, pkg.SystemName)
 }
 
 func simCountMetric(name string, value int, networkId, orgId string) pmetric.MetricConfig {
@@ -1728,94 +1642,16 @@ func simCountMetric(name string, value int, networkId, orgId string) pmetric.Met
 	}
 }
 
-func pushTotalSimsCountMetric(networkId string, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher) error {
-	log.Infof("Collecting and pushing total sims count metric to push gateway host: %s", metricsPusher.GetPushMetricsHost())
-
-	sims, err := simRepo.List("", "", "", networkId, ukama.SimTypeUnknown, ukama.SimStatusUnknown, 0, false, 0, false)
+func pushNetworkSimsCountMetrics(networkId string, simRepo sims.SimRepo, orgId string,
+	metricsPusher MetricsPusher) error {
+	networkSims, err := simRepo.List("", "", "", networkId, ukama.SimTypeUnknown,
+		ukama.SimStatusUnknown, 0, false, 0, false)
 	if err != nil {
-		log.Errorf("Error while collecting total sims count metric for network: %s. Error: %v",
-			networkId, err)
-
-		return fmt.Errorf("error while collecting total sims count metric for network: %s. Error: %w",
-			networkId, grpc.SqlErrorToGrpc(err, "sims"))
+		return fmt.Errorf("error while collecting sims count metrics for network: %s. "+
+			"Error: %w", networkId, grpc.SqlErrorToGrpc(err, "sims"))
 	}
 
-	err = metricsPusher.CollectAndPushSimMetrics(pkg.SimMetric, pkg.NumberOfSims,
-		float64(len(sims)), map[string]string{"network": networkId, "org": orgId}, pkg.SystemName)
-	if err != nil {
-		log.Errorf("Error while pushing total sims count metric to push gateway: %s", err.Error())
-
-		return fmt.Errorf("error while pushing total sims count metric to push gateway: %w", err)
-	}
-
-	return nil
-}
-
-func pushActiveSimsCountMetric(networkId string, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher) error {
-	log.Infof("Collecting and pushing active sims count metric to push gateway host: %s", metricsPusher.GetPushMetricsHost())
-
-	sims, err := simRepo.List("", "", "", networkId, ukama.SimTypeUnknown, ukama.SimStatusServiceOn, 0, false, 0, false)
-	if err != nil {
-		log.Errorf("Error while collecting active sims count metric for network: %s. Error: %v",
-			networkId, err)
-
-		return fmt.Errorf("error while collecting active sims count metric for network: %s. Error: %w",
-			networkId, grpc.SqlErrorToGrpc(err, "sims"))
-	}
-
-	err = metricsPusher.CollectAndPushSimMetrics(pkg.SimMetric, pkg.ActiveCount,
-		float64(len(sims)), map[string]string{"network": networkId, "org": orgId}, pkg.SystemName)
-	if err != nil {
-		log.Errorf("Error while active sims count metric to push gateway: %s", err.Error())
-
-		return fmt.Errorf("error while pushing active sims count metric to push gateway: %w", err)
-	}
-
-	return nil
-}
-
-func pushInactiveSimsCountMetric(networkId string, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher) error {
-	log.Infof("Collecting and pushing inactive sims count metric to push gateway host: %s", metricsPusher.GetPushMetricsHost())
-
-	sims, err := simRepo.List("", "", "", networkId, ukama.SimTypeUnknown, ukama.SimStatusServiceOff, 0, false, 0, false)
-	if err != nil {
-		log.Errorf("Error while collecting inactive sims count metric for network: %s. Error: %v",
-			networkId, err)
-
-		return fmt.Errorf("error while collecting inactive sims count metric for network: %s. Error: %w",
-			networkId, grpc.SqlErrorToGrpc(err, "sims"))
-	}
-
-	err = metricsPusher.CollectAndPushSimMetrics(pkg.SimMetric, pkg.InactiveCount,
-		float64(len(sims)), map[string]string{"network": networkId, "org": orgId}, pkg.SystemName)
-	if err != nil {
-		log.Errorf("Error while pushing inactive sims count metric to push gateway: %s", err.Error())
-
-		return fmt.Errorf("error while pushing inactive sims count metric to push gateway: %w", err)
-	}
-
-	return nil
-}
-
-func pushTerminatedSimsCountMetric(networkId string, simRepo sims.SimRepo, orgId string, metricsPusher MetricsPusher) error {
-	log.Infof("Collecting and pushing terminated sims count metric to push gateway host: %s", metricsPusher.GetPushMetricsHost())
-
-	sims, err := simRepo.List("", "", "", networkId, ukama.SimTypeUnknown, ukama.SimStatusTerminated, 0, false, 0, false)
-	if err != nil {
-		log.Errorf("Error while collecting terminated sims count metric for network: %s. Error: %v",
-			networkId, err)
-
-		return fmt.Errorf("error while collecting terminated sims count metric for network: %s. Error: %w",
-			networkId, grpc.SqlErrorToGrpc(err, "sims"))
-	}
-
-	err = metricsPusher.CollectAndPushSimMetrics(pkg.SimMetric, pkg.TerminatedCount,
-		float64(len(sims)), map[string]string{"network": networkId, "org": orgId}, pkg.SystemName)
-	if err != nil {
-		log.Errorf("Error while pushing terminated sims count metric to push gateway: %s", err.Error())
-
-		return fmt.Errorf("error while pushing terminated sims count metric to push gateway: %w", err)
-	}
+	pushSimsCountMetrics(networkSims, orgId, metricsPusher)
 
 	return nil
 }
@@ -1910,8 +1746,6 @@ func dbPackagesToPbPackages(packages []sims.Package) []*pb.Package {
 }
 
 type MetricsPusher interface {
-	CollectAndPushSimMetrics(configMetrics []pmetric.MetricConfig,
-		selectedMetric string, Value float64, Labels map[string]string, systemName string) error
 	PushMetrics(configMetrics []pmetric.MetricConfig, systemName string)
 	GetPushMetricsHost() string
 }
@@ -1924,13 +1758,6 @@ func NewMetricsPusher(host string) MetricsPusher {
 	return &metricsPusher{
 		pushMetricHost: host,
 	}
-}
-
-func (m *metricsPusher) CollectAndPushSimMetrics(configMetrics []pmetric.MetricConfig,
-	selectedMetric string, value float64, labels map[string]string, systemName string) error {
-	return pmetric.CollectAndPushSystemMetrics(m.pushMetricHost, configMetrics, selectedMetric,
-		value, labels, systemName)
-
 }
 
 func (m *metricsPusher) PushMetrics(configMetrics []pmetric.MetricConfig, systemName string) {

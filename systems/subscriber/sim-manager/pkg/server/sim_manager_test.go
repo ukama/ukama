@@ -1052,13 +1052,11 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 				publishedEvt, _ = args.Get(1).(*epb.EventSimAllocation)
 			})
 
-		simRepo.On("List", "", "", subscriberId.String(), "", ukama.SimTypeUnknown,
-			ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
-			Return([]sims.Sim{}, nil).Once()
+		simRepo.On("CountHeldSims", subscriberId).Return(int64(0), nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			mock.Anything).Return([]sims.Sim{}, nil).Twice()
+			mock.Anything).Return([]sims.Sim{}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, agentFactory,
 			packageClient, subscriberService, simPoolService, tokCodec, msgbusClient, orgId.String(), "",
@@ -1109,9 +1107,7 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		packageId := uuid.NewV4()
 		orgId := uuid.NewV4()
 
-		simRepo.On("List", "", "", subscriberId.String(), "", ukama.SimTypeUnknown,
-			ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
-			Return([]sims.Sim{}, nil).Once()
+		simRepo.On("CountHeldSims", subscriberId).Return(int64(0), nil).Once()
 
 		subscriberClient := subscriberService.On("GetClient").
 			Return(&subsmocks.RegistryServiceClient{}, nil).
@@ -1183,9 +1179,7 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		packageId := uuid.NewV4()
 		orgId := uuid.NewV4()
 
-		simRepo.On("List", "", "", subscriberId.String(), "", ukama.SimTypeUnknown,
-			ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
-			Return([]sims.Sim{}, nil).Once()
+		simRepo.On("CountHeldSims", subscriberId).Return(int64(0), nil).Once()
 
 		subscriberClient := subscriberService.On("GetClient").
 			Return(&subsmocks.RegistryServiceClient{}, nil).
@@ -1618,53 +1612,20 @@ func TestSimManagerServer_AllocateSim_SubscriberSimLimit(t *testing.T) {
 	tests := []struct {
 		name        string
 		allowed     uint32
-		existing    []sims.Sim
-		listErr     error
+		held        int64
+		countErr    error
 		reachesPool bool
 		wantCode    codes.Code
 	}{
-		{
-			name:     "ServiceOnSimReachesLimit",
-			allowed:  1,
-			existing: []sims.Sim{{Status: ukama.SimStatusServiceOn}},
-			wantCode: codes.FailedPrecondition,
-		},
-		{
-			name:     "ServiceOffSimReachesLimit",
-			allowed:  1,
-			existing: []sims.Sim{{Status: ukama.SimStatusServiceOff}},
-			wantCode: codes.FailedPrecondition,
-		},
-		{
-			name:        "TerminatedSimNotCounted",
-			allowed:     1,
-			existing:    []sims.Sim{{Status: ukama.SimStatusTerminated}},
-			reachesPool: true,
-			wantCode:    codes.Unknown,
-		},
-		{
-			name:        "BelowHigherLimit",
-			allowed:     2,
-			existing:    []sims.Sim{{Status: ukama.SimStatusServiceOn}},
-			reachesPool: true,
-			wantCode:    codes.Unknown,
-		},
-		{
-			name:    "HigherLimitReached",
-			allowed: 2,
-			existing: []sims.Sim{
-				{Status: ukama.SimStatusServiceOn},
-				{Status: ukama.SimStatusServiceOff},
-				{Status: ukama.SimStatusTerminated},
-			},
-			wantCode: codes.FailedPrecondition,
-		},
-		{
-			name:     "SimLookupFailure",
-			allowed:  1,
-			listErr:  errors.New("db unavailable"),
-			wantCode: codes.Internal,
-		},
+		{name: "HeldSimReachesLimit", allowed: 1, held: 1,
+			wantCode: codes.FailedPrecondition},
+		{name: "NoHeldSim", allowed: 1, reachesPool: true, wantCode: codes.Unknown},
+		{name: "BelowHigherLimit", allowed: 2, held: 1, reachesPool: true,
+			wantCode: codes.Unknown},
+		{name: "HigherLimitReached", allowed: 2, held: 2,
+			wantCode: codes.FailedPrecondition},
+		{name: "HeldSimsCountFailure", allowed: 1, countErr: errors.New("db unavailable"),
+			wantCode: codes.Internal},
 	}
 
 	for _, tt := range tests {
@@ -1701,9 +1662,7 @@ func TestSimManagerServer_AllocateSim_SubscriberSimLimit(t *testing.T) {
 					DataUnit:   "GB",
 				}, nil).Once()
 
-			simRepo.On("List", "", "", subscriberId.String(), "", ukama.SimTypeUnknown,
-				ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
-				Return(tt.existing, tt.listErr).Once()
+			simRepo.On("CountHeldSims", subscriberId).Return(tt.held, tt.countErr).Once()
 
 			if tt.reachesPool {
 				simPoolService.On("GetClient").
@@ -1760,9 +1719,7 @@ func TestSimManagerServer_AllocateSimSaveError(t *testing.T) {
 			}, nil)
 
 			simRepo := &mocks.SimRepo{}
-			simRepo.On("List", "", "", subscriberId.String(), "", ukama.SimTypeUnknown,
-				ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
-				Return([]sims.Sim{}, nil).Once()
+			simRepo.On("CountHeldSims", subscriberId).Return(int64(0), nil).Once()
 			simRepo.On("AddWithSubscriberLimit", mock.Anything, maxSimsPerSubscriber,
 				mock.Anything).Return(tt.saveErr).Once()
 
@@ -2065,7 +2022,8 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			}), ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]sims.Sim{}, nil).Twice()
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]sims.Sim{}, nil).Once()
 
 		agentAdapter := agentFactory.On("GetAgentAdapter", sim.Type).
 			Return(&mocks.AgentAdapter{}, true).
@@ -2259,7 +2217,7 @@ func TestSimManagerServer_ToggleSimServiceStatusWithoutPackage(t *testing.T) {
 				simRepo.On("List", mock.Anything, mock.Anything, mock.Anything,
 					mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 					mock.Anything, mock.Anything, mock.Anything).
-					Return([]sims.Sim{}, nil).Twice()
+					Return([]sims.Sim{}, nil).Once()
 				msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).
 					Return(nil).Once()
 			}

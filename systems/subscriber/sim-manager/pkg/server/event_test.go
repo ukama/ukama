@@ -984,6 +984,10 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 		update    bool
 		updateErr error
 		publish   bool
+		imsi      string
+		simImsi   string
+		saveImsi  bool
+		saveErr   error
 		wantErr   bool
 	}{
 		{name: "NewSimTurnsOn", simType: ukama.SimTypeUkamaData,
@@ -1005,6 +1009,15 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 		{name: "ResumeSimGetError", simType: ukama.SimTypeUkamaData,
 			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
 			get: true, getErr: errDb, wantErr: true},
+		{name: "SavesImsi", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			imsi: testImsi, saveImsi: true, get: true, update: true, publish: true},
+		{name: "KnownImsiNotSaved", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			imsi: testImsi, simImsi: testImsi, get: true, update: true, publish: true},
+		{name: "SaveImsiError", simType: ukama.SimTypeUkamaData,
+			status: ukama.SimStatusServiceOff, reason: sims.ServiceOffReasonNoPackage,
+			imsi: testImsi, saveImsi: true, saveErr: errDb, wantErr: true},
 		{name: "SimListError", listErr: errDb, wantErr: true},
 		{name: "SimNotFound", noSim: true, wantErr: true},
 		{name: "SimNotUkamaData", simType: ukama.SimTypeTest,
@@ -1021,6 +1034,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 			sim := sims.Sim{
 				Id:               simId,
 				Iccid:            testIccid,
+				Imsi:             tt.simImsi,
 				Type:             tt.simType,
 				Status:           tt.status,
 				ServiceOffReason: tt.reason,
@@ -1038,6 +1052,11 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 			simRepo.On("List", testIccid, "", "", "", ukama.SimTypeUnknown,
 				ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
 				Return(found, tt.listErr).Once()
+
+			if tt.saveImsi {
+				simRepo.On("Update", &sims.Sim{Id: simId, Imsi: tt.imsi}, mock.Anything).
+					Return(tt.saveErr).Once()
+			}
 
 			if tt.get {
 				var got *sims.Sim
@@ -1060,7 +1079,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 				simRepo.On("List", mock.Anything, mock.Anything, mock.Anything,
 					mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 					mock.Anything, mock.Anything, mock.Anything).
-					Return([]sims.Sim{}, nil).Twice()
+					Return([]sims.Sim{}, nil).Once()
 			}
 
 			if tt.publish {
@@ -1074,7 +1093,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 			}
 
 			anyE, err := anypb.New(&epb.AsrProfileCreated{
-				Subscriber: &epb.Subscriber{Iccid: testIccid}})
+				Subscriber: &epb.Subscriber{Iccid: testIccid, Imsi: tt.imsi}})
 			assert.NoError(t, err)
 
 			s := server.NewSimManagerEventServer(OrgName, orgId, simRepo, nil, nil, nil,
@@ -1090,6 +1109,10 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileCreateEvent(t *testing.
 
 			simRepo.AssertExpectations(t)
 			msgbusClient.AssertExpectations(t)
+			if !tt.saveImsi {
+				simRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything)
+			}
+
 			if !tt.publish {
 				msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
 					mock.Anything)
@@ -1202,13 +1225,10 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrProfileDeleteEvent(t *testing.
 		simRepo.On("Update", &sims.Sim{Id: simId, Status: ukama.SimStatusTerminated},
 			mock.Anything).Return(nil).Once()
 
-		for _, st := range []ukama.SimStatus{ukama.SimStatusTerminated,
-			ukama.SimStatusServiceOff, ukama.SimStatusServiceOn} {
-			simRepo.On("List", "", "", "", networkId.String(), ukama.SimTypeUnknown, st,
-				uint32(0), false, uint32(0), false).
-				Return([]sims.Sim{}, nil).
-				Once()
-		}
+		simRepo.On("List", "", "", "", networkId.String(), ukama.SimTypeUnknown,
+			ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
+			Return([]sims.Sim{}, nil).
+			Once()
 
 		anyE, err := anypb.New(&epb.AsrProfileDeleted{
 			Subscriber: &epb.Subscriber{Iccid: testIccid}})
@@ -1837,6 +1857,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 	})
 
 	t.Run("PackageExpiredRollsOverToNextPackage", func(t *testing.T) {
+		const usedData = uint64(1000)
+
 		msgbusClient := &cmocks.MsgBusServiceClient{}
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Twice()
 
@@ -1870,7 +1892,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 			}, nil)
 
 		packageRepo.On("Update", []uuid.UUID{packageId},
-			&sims.Package{IsCurrentlyInUse: false, IsExpired: true}, mock.Anything).
+			&sims.Package{IsCurrentlyInUse: false, IsExpired: true,
+				UsedDataAtExpiry: usedData}, mock.Anything).
 			Return(nil).Once()
 
 		simRepo.On("Get", simId).Return(&sims.Sim{
@@ -1912,7 +1935,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		evt := &epb.PolicyViolation{
 			Profile: &epb.Profile{
 				SimPackage:     packageId.String(),
-				TotalDataBytes: 1000,
+				TotalDataBytes: usedData,
 			},
 			Reason: ukama.PolicyViolationReasonPackageExpired.String(),
 		}
@@ -1936,6 +1959,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 	})
 
 	t.Run("PackageExpiredNoNextPackageQueued", func(t *testing.T) {
+		const usedData = uint64(1000)
+
 		msgbusClient := &cmocks.MsgBusServiceClient{}
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
 
@@ -1966,7 +1991,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 			}, nil)
 
 		packageRepo.On("Update", []uuid.UUID{packageId},
-			&sims.Package{IsCurrentlyInUse: false, IsExpired: true}, mock.Anything).
+			&sims.Package{IsCurrentlyInUse: false, IsExpired: true,
+				UsedDataAtExpiry: usedData}, mock.Anything).
 			Return(nil).Once()
 
 		simRepo.On("Get", simId).Return(&sims.Sim{
@@ -1981,7 +2007,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		evt := &epb.PolicyViolation{
 			Profile: &epb.Profile{
 				SimPackage:     packageId.String(),
-				TotalDataBytes: 1000,
+				TotalDataBytes: usedData,
 			},
 			Reason: ukama.PolicyViolationReasonPackageExpired.String(),
 		}
@@ -2004,6 +2030,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 	})
 
 	t.Run("PackageExpiredWithNoQueuedPackageTurnsSimOff", func(t *testing.T) {
+		const usedData = uint64(1000)
+
 		msgbusClient := &cmocks.MsgBusServiceClient{}
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Twice()
 
@@ -2035,7 +2063,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 			}, nil)
 
 		packageRepo.On("Update", []uuid.UUID{packageId},
-			&sims.Package{IsCurrentlyInUse: false, IsExpired: true}, mock.Anything).
+			&sims.Package{IsCurrentlyInUse: false, IsExpired: true,
+				UsedDataAtExpiry: usedData}, mock.Anything).
 			Return(nil).Once()
 
 		simRepo.On("Get", simId).Return(&sims.Sim{
@@ -2055,12 +2084,12 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return([]sims.Sim{}, nil).Twice()
+			Return([]sims.Sim{}, nil).Once()
 
 		evt := &epb.PolicyViolation{
 			Profile: &epb.Profile{
 				SimPackage:     packageId.String(),
-				TotalDataBytes: 1000,
+				TotalDataBytes: usedData,
 			},
 			Reason: ukama.PolicyViolationReasonPackageExpired.String(),
 		}
@@ -2136,6 +2165,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 	})
 
 	t.Run("DuplicateViolationAfterRolloverHasNoFurtherEffect", func(t *testing.T) {
+		const usedData = uint64(1000)
+
 		msgbusClient := &cmocks.MsgBusServiceClient{}
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Twice()
 
@@ -2173,7 +2204,8 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 			}, nil)
 
 		packageRepo.On("Update", []uuid.UUID{packageId},
-			&sims.Package{IsCurrentlyInUse: false, IsExpired: true}, mock.Anything).
+			&sims.Package{IsCurrentlyInUse: false, IsExpired: true,
+				UsedDataAtExpiry: usedData}, mock.Anything).
 			Return(nil).Once()
 
 		simRepo.On("Get", simId).Return(&sims.Sim{
@@ -2236,7 +2268,7 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		evt := &epb.PolicyViolation{
 			Profile: &epb.Profile{
 				SimPackage:     packageId.String(),
-				TotalDataBytes: 1000,
+				TotalDataBytes: usedData,
 			},
 			Reason: ukama.PolicyViolationReasonPackageExpired.String(),
 		}
@@ -2262,6 +2294,88 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		agentAdapter.AssertExpectations(t)
 		msgbusClient.AssertExpectations(t)
 	})
+}
+
+func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent_EndRefused(
+	t *testing.T) {
+	routingKey := msgbus.PrepareRoute(OrgName,
+		"event.cloud.local.{{ .Org}}.ukamaagent.asr.policy.violation")
+	expired := ukama.PolicyViolationReasonPackageExpired
+	drained := ukama.PolicyViolationReasonDataCapExceeded
+
+	tests := []struct {
+		name      string
+		reason    ukama.PolicyViolationReason
+		otherSim  bool
+		inUse     bool
+		isExpired bool
+		used      uint64
+		update    bool
+		updateErr error
+	}{
+		{name: "PackageOfOtherSim", reason: expired, otherSim: true, inUse: true},
+		{name: "ExpiredPackageNotInUse", reason: expired},
+		{name: "DrainedPackageNotInUse", reason: drained},
+		{name: "PackageAlreadyExpired", reason: expired, inUse: true, isExpired: true},
+		{name: "PackageAlreadyDrained", reason: drained, inUse: true, used: 10},
+		{name: "PackageUpdateError", reason: expired, inUse: true, update: true,
+			updateErr: errors.New("update failure")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			packageRepo := &mocks.PackageRepo{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+
+			simId := uuid.NewV4()
+			packageId := uuid.NewV4()
+			sim := &sims.Sim{Id: simId, Type: ukama.SimTypeUkamaData,
+				Package: sims.Package{Id: packageId}}
+
+			packageSimId := simId
+			if tt.otherSim {
+				packageSimId = uuid.NewV4()
+			}
+
+			simRepo.On("List", testIccid, "", "", "", ukama.SimTypeUnknown,
+				ukama.SimStatusUnknown, uint32(0), false, uint32(0), false).
+				Return([]sims.Sim{*sim}, nil).Once()
+			simRepo.On("Get", simId).Return(sim, nil).Maybe()
+
+			packageRepo.On("Get", packageId).Return(&sims.Package{Id: packageId,
+				SimId: packageSimId, IsCurrentlyInUse: tt.inUse, IsExpired: tt.isExpired,
+				InitialData: 10, UsedDataAtExpiry: tt.used}, nil).Once()
+
+			if tt.update {
+				packageRepo.On("Update", []uuid.UUID{packageId}, mock.Anything,
+					mock.Anything).Return(tt.updateErr).Once()
+			}
+
+			anyE, err := anypb.New(&epb.PolicyViolation{
+				Profile: &epb.Profile{Iccid: testIccid, SimPackage: packageId.String(),
+					TotalDataBytes: 10},
+				Reason: tt.reason.String(),
+			})
+			assert.NoError(t, err)
+
+			s := server.NewSimManagerEventServer(OrgName, orgId, simRepo, packageRepo,
+				nil, nil, nil, nil, nil, nil, msgbusClient, "")
+			_, err = s.EventNotification(context.TODO(),
+				&epb.Event{RoutingKey: routingKey, Msg: anyE})
+
+			assert.Error(t, err)
+			simRepo.AssertExpectations(t)
+			packageRepo.AssertExpectations(t)
+			if !tt.update {
+				packageRepo.AssertNotCalled(t, "Update", mock.Anything, mock.Anything,
+					mock.Anything)
+			}
+
+			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+				mock.Anything)
+		})
+	}
 }
 
 func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) {
@@ -2406,7 +2520,7 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 
 		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return([]sims.Sim{}, nil).Twice()
+			Return([]sims.Sim{}, nil).Once()
 
 		evt := &epb.EventSimAddPackage{
 			Id:        simId.String(),
