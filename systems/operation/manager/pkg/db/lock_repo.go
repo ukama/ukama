@@ -124,7 +124,8 @@ func checkFree(tx *gorm.DB, targets, mustBeFree []string) error {
 	var held []heldLock
 	if err := tx.Table("resource_locks").
 		Select("resource_locks.resource_key, resource_locks.operation_id, "+
-			"operations.type, operations.status, operations.scope_key").
+			"operations.type, operations.status, "+
+			"COALESCE(operations.scope_key, '') AS scope_key").
 		Joins("LEFT JOIN operations ON operations.id = resource_locks.operation_id").
 		Where("resource_locks.resource_key IN ?", sortedUnique(targets, mustBeFree)).
 		Order("resource_locks.resource_key").
