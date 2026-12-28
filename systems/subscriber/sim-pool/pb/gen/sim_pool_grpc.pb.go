@@ -28,6 +28,8 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SimService_Get_FullMethodName        = "/ukama.subscriber.sim_pool.v1.SimService/Get"
 	SimService_GetByIccid_FullMethodName = "/ukama.subscriber.sim_pool.v1.SimService/GetByIccid"
+	SimService_Claim_FullMethodName      = "/ukama.subscriber.sim_pool.v1.SimService/Claim"
+	SimService_Release_FullMethodName    = "/ukama.subscriber.sim_pool.v1.SimService/Release"
 	SimService_GetStats_FullMethodName   = "/ukama.subscriber.sim_pool.v1.SimService/GetStats"
 	SimService_Add_FullMethodName        = "/ukama.subscriber.sim_pool.v1.SimService/Add"
 	SimService_Delete_FullMethodName     = "/ukama.subscriber.sim_pool.v1.SimService/Delete"
@@ -49,6 +51,10 @@ type SimServiceClient interface {
 	// / Get sim from pool
 	Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error)
 	GetByIccid(ctx context.Context, in *GetByIccidRequest, opts ...grpc.CallOption) (*GetByIccidResponse, error)
+	// / Claim a free sim from pool
+	Claim(ctx context.Context, in *ClaimRequest, opts ...grpc.CallOption) (*ClaimResponse, error)
+	// / Release a claimed sim back to pool
+	Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error)
 	// / Get sim pool statistaics
 	GetStats(ctx context.Context, in *GetStatsRequest, opts ...grpc.CallOption) (*GetStatsResponse, error)
 	// / Add sims to pool
@@ -83,6 +89,26 @@ func (c *simServiceClient) GetByIccid(ctx context.Context, in *GetByIccidRequest
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetByIccidResponse)
 	err := c.cc.Invoke(ctx, SimService_GetByIccid_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *simServiceClient) Claim(ctx context.Context, in *ClaimRequest, opts ...grpc.CallOption) (*ClaimResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClaimResponse)
+	err := c.cc.Invoke(ctx, SimService_Claim_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *simServiceClient) Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReleaseResponse)
+	err := c.cc.Invoke(ctx, SimService_Release_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +179,10 @@ type SimServiceServer interface {
 	// / Get sim from pool
 	Get(context.Context, *GetRequest) (*GetResponse, error)
 	GetByIccid(context.Context, *GetByIccidRequest) (*GetByIccidResponse, error)
+	// / Claim a free sim from pool
+	Claim(context.Context, *ClaimRequest) (*ClaimResponse, error)
+	// / Release a claimed sim back to pool
+	Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error)
 	// / Get sim pool statistaics
 	GetStats(context.Context, *GetStatsRequest) (*GetStatsResponse, error)
 	// / Add sims to pool
@@ -178,6 +208,12 @@ func (UnimplementedSimServiceServer) Get(context.Context, *GetRequest) (*GetResp
 }
 func (UnimplementedSimServiceServer) GetByIccid(context.Context, *GetByIccidRequest) (*GetByIccidResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetByIccid not implemented")
+}
+func (UnimplementedSimServiceServer) Claim(context.Context, *ClaimRequest) (*ClaimResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Claim not implemented")
+}
+func (UnimplementedSimServiceServer) Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Release not implemented")
 }
 func (UnimplementedSimServiceServer) GetStats(context.Context, *GetStatsRequest) (*GetStatsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStats not implemented")
@@ -247,6 +283,42 @@ func _SimService_GetByIccid_Handler(srv interface{}, ctx context.Context, dec fu
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SimServiceServer).GetByIccid(ctx, req.(*GetByIccidRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SimService_Claim_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClaimRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SimServiceServer).Claim(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SimService_Claim_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SimServiceServer).Claim(ctx, req.(*ClaimRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SimService_Release_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReleaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SimServiceServer).Release(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SimService_Release_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SimServiceServer).Release(ctx, req.(*ReleaseRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -355,6 +427,14 @@ var SimService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetByIccid",
 			Handler:    _SimService_GetByIccid_Handler,
+		},
+		{
+			MethodName: "Claim",
+			Handler:    _SimService_Claim_Handler,
+		},
+		{
+			MethodName: "Release",
+			Handler:    _SimService_Release_Handler,
 		},
 		{
 			MethodName: "GetStats",

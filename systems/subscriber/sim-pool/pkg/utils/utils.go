@@ -10,9 +10,11 @@ package utils
 
 import (
 	"github.com/jszwec/csvutil"
+
+	"github.com/ukama/ukama/systems/subscriber/sim-pool/pkg/db"
+
 	ukama "github.com/ukama/ukama/systems/common/ukama"
 	pb "github.com/ukama/ukama/systems/subscriber/sim-pool/pb/gen"
-	"github.com/ukama/ukama/systems/subscriber/sim-pool/pkg/db"
 )
 
 func PoolStats(slice []db.Sim) *pb.GetStatsResponse {

@@ -15,6 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/grpc"
 	"github.com/ukama/ukama/systems/common/ukama"
@@ -101,7 +104,9 @@ func TestGetStats(t *testing.T) {
 			SimType: TestSimTypeData.String(),
 		}
 
-		mockRepo.On("GetSimsByType", mock.Anything).Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorSimPoolRecordNotFound), "sim-pool"))
+		mockRepo.On("GetSimsByType", mock.Anything).
+			Return(nil,
+				grpc.SqlErrorToGrpc(errors.New(ErrorSimPoolRecordNotFound), "sim-pool"))
 		res, err := simService.GetStats(context.Background(), reqMock)
 		assert.Error(t, err)
 		assert.Nil(t, res)
@@ -119,7 +124,8 @@ func TestDelete(t *testing.T) {
 			Id: []uint64{TestId},
 		}
 		mockRepo.On("Delete", mock.Anything).Return(nil)
-		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"), mock.AnythingOfType("*events.SimRemoved")).Return(nil).Once()
+		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"),
+			mock.AnythingOfType("*events.SimRemoved")).Return(nil).Once()
 		res, err := simService.Delete(context.Background(), reqMock)
 		assert.NoError(t, err)
 		assert.Equal(t, reqMock.Id[0], res.Id[0])
@@ -136,7 +142,8 @@ func TestDelete(t *testing.T) {
 		reqMock := &pb.DeleteRequest{
 			Id: []uint64{TestId},
 		}
-		mockRepo.On("Delete", mock.Anything).Return(grpc.SqlErrorToGrpc(errors.New(ErrorDeletingRecord), "sim-pool"))
+		mockRepo.On("Delete", mock.Anything).
+			Return(grpc.SqlErrorToGrpc(errors.New(ErrorDeletingRecord), "sim-pool"))
 		res, err := simService.Delete(context.Background(), reqMock)
 		assert.Error(t, err)
 		assert.Nil(t, res)
@@ -162,7 +169,8 @@ func TestAdd(t *testing.T) {
 				},
 			},
 		}
-		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"), mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
+		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"),
+			mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
 		mockRepo.On("Add", mock.Anything).Return(nil)
 		res, err := simService.Add(context.Background(), reqMock)
 		assert.NoError(t, err)
@@ -188,7 +196,8 @@ func TestAdd(t *testing.T) {
 				},
 			},
 		}
-		mockRepo.On("Add", mock.Anything).Return(grpc.SqlErrorToGrpc(errors.New(ErrorCreatingSims), "sim-pool"))
+		mockRepo.On("Add", mock.Anything).
+			Return(grpc.SqlErrorToGrpc(errors.New(ErrorCreatingSims), "sim-pool"))
 		res, err := simService.Add(context.Background(), reqMock)
 		assert.Error(t, err)
 		assert.Nil(t, res)
@@ -229,7 +238,8 @@ func TestGet(t *testing.T) {
 			IsPhysicalSim: true,
 			SimType:       TestSimTypeData.String(),
 		}
-		mockRepo.On("Get", mock.Anything, mock.Anything).Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorFetchingSims), "sim-pool"))
+		mockRepo.On("Get", mock.Anything, mock.Anything).
+			Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorFetchingSims), "sim-pool"))
 		res, err := simService.Get(context.Background(), reqMock)
 		assert.Error(t, err)
 		assert.Nil(t, res)
@@ -268,12 +278,90 @@ func TestGetByIccid(t *testing.T) {
 		reqMock := &pb.GetByIccidRequest{
 			Iccid: TestIccid1,
 		}
-		mockRepo.On("GetByIccid", mock.Anything).Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorFetchingSims), "sim-pool"))
+		mockRepo.On("GetByIccid", mock.Anything).
+			Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorFetchingSims), "sim-pool"))
 		res, err := simService.GetByIccid(context.Background(), reqMock)
 		assert.Error(t, err)
 		assert.Nil(t, res)
 		mockRepo.AssertExpectations(t)
 	})
+}
+
+func TestClaim(t *testing.T) {
+	poolSim := &db.Sim{Iccid: TestIccid1, Msisdn: TestMsisdn1, SimType: TestSimTypeData}
+	byType := &pb.ClaimRequest{IsPhysicalSim: true, SimType: TestSimTypeData.String()}
+	byIccid := &pb.ClaimRequest{SimType: TestSimTypeData.String(), Iccid: TestIccid1}
+	anyFree := &pb.ClaimRequest{SimType: TestSimTypeData.String()}
+
+	tests := []struct {
+		name     string
+		req      *pb.ClaimRequest
+		physical bool
+		iccid    string
+		sim      *db.Sim
+		repoErr  error
+		code     codes.Code
+	}{
+		{name: "ByType", req: byType, physical: true, sim: poolSim, code: codes.OK},
+		{name: "ByIccid", req: byIccid, iccid: TestIccid1, sim: poolSim, code: codes.OK},
+		{name: "NoneFree", req: anyFree, repoErr: gorm.ErrRecordNotFound,
+			code: codes.NotFound},
+		{name: "DbError", req: anyFree, repoErr: errors.New(ErrorFetchingSims),
+			code: codes.Internal},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockRepo := &mocks.SimRepo{}
+			simService := NewSimPoolServer(OrgName, mockRepo, &cmocks.SimFactoryClient{},
+				&cmocks.MsgBusServiceClient{})
+			mockRepo.On("Claim", tt.physical, TestSimTypeData, tt.iccid).
+				Return(tt.sim, tt.repoErr).Once()
+
+			res, err := simService.Claim(context.Background(), tt.req)
+
+			assert.Equal(t, tt.code, status.Code(err))
+			if tt.code == codes.OK {
+				assert.Equal(t, TestIccid1, res.Sim.Iccid)
+				assert.Equal(t, TestMsisdn1, res.Sim.Msisdn)
+			} else {
+				assert.Nil(t, res)
+			}
+			mockRepo.AssertExpectations(t)
+		})
+	}
+}
+
+func TestRelease(t *testing.T) {
+	tests := []struct {
+		name    string
+		repoErr error
+		code    codes.Code
+	}{
+		{name: "Success", code: codes.OK},
+		{name: "DbError", repoErr: errors.New(ErrorFetchingSims), code: codes.Internal},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockRepo := &mocks.SimRepo{}
+			simService := NewSimPoolServer(OrgName, mockRepo, &cmocks.SimFactoryClient{},
+				&cmocks.MsgBusServiceClient{})
+			mockRepo.On("UpdateStatus", TestIccid1, false, false).Return(tt.repoErr).
+				Once()
+
+			res, err := simService.Release(context.Background(),
+				&pb.ReleaseRequest{Iccid: TestIccid1})
+
+			assert.Equal(t, tt.code, status.Code(err))
+			if tt.code == codes.OK {
+				assert.NotNil(t, res)
+			} else {
+				assert.Nil(t, res)
+			}
+			mockRepo.AssertExpectations(t)
+		})
+	}
 }
 
 func TestGetSims(t *testing.T) {
@@ -305,7 +393,8 @@ func TestGetSims(t *testing.T) {
 				IsPhysical:     true,
 			},
 		}
-		mockRepo.On("GetSims", ukama.ParseSimType(TestSimTypeData.String())).Return(mockSims, nil)
+		mockRepo.On("GetSims", ukama.ParseSimType(TestSimTypeData.String())).
+			Return(mockSims, nil)
 		res, err := simService.GetSims(context.Background(), reqMock)
 		assert.NoError(t, err)
 		assert.NotNil(t, res)
@@ -325,7 +414,8 @@ func TestGetSims(t *testing.T) {
 		reqMock := &pb.GetSimsRequest{
 			SimType: TestSimTypeData.String(),
 		}
-		mockRepo.On("GetSims", ukama.ParseSimType(TestSimTypeData.String())).Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorFetchingSims), "sim-pool"))
+		mockRepo.On("GetSims", ukama.ParseSimType(TestSimTypeData.String())).
+			Return(nil, grpc.SqlErrorToGrpc(errors.New(ErrorFetchingSims), "sim-pool"))
 		res, err := simService.GetSims(context.Background(), reqMock)
 		assert.Error(t, err)
 		assert.Nil(t, res)
@@ -340,7 +430,8 @@ func TestGetSims(t *testing.T) {
 		reqMock := &pb.GetSimsRequest{
 			SimType: TestSimTypeVoice.String(),
 		}
-		mockRepo.On("GetSims", ukama.ParseSimType(TestSimTypeVoice.String())).Return([]db.Sim{}, nil)
+		mockRepo.On("GetSims", ukama.ParseSimType(TestSimTypeVoice.String())).
+			Return([]db.Sim{}, nil)
 		res, err := simService.GetSims(context.Background(), reqMock)
 		assert.NoError(t, err)
 		assert.NotNil(t, res)
@@ -357,8 +448,10 @@ func TestUpload(t *testing.T) {
 		simService := NewSimPoolServer(OrgName, mockRepo, factory, msgbusClient)
 
 		csvData := []byte(CsvHeader + "\n" +
-			TestIccid1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," + TestActivationCode1 + "," + TestQrCode1 + ",FALSE\n" +
-			TestIccid2 + "," + TestMsisdn2 + "," + TestSmDpAddress2 + "," + TestActivationCode2 + "," + TestQrCode2 + ",TRUE")
+			TestIccid1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," +
+			TestActivationCode1 + "," + TestQrCode1 + ",FALSE\n" +
+			TestIccid2 + "," + TestMsisdn2 + "," + TestSmDpAddress2 + "," +
+			TestActivationCode2 + "," + TestQrCode2 + ",TRUE")
 
 		reqMock := &pb.UploadRequest{
 			SimData: csvData,
@@ -384,7 +477,8 @@ func TestUpload(t *testing.T) {
 
 		mockRepo.On("Add", mock.AnythingOfType("[]db.Sim")).Return(nil)
 
-		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"), mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
+		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"),
+			mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
 
 		res, err := simService.Upload(context.Background(), reqMock)
 		assert.NoError(t, err)
@@ -405,7 +499,8 @@ func TestUpload(t *testing.T) {
 		simService := NewSimPoolServer(OrgName, mockRepo, factory, msgbusClient)
 
 		csvData := []byte(CsvHeader + "\n" +
-			TestIccid1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," + TestActivationCode1 + "," + TestQrCode1 + ",FALSE")
+			TestIccid1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," +
+			TestActivationCode1 + "," + TestQrCode1 + ",FALSE")
 
 		reqMock := &pb.UploadRequest{
 			SimData: csvData,
@@ -421,7 +516,8 @@ func TestUpload(t *testing.T) {
 				Iccid: TestIccid2,
 			}}, nil).Once()
 
-		mockRepo.On("Add", mock.AnythingOfType("[]db.Sim")).Return(grpc.SqlErrorToGrpc(errors.New(ErrorAddingSims), "sim-pool"))
+		mockRepo.On("Add", mock.AnythingOfType("[]db.Sim")).
+			Return(grpc.SqlErrorToGrpc(errors.New(ErrorAddingSims), "sim-pool"))
 
 		res, err := simService.Upload(context.Background(), reqMock)
 		assert.Error(t, err)
@@ -454,7 +550,8 @@ func TestUpload(t *testing.T) {
 
 		mockRepo.On("Add", mock.AnythingOfType("[]db.Sim")).Return(nil)
 
-		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"), mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
+		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"),
+			mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
 
 		res, err := simService.Upload(context.Background(), reqMock)
 		assert.NoError(t, err)
@@ -489,7 +586,8 @@ func TestUpload(t *testing.T) {
 
 		mockRepo.On("Add", mock.AnythingOfType("[]db.Sim")).Return(nil)
 
-		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"), mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
+		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"),
+			mock.AnythingOfType("*events.SimUploaded")).Return(nil).Once()
 
 		res, err := simService.Upload(context.Background(), reqMock)
 		assert.NoError(t, err)
@@ -507,7 +605,8 @@ func TestUpload(t *testing.T) {
 		simService := NewSimPoolServer(OrgName, mockRepo, factory, msgbusClient)
 
 		csvData := []byte(CsvHeader + "\n" +
-			TestIccid1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," + TestActivationCode1 + "," + TestQrCode1 + ",FALSE")
+			TestIccid1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," +
+			TestActivationCode1 + "," + TestQrCode1 + ",FALSE")
 
 		reqMock := &pb.UploadRequest{
 			SimData: csvData,
@@ -529,7 +628,9 @@ func TestUpload(t *testing.T) {
 
 		mockRepo.On("Add", mock.AnythingOfType("[]db.Sim")).Return(nil)
 
-		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"), mock.AnythingOfType("*events.SimUploaded")).Return(errors.New(ErrorMessageBus)).Once()
+		msgbusClient.On("PublishRequest", mock.AnythingOfType("string"),
+			mock.AnythingOfType("*events.SimUploaded")).
+			Return(errors.New(ErrorMessageBus)).Once()
 
 		res, err := simService.Upload(context.Background(), reqMock)
 		assert.NoError(t, err)

@@ -9,16 +9,18 @@
 package db
 
 import (
-	extsql "database/sql"
+	"database/sql/driver"
 	"log"
 	"regexp"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/tj/assert"
-	ukama "github.com/ukama/ukama/systems/common/ukama"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+
+	extsql "database/sql"
+	ukama "github.com/ukama/ukama/systems/common/ukama"
 )
 
 const (
@@ -94,7 +96,8 @@ func Test_GetSimsByType(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			TestIccid1,
 			TestMsisdn1,
@@ -140,7 +143,8 @@ func Test_GetSimsByType(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			TestIccid1,
 			TestMsisdn1,
@@ -198,7 +202,8 @@ func Test_GetSimsByType(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 
 		mock.ExpectQuery(`^SELECT.*sims.*`).
 			WithArgs(ukama.SimTypeUkamaData).
@@ -267,7 +272,8 @@ func Test_GetByIccid(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			iccid,
 			TestMsisdn1,
@@ -347,7 +353,8 @@ func Test_Get(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			TestIccid1,
 			TestMsisdn1,
@@ -392,7 +399,8 @@ func Test_Get(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			TestIccid2,
 			TestMsisdn2,
@@ -494,6 +502,104 @@ func Test_Get(t *testing.T) {
 	})
 }
 
+func Test_Claim(t *testing.T) {
+	claimByType := `UPDATE "sims" SET "is_allocated"=$1,"updated_at"=$2 WHERE id = ` +
+		`(SELECT "id" FROM "sims" WHERE is_allocated = $3 AND (is_physical = $4 AND ` +
+		`sim_type = $5) AND "sims"."deleted_at" IS NULL ORDER BY id LIMIT $6 FOR ` +
+		`UPDATE SKIP LOCKED) AND "sims"."deleted_at" IS NULL RETURNING *`
+	claimByIccid := `UPDATE "sims" SET "is_allocated"=$1,"updated_at"=$2 WHERE id = ` +
+		`(SELECT "id" FROM "sims" WHERE is_allocated = $3 AND iccid = $4 AND ` +
+		`"sims"."deleted_at" IS NULL ORDER BY id LIMIT $5 FOR UPDATE SKIP LOCKED) AND ` +
+		`"sims"."deleted_at" IS NULL RETURNING *`
+	columns := []string{"id", "iccid", "is_allocated", "is_physical"}
+	byTypeArgs := func(physical bool) []driver.Value {
+		return []driver.Value{true, sqlmock.AnyArg(), false, physical, ukama.SimTypeTest,
+			1}
+	}
+
+	tests := []struct {
+		name      string
+		physical  bool
+		iccid     string
+		query     string
+		args      []driver.Value
+		rows      *sqlmock.Rows
+		queryErr  error
+		wantIccid string
+		wantErr   error
+	}{
+		{
+			name:      "ByType",
+			physical:  true,
+			query:     claimByType,
+			args:      byTypeArgs(true),
+			rows:      sqlmock.NewRows(columns).AddRow(TestId1, TestIccid1, true, true),
+			wantIccid: TestIccid1,
+		},
+		{
+			name:      "ByIccid",
+			iccid:     TestIccid2,
+			query:     claimByIccid,
+			args:      []driver.Value{true, sqlmock.AnyArg(), false, TestIccid2, 1},
+			rows:      sqlmock.NewRows(columns).AddRow(TestId2, TestIccid2, true, false),
+			wantIccid: TestIccid2,
+		},
+		{
+			name:    "NoneFree",
+			query:   claimByType,
+			args:    byTypeArgs(false),
+			rows:    sqlmock.NewRows(columns),
+			wantErr: gorm.ErrRecordNotFound,
+		},
+		{
+			name:     "DatabaseError",
+			query:    claimByType,
+			args:     byTypeArgs(false),
+			queryErr: gorm.ErrInvalidDB,
+			wantErr:  gorm.ErrInvalidDB,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			assert.NoError(t, err)
+
+			mock.ExpectBegin()
+			query := mock.ExpectQuery(regexp.QuoteMeta(tt.query)).WithArgs(tt.args...)
+			if tt.queryErr != nil {
+				query.WillReturnError(tt.queryErr)
+				mock.ExpectRollback()
+			} else {
+				query.WillReturnRows(tt.rows)
+				mock.ExpectCommit()
+			}
+
+			gdb, err := gorm.Open(postgres.New(postgres.Config{
+				DSN:                  TestDbDSN,
+				DriverName:           TestDbDriver,
+				Conn:                 db,
+				PreferSimpleProtocol: true,
+			}), &gorm.Config{})
+			assert.NoError(t, err)
+
+			r := NewSimRepo(&UkamaDbMock{GormDb: gdb})
+
+			sim, err := r.Claim(tt.physical, ukama.SimTypeTest, tt.iccid)
+
+			if tt.wantErr != nil {
+				assert.Equal(t, tt.wantErr, err)
+				assert.Nil(t, sim)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tt.wantIccid, sim.Iccid)
+				assert.True(t, sim.IsAllocated)
+			}
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func Test_Add(t *testing.T) {
 	t.Run("Add", func(t *testing.T) {
 		var db *extsql.DB
@@ -517,7 +623,10 @@ func Test_Add(t *testing.T) {
 
 		mock.ExpectBegin()
 		mock.ExpectQuery(regexp.QuoteMeta(`INSERT`)).
-			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sim[0].Iccid, sim[0].Msisdn, sim[0].IsAllocated, sim[0].IsFailed, sim[0].SimType, sim[0].SmDpAddress, sim[0].ActivationCode, sim[0].QrCode, sim[0].IsPhysical).
+			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sim[0].Iccid,
+				sim[0].Msisdn, sim[0].IsAllocated, sim[0].IsFailed, sim[0].SimType,
+				sim[0].SmDpAddress, sim[0].ActivationCode, sim[0].QrCode,
+				sim[0].IsPhysical).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 
 		mock.ExpectCommit()
@@ -577,8 +686,13 @@ func Test_Add(t *testing.T) {
 
 		mock.ExpectBegin()
 		mock.ExpectQuery(regexp.QuoteMeta(`INSERT`)).
-			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sims[0].Iccid, sims[0].Msisdn, sims[0].IsAllocated, sims[0].IsFailed, sims[0].SimType, sims[0].SmDpAddress, sims[0].ActivationCode, sims[0].QrCode, sims[0].IsPhysical,
-				sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sims[1].Iccid, sims[1].Msisdn, sims[1].IsAllocated, sims[1].IsFailed, sims[1].SimType, sims[1].SmDpAddress, sims[1].ActivationCode, sims[1].QrCode, sims[1].IsPhysical).
+			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sims[0].Iccid,
+				sims[0].Msisdn, sims[0].IsAllocated, sims[0].IsFailed, sims[0].SimType,
+				sims[0].SmDpAddress, sims[0].ActivationCode, sims[0].QrCode,
+				sims[0].IsPhysical, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+				sims[1].Iccid, sims[1].Msisdn, sims[1].IsAllocated, sims[1].IsFailed,
+				sims[1].SimType, sims[1].SmDpAddress, sims[1].ActivationCode,
+				sims[1].QrCode, sims[1].IsPhysical).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1).AddRow(2))
 
 		mock.ExpectCommit()
@@ -625,8 +739,10 @@ func Test_Add(t *testing.T) {
 
 		mock.ExpectBegin()
 		mock.ExpectQuery(regexp.QuoteMeta(`INSERT`)).
-			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sim[0].Iccid, sim[0].Msisdn, sim[0].IsAllocated, sim[0].IsFailed, sim[0].SimType, sim[0].SmDpAddress, sim[0].ActivationCode, sim[0].QrCode, sim[0].IsPhysical).
-			WillReturnError(gorm.ErrInvalidDB)
+			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sim[0].Iccid,
+				sim[0].Msisdn, sim[0].IsAllocated, sim[0].IsFailed, sim[0].SimType,
+				sim[0].SmDpAddress, sim[0].ActivationCode, sim[0].QrCode,
+				sim[0].IsPhysical).WillReturnError(gorm.ErrInvalidDB)
 		mock.ExpectRollback()
 
 		dialector := postgres.New(postgres.Config{
@@ -792,10 +908,12 @@ func Test_SoftDeletedSimsExcludedFromQueries(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"id", "iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code", "created_at", "updated_at", "deleted_at"})
+		rows := sqlmock.NewRows([]string{"id", "iccid", "msisdn", "is_allocated",
+			"is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical",
+			"qr_code", "created_at", "updated_at", "deleted_at"})
 
-		mock.ExpectQuery(`^SELECT .* FROM "sims" WHERE sim_type = \$1 AND "sims"\."deleted_at" IS NULL`).
-			WithArgs(ukama.SimTypeTest).
+		mock.ExpectQuery(`^SELECT .* FROM "sims" WHERE sim_type = \$1 AND ` +
+			`"sims"\."deleted_at" IS NULL`).WithArgs(ukama.SimTypeTest).
 			WillReturnRows(rows)
 
 		dialector := postgres.New(postgres.Config{
@@ -826,8 +944,8 @@ func Test_SoftDeletedSimsExcludedFromQueries(t *testing.T) {
 		assert.NoError(t, err)
 
 		mock.ExpectBegin()
-		mock.ExpectExec(`UPDATE "sims" SET "deleted_at"=\$1 WHERE id IN \(\$2\) AND "sims"\."deleted_at" IS NULL`).
-			WithArgs(sqlmock.AnyArg(), simId[0]).
+		mock.ExpectExec(`UPDATE "sims" SET "deleted_at"=\$1 WHERE id IN \(\$2\) AND `+
+			`"sims"\."deleted_at" IS NULL`).WithArgs(sqlmock.AnyArg(), simId[0]).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 
@@ -858,7 +976,8 @@ func Test_GetSims(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			TestIccid1,
 			TestMsisdn1,
@@ -935,7 +1054,8 @@ func Test_GetSims(t *testing.T) {
 		db, mock, err := sqlmock.New()
 		assert.NoError(t, err)
 
-		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed", "sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
+		rows := sqlmock.NewRows([]string{"iccid", "msisdn", "is_allocated", "is_failed",
+			"sim_type", "sm_dp_address", "activation_code", "is_physical", "qr_code"})
 		rows.AddRow(
 			TestIccid1,
 			TestMsisdn1,
