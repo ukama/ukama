@@ -34,7 +34,8 @@ func NewUkamaAgentAdapter(ukamaAgentHost string, debug bool) (*UkamaAgentAdaper,
 	}, nil
 }
 
-func (u *UkamaAgentAdaper) BindSim(ctx context.Context, req client.AgentRequestData) (any, error) {
+func (u *UkamaAgentAdaper) BindSim(ctx context.Context,
+	req client.AgentRequestData) (any, error) {
 	// think of how to use ctx with restclient
 	return u.client.CreateProfile(req)
 }
@@ -44,30 +45,36 @@ func (u *UkamaAgentAdaper) GetSim(ctx context.Context, iccid string) (any, error
 	return u.client.GetSimInfo(iccid)
 }
 
-func (u *UkamaAgentAdaper) GetUsages(ctx context.Context, iccid string, simPackageIds []string, cdrType, from, to, region string) (any, any, error) {
+func (u *UkamaAgentAdaper) GetUsages(ctx context.Context, iccid string,
+	simPackageIds []string, cdrType, from, to, region string) (any, any, error) {
 	// think of how to use ctx with restclient
 	return u.client.GetUsages(iccid, simPackageIds, cdrType, from, to, region)
 }
 
-func (u *UkamaAgentAdaper) ActivateSim(ctx context.Context, req client.AgentRequestData) error {
+func (u *UkamaAgentAdaper) ActivateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	return nil
 }
 
-func (u *UkamaAgentAdaper) DeactivateSim(ctx context.Context, req client.AgentRequestData) error {
+func (u *UkamaAgentAdaper) DeactivateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	return nil
 }
 
-func (u *UkamaAgentAdaper) UpdatePackage(ctx context.Context, req client.AgentRequestData) error {
+func (u *UkamaAgentAdaper) UpdatePackage(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return u.client.UpdatePackage(req)
 }
 
-func (u *UkamaAgentAdaper) Update(ctx context.Context, req client.AgentRequestData) error {
+func (u *UkamaAgentAdaper) Update(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return u.client.Update(req)
 }
 
-func (u *UkamaAgentAdaper) TerminateSim(ctx context.Context, req client.AgentRequestData) error {
+func (u *UkamaAgentAdaper) TerminateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return u.client.DeleteProfile(req)
 }

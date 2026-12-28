@@ -24,7 +24,8 @@ type OperatorAgentAdaper struct {
 	client  cop.OperatorAgentClient
 }
 
-func NewOperatorAgentAdapter(operatorAgentHost string, debug bool) (*OperatorAgentAdaper, error) {
+func NewOperatorAgentAdapter(operatorAgentHost string,
+	debug bool) (*OperatorAgentAdaper, error) {
 	c := cop.NewOperatorAgentClient(operatorAgentHost)
 
 	return &OperatorAgentAdaper{
@@ -34,7 +35,8 @@ func NewOperatorAgentAdapter(operatorAgentHost string, debug bool) (*OperatorAge
 	}, nil
 }
 
-func (o *OperatorAgentAdaper) BindSim(ctx context.Context, req client.AgentRequestData) (any, error) {
+func (o *OperatorAgentAdaper) BindSim(ctx context.Context,
+	req client.AgentRequestData) (any, error) {
 	// think of how to use ctx with restclient
 	return o.client.BindSim(req.Iccid)
 }
@@ -44,27 +46,32 @@ func (o *OperatorAgentAdaper) GetSim(ctx context.Context, iccid string) (any, er
 	return o.client.GetSimInfo(iccid)
 }
 
-func (o *OperatorAgentAdaper) GetUsages(ctx context.Context, iccid string, simPackageIds []string, cdrType, from, to, region string) (any, any, error) {
+func (o *OperatorAgentAdaper) GetUsages(ctx context.Context, iccid string,
+	simPackageIds []string, cdrType, from, to, region string) (any, any, error) {
 	// think of how to use ctx with restclient
 	return o.client.GetUsages(iccid, cdrType, from, to, region)
 }
 
-func (o *OperatorAgentAdaper) ActivateSim(ctx context.Context, req client.AgentRequestData) error {
+func (o *OperatorAgentAdaper) ActivateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return o.client.ActivateSim(req.Iccid)
 }
 
-func (o *OperatorAgentAdaper) DeactivateSim(ctx context.Context, req client.AgentRequestData) error {
+func (o *OperatorAgentAdaper) DeactivateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return o.client.DeactivateSim(req.Iccid)
 }
 
-func (o *OperatorAgentAdaper) UpdatePackage(ctx context.Context, req client.AgentRequestData) error {
+func (o *OperatorAgentAdaper) UpdatePackage(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return nil
 }
 
-func (o *OperatorAgentAdaper) Update(ctx context.Context, req client.AgentRequestData) error {
+func (o *OperatorAgentAdaper) Update(ctx context.Context,
+	req client.AgentRequestData) error {
 	if req.IsServiceStatusOn {
 		return o.ActivateSim(ctx, req)
 	}
@@ -72,7 +79,8 @@ func (o *OperatorAgentAdaper) Update(ctx context.Context, req client.AgentReques
 	return o.DeactivateSim(ctx, req)
 }
 
-func (o *OperatorAgentAdaper) TerminateSim(ctx context.Context, req client.AgentRequestData) error {
+func (o *OperatorAgentAdaper) TerminateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return o.client.TerminateSim(req.Iccid)
 }

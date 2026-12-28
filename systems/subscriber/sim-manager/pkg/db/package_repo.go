@@ -29,7 +29,8 @@ type PackageRepo interface {
 	Get(packageId uuid.UUID) (*Package, error)
 	List(simId, dataPlanId, fromStartDate, toSartDate, fromEndDate, toEndDate string,
 		isCurrentlyInUse, isExpired *bool, count uint32, sort bool) ([]Package, error)
-	Update(packageIds []uuid.UUID, pkg *Package, nestedFunc func(*Package, *gorm.DB) error) error
+	Update(packageIds []uuid.UUID, pkg *Package,
+		nestedFunc func(*Package, *gorm.DB) error) error
 	Delete(packageId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error
 
 	// Deprecated: Use db.PackageRepo.List with simId as filtering param instead.
@@ -94,7 +95,8 @@ func (p *packageRepo) Get(packageId uuid.UUID) (*Package, error) {
 }
 
 func (p *packageRepo) List(simId, dataPlanId, fromStartDate, toStartDate, fromEndDate,
-	toEndDate string, isCurrentlyInUse, isExpired *bool, count uint32, sort bool) ([]Package, error) {
+	toEndDate string, isCurrentlyInUse, isExpired *bool, count uint32,
+	sort bool) ([]Package, error) {
 	packages := []Package{}
 
 	tx := p.Db.GetGormDb().Preload(clause.Associations)
@@ -159,7 +161,8 @@ func (p *packageRepo) GetBySim(simId uuid.UUID) ([]Package, error) {
 	return packages, nil
 }
 
-func (p *packageRepo) Update(packageIds []uuid.UUID, pkg *Package, nestedFunc func(*Package, *gorm.DB) error) error {
+func (p *packageRepo) Update(packageIds []uuid.UUID, pkg *Package,
+	nestedFunc func(*Package, *gorm.DB) error) error {
 	if len(packageIds) == 0 {
 		return nil
 	}
@@ -207,7 +210,8 @@ func (p *packageRepo) Update(packageIds []uuid.UUID, pkg *Package, nestedFunc fu
 	return err
 }
 
-func (p *packageRepo) Delete(packageId uuid.UUID, nestedFunc func(uuid.UUID, *gorm.DB) error) error {
+func (p *packageRepo) Delete(packageId uuid.UUID,
+	nestedFunc func(uuid.UUID, *gorm.DB) error) error {
 	err := p.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("id = ? AND is_currently_in_use = ?", packageId, false).
 			Delete(&Package{})

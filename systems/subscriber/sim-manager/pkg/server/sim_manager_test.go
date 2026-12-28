@@ -460,8 +460,8 @@ func TestSimManagerServer_ListSims(t *testing.T) {
 		simRepo := &mocks.SimRepo{}
 		agentFactory := &mocks.AgentFactory{}
 
-		simRepo.On("List", "", "", "", "", ukama.SimTypeUnknown, ukama.SimStatusUnknown, uint32(0), false,
-			uint32(0), false).Return(nil, errors.New("sim list error"))
+		simRepo.On("List", "", "", "", "", ukama.SimTypeUnknown, ukama.SimStatusUnknown,
+			uint32(0), false, uint32(0), false).Return(nil, errors.New("sim list error"))
 
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, agentFactory,
 			nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
@@ -559,7 +559,8 @@ func TestSimManagerServer_GetSim(t *testing.T) {
 			ReturnArguments.Get(0).(*mocks.AgentAdapter)
 
 		agentAdapter.On("GetSim", mock.Anything,
-			sim.Iccid).Return(nil, errors.New("fail to get sim details from remote agent")).Once()
+			sim.Iccid).
+			Return(nil, errors.New("fail to get sim details from remote agent")).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, agentFactory,
 			nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
@@ -579,7 +580,8 @@ func TestSimManagerServer_GetSim(t *testing.T) {
 		simRepo.On("Get", simId).Return(nil, gorm.ErrRecordNotFound).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		simResp, err := s.GetSim(context.TODO(), &pb.SimRequest{
 			SimId: simId.String()})
 
@@ -594,7 +596,8 @@ func TestSimManagerServer_GetSim(t *testing.T) {
 		simId := "1"
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		simResp, err := s.GetSim(context.TODO(), &pb.SimRequest{
 			SimId: simId})
 
@@ -623,8 +626,8 @@ func TestSimManagerServer_GetUsages(t *testing.T) {
 			ReturnArguments.Get(0).(*sims.Sim)
 
 		packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return([]sims.Package{}, nil).Once()
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything).Return([]sims.Package{}, nil).Once()
 
 		agentAdapter := agentFactory.On("GetAgentAdapter", sim.Type).
 			Return(&mocks.AgentAdapter{}, true).
@@ -632,8 +635,8 @@ func TestSimManagerServer_GetUsages(t *testing.T) {
 			ReturnArguments.Get(0).(*mocks.AgentAdapter)
 
 		agentAdapter.On("GetUsages", mock.Anything,
-			sim.Iccid, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return(map[string]any{}, map[string]any{}, nil).Once()
+			sim.Iccid, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything).Return(map[string]any{}, map[string]any{}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, agentFactory,
 			nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
@@ -655,7 +658,8 @@ func TestSimManagerServer_GetUsages(t *testing.T) {
 		simRepo.On("Get", simId).Return(nil, gorm.ErrRecordNotFound).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		usagesResp, err := s.GetUsages(context.TODO(), &pb.UsageRequest{
 			SimId: simId.String(),
 			Type:  ukama.CdrTypeData.String(),
@@ -672,7 +676,8 @@ func TestSimManagerServer_GetUsages(t *testing.T) {
 		simId := "1"
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		usagesResp, err := s.GetUsages(context.TODO(), &pb.UsageRequest{
 			SimId: simId})
@@ -694,8 +699,8 @@ func TestSimManagerServer_GetUsages(t *testing.T) {
 			ReturnArguments.Get(0).(*mocks.AgentAdapter)
 
 		agentAdapter.On("GetUsages", mock.Anything,
-			"", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return(map[string]any{}, map[string]any{}, nil).Once()
+			"", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything).Return(map[string]any{}, map[string]any{}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, agentFactory,
 			nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
@@ -740,7 +745,8 @@ func TestSimManagerServer_GetSimsBySubscriber(t *testing.T) {
 				}}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		simResp, err := s.GetSimsBySubscriber(context.TODO(),
 			&pb.GetSimsBySubscriberRequest{SubscriberId: subscriberId.String()})
 
@@ -760,9 +766,11 @@ func TestSimManagerServer_GetSimsBySubscriber(t *testing.T) {
 			nil, errors.New("some unexpected error has occurred")).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
-		simResp, err := s.GetSimsBySubscriber(context.TODO(), &pb.GetSimsBySubscriberRequest{
-			SubscriberId: subscriberId.String()})
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
+		simResp, err := s.GetSimsBySubscriber(context.TODO(),
+			&pb.GetSimsBySubscriberRequest{
+				SubscriberId: subscriberId.String()})
 
 		assert.Error(t, err)
 		assert.Nil(t, simResp)
@@ -775,10 +783,12 @@ func TestSimManagerServer_GetSimsBySubscriber(t *testing.T) {
 		subscriberId := "1"
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		simResp, err := s.GetSimsBySubscriber(context.TODO(), &pb.GetSimsBySubscriberRequest{
-			SubscriberId: subscriberId})
+		simResp, err := s.GetSimsBySubscriber(context.TODO(),
+			&pb.GetSimsBySubscriberRequest{
+				SubscriberId: subscriberId})
 
 		assert.Error(t, err)
 		assert.Nil(t, simResp)
@@ -801,7 +811,8 @@ func TestSimManagerServer_GetSimsByNetwork(t *testing.T) {
 				}}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		simResp, err := s.GetSimsByNetwork(context.TODO(),
 			&pb.GetSimsByNetworkRequest{NetworkId: networkId.String()})
 
@@ -821,7 +832,8 @@ func TestSimManagerServer_GetSimsByNetwork(t *testing.T) {
 			nil, errors.New("some unexpected error has occurred")).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		simResp, err := s.GetSimsByNetwork(context.TODO(), &pb.GetSimsByNetworkRequest{
 			NetworkId: networkId.String()})
 
@@ -836,7 +848,8 @@ func TestSimManagerServer_GetSimsByNetwork(t *testing.T) {
 		networkId := "1"
 
 		s := server.NewSimManagerServer(OrgName, simRepo,
-			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		simResp, err := s.GetSimsByNetwork(context.TODO(), &pb.GetSimsByNetworkRequest{
 			NetworkId: networkId})
 
@@ -861,7 +874,8 @@ func TestSimManagerServer_GetPackagesForSim(t *testing.T) {
 				}}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, nil, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.GetPackagesForSim(context.TODO(),
 			&pb.GetPackagesForSimRequest{SimId: simId.String()})
@@ -882,7 +896,8 @@ func TestSimManagerServer_GetPackagesForSim(t *testing.T) {
 			nil, errors.New("some unexpected error has occurred")).Once()
 
 		s := server.NewSimManagerServer(OrgName, nil, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.GetPackagesForSim(context.TODO(), &pb.GetPackagesForSimRequest{
 			SimId: simId.String()})
@@ -898,7 +913,8 @@ func TestSimManagerServer_GetPackagesForSim(t *testing.T) {
 		simId := "1"
 
 		s := server.NewSimManagerServer(OrgName, nil, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.GetPackagesForSim(context.TODO(), &pb.GetPackagesForSimRequest{
 			SimId: simId})
@@ -972,11 +988,11 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			Once().
 			ReturnArguments.Get(0).(*splmocks.SimServiceClient)
 
-		simPoolResp := simPoolClient.On("Get", mock.Anything,
-			&splpb.GetRequest{IsPhysicalSim: false,
+		simPoolResp := simPoolClient.On("Claim", mock.Anything,
+			&splpb.ClaimRequest{IsPhysicalSim: false,
 				SimType: simTypeTest,
 			}).
-			Return(&splpb.GetResponse{
+			Return(&splpb.ClaimResponse{
 				Sim: &splpb.Sim{
 					Iccid:      testIccid,
 					IsPhysical: false,
@@ -984,7 +1000,7 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 					QrCode:     "test-qr-code",
 				},
 			}, nil).Once().
-			ReturnArguments.Get(0).(*splpb.GetResponse)
+			ReturnArguments.Get(0).(*splpb.ClaimResponse)
 
 		sim := &sims.Sim{
 			SubscriberId:     subscriberId,
@@ -1033,7 +1049,9 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 				req.ItemType == "package" &&
 				req.Metadata["sim"] != "" &&
 				req.Metadata["provisioned"] == "true"
-		})).Return(&cpay.PaymentInfo{Id: uuid.NewV4().String(), Status: "completed"}, nil).Once()
+		})).
+			Return(&cpay.PaymentInfo{Id: uuid.NewV4().String(), Status: "completed"},
+				nil).Once()
 
 		orgClient.On("Get", OrgName).
 			Return(&cnuc.OrgInfo{
@@ -1047,7 +1065,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			}, nil).Once()
 
 		var publishedEvt *epb.EventSimAllocation
-		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once().
+		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).
+			Once().
 			Run(func(args mock.Arguments) {
 				publishedEvt, _ = args.Get(1).(*epb.EventSimAllocation)
 			})
@@ -1059,8 +1078,9 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			mock.Anything).Return([]sims.Sim{}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, agentFactory,
-			packageClient, subscriberService, simPoolService, tokCodec, msgbusClient, orgId.String(), "",
-			netClient, orgClient, userClient, paymentClient, maxSimsPerSubscriber)
+			packageClient, subscriberService, simPoolService, tokCodec, msgbusClient,
+			orgId.String(), "", netClient, orgClient, userClient, paymentClient,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(), NetworkId: networkId.String(),
@@ -1087,6 +1107,7 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		subscriberClient.AssertExpectations(t)
 		simPoolService.AssertExpectations(t)
 		simPoolClient.AssertExpectations(t)
+		simPoolClient.AssertNotCalled(t, "Release", mock.Anything, mock.Anything)
 		packageRepo.AssertExpectations(t)
 		packageClient.AssertExpectations(t)
 		paymentClient.AssertExpectations(t)
@@ -1139,17 +1160,16 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			Return(packageInfo, nil).
 			Times(1)
 
-		simPoolClient := simPoolService.On("GetClient").
-			Return(&splmocks.SimServiceClient{}, nil).
-			Once().
-			ReturnArguments.Get(0).(*splmocks.SimServiceClient)
+		netClient := &cmocks.NetworkClient{}
+		netClient.On("Get", networkId.String()).Return(&creg.NetworkInfo{}, nil).Once()
 
 		tokCodec.On("GetIccidFromToken", "lol").
 			Return("", errors.New("failed to decode sim token")).
 			Times(1)
 
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, nil,
-			packageClient, subscriberService, simPoolService, tokCodec, nil, orgId.String(), "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			packageClient, subscriberService, simPoolService, tokCodec, nil,
+			orgId.String(), "", netClient, nil, nil, nil, maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(), NetworkId: networkId.String(),
@@ -1162,8 +1182,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		simRepo.AssertExpectations(t)
 		subscriberService.AssertExpectations(t)
 		subscriberClient.AssertExpectations(t)
-		simPoolService.AssertExpectations(t)
-		simPoolClient.AssertExpectations(t)
+		simPoolService.AssertNotCalled(t, "GetClient")
+		netClient.AssertExpectations(t)
 		packageClient.AssertExpectations(t)
 	})
 
@@ -1214,8 +1234,12 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		simPoolService.On("GetClient").
 			Return(nil, errors.New("failed to get sim pool service client"))
 
+		netClient := &cmocks.NetworkClient{}
+		netClient.On("Get", networkId.String()).Return(&creg.NetworkInfo{}, nil).Once()
+
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, nil,
-			packageClient, subscriberService, simPoolService, tokCodec, nil, orgId.String(), "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			packageClient, subscriberService, simPoolService, tokCodec, nil,
+			orgId.String(), "", netClient, nil, nil, nil, maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(), NetworkId: networkId.String(),
@@ -1305,7 +1329,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			packageClient, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			packageClient, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil,
+			nil, maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(),
@@ -1351,7 +1376,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			Return(nil, errors.New("package not found")).Once()
 
 		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			packageClient, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			packageClient, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil,
+			nil, maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(),
@@ -1392,7 +1418,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			nil, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(),
@@ -1427,7 +1454,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			Return(nil, errors.New("subscriber record not found")).Once()
 
 		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			nil, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(),
@@ -1455,7 +1483,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 			Return(nil, errors.New("failed to get subscriber service client"))
 
 		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			nil, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, subscriberService, nil, tokCodec, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: subscriberId.String(),
@@ -1477,7 +1506,8 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 		tokCodec := &mocks.Codec{}
 
 		s := server.NewSimManagerServer(OrgName, nil, nil, nil,
-			nil, nil, nil, tokCodec, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, tokCodec, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 			SubscriberId: "lol",
@@ -1494,7 +1524,7 @@ func TestSimManagerServer_AllocateSim(t *testing.T) {
 
 func newAllocationDeps(subscriberId, networkId uuid.UUID) (
 	*mocks.SubscriberRegistryClientProvider, *mocks.SimPoolClientProvider,
-	*cmocks.NetworkClient) {
+	*splmocks.SimServiceClient, *cmocks.NetworkClient) {
 	subscriberClient := &subsmocks.RegistryServiceClient{}
 	subscriberClient.On("Get", mock.Anything, mock.Anything).
 		Return(&subspb.GetSubscriberResponse{
@@ -1508,10 +1538,6 @@ func newAllocationDeps(subscriberId, networkId uuid.UUID) (
 	subscriberService.On("GetClient").Return(subscriberClient, nil)
 
 	simPoolClient := &splmocks.SimServiceClient{}
-	simPoolClient.On("Get", mock.Anything, mock.Anything).
-		Return(&splpb.GetResponse{
-			Sim: &splpb.Sim{Iccid: testIccid, SimType: simTypeTest},
-		}, nil)
 
 	simPoolService := &mocks.SimPoolClientProvider{}
 	simPoolService.On("GetClient").Return(simPoolClient, nil)
@@ -1519,7 +1545,7 @@ func newAllocationDeps(subscriberId, networkId uuid.UUID) (
 	netClient := &cmocks.NetworkClient{}
 	netClient.On("Get", networkId.String()).Return(&creg.NetworkInfo{}, nil)
 
-	return subscriberService, simPoolService, netClient
+	return subscriberService, simPoolService, simPoolClient, netClient
 }
 
 func TestSimManagerServer_InvalidPlanSavesNothing(t *testing.T) {
@@ -1558,8 +1584,8 @@ func TestSimManagerServer_InvalidPlanSavesNothing(t *testing.T) {
 
 			packageRepo := &mocks.PackageRepo{}
 			msgbusClient := &cmocks.MsgBusServiceClient{}
-			subscriberService, simPoolService, netClient := newAllocationDeps(
-				subscriberId, networkId)
+			subscriberService, simPoolService, simPoolClient, netClient :=
+				newAllocationDeps(subscriberId, networkId)
 
 			s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil,
 				packageClient, subscriberService, simPoolService, nil, msgbusClient,
@@ -1574,6 +1600,7 @@ func TestSimManagerServer_InvalidPlanSavesNothing(t *testing.T) {
 
 			simRepo.AssertNotCalled(t, "AddWithSubscriberLimit", mock.Anything,
 				mock.Anything, mock.Anything)
+			simPoolClient.AssertNotCalled(t, "Claim", mock.Anything, mock.Anything)
 			packageRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
 			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
 				mock.Anything)
@@ -1664,14 +1691,18 @@ func TestSimManagerServer_AllocateSim_SubscriberSimLimit(t *testing.T) {
 
 			simRepo.On("CountHeldSims", subscriberId).Return(tt.held, tt.countErr).Once()
 
+			netClient := &cmocks.NetworkClient{}
+
 			if tt.reachesPool {
+				netClient.On("Get", networkId.String()).
+					Return(&creg.NetworkInfo{}, nil).Once()
 				simPoolService.On("GetClient").
 					Return(nil, errors.New("sim pool unavailable")).Once()
 			}
 
 			s := server.NewSimManagerServer(OrgName, simRepo, nil, nil,
-				packageClient, subscriberService, simPoolService, nil, nil, "", "", nil, nil, nil, nil,
-				tt.allowed)
+				packageClient, subscriberService, simPoolService, nil, nil, orgId, "",
+				netClient, nil, nil, nil, tt.allowed)
 
 			resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 				SubscriberId: subscriberId.String(), NetworkId: networkId.String(),
@@ -1686,6 +1717,7 @@ func TestSimManagerServer_AllocateSim_SubscriberSimLimit(t *testing.T) {
 			simRepo.AssertNotCalled(t, "AddWithSubscriberLimit", mock.Anything,
 				mock.Anything, mock.Anything)
 			simPoolService.AssertExpectations(t)
+			netClient.AssertExpectations(t)
 			subscriberService.AssertExpectations(t)
 			subscriberClient.AssertExpectations(t)
 			packageClient.AssertExpectations(t)
@@ -1694,14 +1726,26 @@ func TestSimManagerServer_AllocateSim_SubscriberSimLimit(t *testing.T) {
 }
 
 func TestSimManagerServer_AllocateSimSaveError(t *testing.T) {
+	tokenIccid := "8910300000003540855"
+
 	tests := []struct {
-		name     string
-		saveErr  error
-		wantCode codes.Code
+		name       string
+		simToken   string
+		saveErr    error
+		releaseErr error
+		wantIccid  string
+		wantCode   codes.Code
 	}{
-		{"InsertFailure", errors.New("package insert failure"), codes.Internal},
-		{"LostConcurrentAllocation", sims.ErrSubscriberSimLimitReached,
-			codes.FailedPrecondition},
+		{name: "InsertFailure", saveErr: errors.New("package insert failure"),
+			wantIccid: testIccid, wantCode: codes.Internal},
+		{name: "LostConcurrentAllocation", saveErr: sims.ErrSubscriberSimLimitReached,
+			wantIccid: testIccid, wantCode: codes.FailedPrecondition},
+		{name: "TokenSimInsertFailure", simToken: "token",
+			saveErr: errors.New("package insert failure"), wantIccid: tokenIccid,
+			wantCode: codes.Internal},
+		{name: "ReleaseFailureKeepsSaveError", saveErr: sims.ErrSubscriberSimLimitReached,
+			releaseErr: status.Error(codes.Unavailable, "sim pool unavailable"),
+			wantIccid:  testIccid, wantCode: codes.FailedPrecondition},
 	}
 
 	for _, tt := range tests {
@@ -1720,17 +1764,100 @@ func TestSimManagerServer_AllocateSimSaveError(t *testing.T) {
 
 			simRepo := &mocks.SimRepo{}
 			simRepo.On("CountHeldSims", subscriberId).Return(int64(0), nil).Once()
-			simRepo.On("AddWithSubscriberLimit", mock.Anything, maxSimsPerSubscriber,
-				mock.Anything).Return(tt.saveErr).Once()
+			simRepo.On("AddWithSubscriberLimit", mock.MatchedBy(func(sim *sims.Sim) bool {
+				return sim.Iccid == tt.wantIccid
+			}), maxSimsPerSubscriber, mock.Anything).Return(tt.saveErr).Once()
+
+			tokCodec := &mocks.Codec{}
+			claimReq := &splpb.ClaimRequest{SimType: simTypeTest}
+			if tt.simToken != "" {
+				tokCodec.On("GetIccidFromToken", tt.simToken).
+					Return(tokenIccid, nil).Once()
+				claimReq.Iccid = tokenIccid
+			}
 
 			msgbusClient := &cmocks.MsgBusServiceClient{}
 			paymentClient := &cmocks.PaymentClient{}
-			subscriberService, simPoolService, netClient := newAllocationDeps(
-				subscriberId, networkId)
+			subscriberService, simPoolService, simPoolClient, netClient :=
+				newAllocationDeps(subscriberId, networkId)
+			simPoolClient.On("Claim", mock.Anything, claimReq).
+				Return(&splpb.ClaimResponse{
+					Sim: &splpb.Sim{Iccid: tt.wantIccid, SimType: simTypeTest},
+				}, nil).Once()
+			simPoolClient.On("Release", mock.Anything,
+				&splpb.ReleaseRequest{Iccid: tt.wantIccid}).
+				Return(&splpb.ReleaseResponse{}, tt.releaseErr).Once()
 
 			s := server.NewSimManagerServer(OrgName, simRepo, nil, nil, packageClient,
-				subscriberService, simPoolService, nil, msgbusClient, orgId, "",
+				subscriberService, simPoolService, tokCodec, msgbusClient, orgId, "",
 				netClient, nil, nil, paymentClient, maxSimsPerSubscriber)
+
+			resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
+				SubscriberId: subscriberId.String(),
+				NetworkId:    networkId.String(),
+				PackageId:    packageId.String(),
+				SimType:      simTypeTest,
+				SimToken:     tt.simToken,
+			})
+
+			assert.Nil(t, resp)
+			assert.Equal(t, tt.wantCode, status.Code(err))
+			simRepo.AssertExpectations(t)
+			simPoolClient.AssertExpectations(t)
+			tokCodec.AssertExpectations(t)
+			paymentClient.AssertNotCalled(t, "Add", mock.Anything)
+			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+				mock.Anything)
+		})
+	}
+}
+
+func TestSimManagerServer_AllocateSimClaimError(t *testing.T) {
+	tests := []struct {
+		name     string
+		netErr   error
+		claimErr error
+		wantCode codes.Code
+	}{
+		{name: "NetworkLookupFailure", netErr: errors.New("network unavailable"),
+			wantCode: codes.NotFound},
+		{name: "NoFreeSim",
+			claimErr: status.Error(codes.NotFound, "sim-pool record not found"),
+			wantCode: codes.NotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			subscriberId, networkId := uuid.NewV4(), uuid.NewV4()
+			packageId := uuid.NewV4()
+
+			packageClient := &cmocks.PackageClient{}
+			packageClient.On("Get", packageId.String()).Return(&cdplan.PackageInfo{
+				IsActive:   true,
+				Duration:   3600,
+				SimType:    simTypeTest,
+				DataVolume: 10,
+				DataUnit:   "GB",
+			}, nil)
+
+			simRepo := &mocks.SimRepo{}
+			simRepo.On("CountHeldSims", subscriberId).Return(int64(0), nil).Once()
+
+			subscriberService, simPoolService, simPoolClient, _ := newAllocationDeps(
+				subscriberId, networkId)
+
+			netClient := &cmocks.NetworkClient{}
+			netClient.On("Get", networkId.String()).
+				Return(&creg.NetworkInfo{}, tt.netErr).Once()
+
+			if tt.netErr == nil {
+				simPoolClient.On("Claim", mock.Anything, mock.Anything).
+					Return(nil, tt.claimErr).Once()
+			}
+
+			s := server.NewSimManagerServer(OrgName, simRepo, nil, nil, packageClient,
+				subscriberService, simPoolService, nil, nil, orgId, "", netClient, nil,
+				nil, nil, maxSimsPerSubscriber)
 
 			resp, err := s.AllocateSim(context.TODO(), &pb.AllocateSimRequest{
 				SubscriberId: subscriberId.String(),
@@ -1741,10 +1868,13 @@ func TestSimManagerServer_AllocateSimSaveError(t *testing.T) {
 
 			assert.Nil(t, resp)
 			assert.Equal(t, tt.wantCode, status.Code(err))
-			simRepo.AssertExpectations(t)
-			paymentClient.AssertNotCalled(t, "Add", mock.Anything)
-			msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
-				mock.Anything)
+			simRepo.AssertNotCalled(t, "AddWithSubscriberLimit", mock.Anything,
+				mock.Anything, mock.Anything)
+			simPoolClient.AssertExpectations(t)
+			simPoolClient.AssertNotCalled(t, "Release", mock.Anything, mock.Anything)
+			if tt.netErr != nil {
+				simPoolClient.AssertNotCalled(t, "Claim", mock.Anything, mock.Anything)
+			}
 		})
 	}
 }
@@ -1757,12 +1887,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 		simId := uuid.NewV4()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: "lol",
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: "lol",
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -1782,12 +1914,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOn.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOn.String(),
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -1807,12 +1941,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOff.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOff.String(),
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -1836,12 +1972,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOn.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOn.String(),
+			})
 
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Nil(t, resp)
@@ -1866,12 +2004,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOff.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOff.String(),
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -1900,12 +2040,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			agentFactory, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			agentFactory, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOff.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOff.String(),
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -1938,15 +2080,18 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			ReturnArguments.Get(0).(*mocks.AgentAdapter)
 
 		agentAdapter.On("Update", mock.Anything,
-			mock.Anything).Return(errors.New("fail to deactivate sim on remove agent")).Once()
+			mock.Anything).Return(errors.New("fail to deactivate sim on remove agent")).
+			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			agentFactory, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			agentFactory, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOff.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOff.String(),
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -1983,12 +2128,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			Return(errors.New("sim status update failure")).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			agentFactory, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			agentFactory, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOff.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOff.String(),
+			})
 
 		assert.Error(t, err)
 		assert.Nil(t, resp)
@@ -2018,12 +2165,13 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 
 		simRepo.On("UpdateWithStatusGuard",
 			mock.MatchedBy(func(s *sims.Sim) bool {
-				return s.Status == ukama.SimStatusServiceOff && s.ServiceOffReason == sims.ServiceOffReasonOperator
+				return s.Status == ukama.SimStatusServiceOff &&
+					s.ServiceOffReason == sims.ServiceOffReasonOperator
 			}), ukama.SimStatusServiceOn, mock.Anything).Return(nil).Once()
 
-		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return([]sims.Sim{}, nil).Once()
+		simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+			mock.Anything).Return([]sims.Sim{}, nil).Once()
 
 		agentAdapter := agentFactory.On("GetAgentAdapter", sim.Type).
 			Return(&mocks.AgentAdapter{}, true).
@@ -2036,12 +2184,14 @@ func TestSimManagerServer_ToggleSimServiceStatus(t *testing.T) {
 			mock.Anything).Return(nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			agentFactory, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			agentFactory, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
-		resp, err := s.ToggleSimServiceStatus(context.TODO(), &pb.ToggleSimServiceStatusRequest{
-			SimId:  simId.String(),
-			Status: ukama.SimStatusServiceOff.String(),
-		})
+		resp, err := s.ToggleSimServiceStatus(context.TODO(),
+			&pb.ToggleSimServiceStatusRequest{
+				SimId:  simId.String(),
+				Status: ukama.SimStatusServiceOff.String(),
+			})
 
 		assert.NoError(t, err)
 		assert.NotNil(t, resp)
@@ -2317,7 +2467,8 @@ func TestSimManagerServer_RemovePackageForSim(t *testing.T) {
 			mock.Anything).Return(nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
 
 		resp, err := s.RemovePackageForSim(context.TODO(), &pb.PackageRequest{
@@ -2357,7 +2508,8 @@ func TestSimManagerServer_RemovePackageForSim(t *testing.T) {
 			mock.Anything).Return(gorm.ErrRecordNotFound).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.RemovePackageForSim(context.TODO(), &pb.PackageRequest{
 			PackageId: packageId.String(),
@@ -2386,7 +2538,8 @@ func TestSimManagerServer_RemovePackageForSim(t *testing.T) {
 			Return(sims.ErrPackageInUse).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.RemovePackageForSim(context.TODO(), &pb.PackageRequest{
 			PackageId: packageId.String(),
@@ -2406,7 +2559,8 @@ func TestSimManagerServer_RemovePackageForSim(t *testing.T) {
 		packageId := "1"
 
 		s := server.NewSimManagerServer(OrgName, nil, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.RemovePackageForSim(context.TODO(), &pb.PackageRequest{
 			PackageId: packageId})
@@ -2437,7 +2591,8 @@ func TestSimManagerServer_RemovePackageForSim(t *testing.T) {
 			}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo,
-			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.RemovePackageForSim(context.TODO(), &pb.PackageRequest{
 			PackageId: packageId.String(),
@@ -2462,7 +2617,8 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 		startDate := "lol"
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil, packageClient,
-			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AddPackageForSim(context.TODO(), &pb.AddPackageRequest{
 			SimId:     simId.String(),
@@ -2502,7 +2658,8 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 		}, nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil, packageClient,
-			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, orgId.String(), "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.AddPackageForSim(context.TODO(), &pb.AddPackageRequest{
 			SimId:     simId.String(),
@@ -2659,7 +2816,8 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, agentFactory,
-			nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.TerminateSim(context.TODO(), &pb.SimRequest{
 			SimId: simId.String(),
@@ -2684,7 +2842,8 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 			Once()
 
 		s := server.NewSimManagerServer(OrgName, simRepo, nil, agentFactory,
-			nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+			nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil,
+			maxSimsPerSubscriber)
 
 		resp, err := s.TerminateSim(context.TODO(), &pb.SimRequest{
 			SimId: simId.String(),
@@ -2723,7 +2882,8 @@ func TestSimManagerServer_TerminateSim(t *testing.T) {
 				Once()
 
 			s := server.NewSimManagerServer(OrgName, simRepo, nil, nil,
-				nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil, maxSimsPerSubscriber)
+				nil, nil, nil, nil, msgbusClient, "", "", nil, nil, nil, nil,
+				maxSimsPerSubscriber)
 
 			resp, err := s.TerminateSim(context.TODO(), &pb.SimRequest{
 				SimId: simId.String(),

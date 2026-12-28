@@ -34,7 +34,8 @@ type simPoolClientProvider struct {
 	timeout        time.Duration
 }
 
-func NewSimPoolClientProvider(simPoolHost string, timeout time.Duration) SimPoolClientProvider {
+func NewSimPoolClientProvider(simPoolHost string,
+	timeout time.Duration) SimPoolClientProvider {
 	return &simPoolClientProvider{simPoolHost: simPoolHost, timeout: timeout}
 }
 
@@ -47,12 +48,15 @@ func (sp *simPoolClientProvider) GetClient() (pb.SimServiceClient, error) {
 
 		log.Infoln("Connecting to Sim Pool service ", sp.simPoolHost)
 
-		conn, err := grpc.NewClient(sp.simPoolHost, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		conn, err := grpc.NewClient(sp.simPoolHost,
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithUnaryInterceptor(timeoutUnaryClientInterceptor(sp.timeout)))
 		if err != nil {
-			log.Errorf("Failed to connect to Sim Pool service %s. Error: %v", sp.simPoolHost, err)
+			log.Errorf("Failed to connect to Sim Pool service %s. Error: %v",
+				sp.simPoolHost, err)
 
-			return nil, fmt.Errorf("failed to connect to remote Sim Pool service: %w", err)
+			return nil, fmt.Errorf("failed to connect to remote Sim Pool service: %w",
+				err)
 		}
 
 		sp.simPoolService = pb.NewSimServiceClient(conn)

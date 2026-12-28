@@ -33,8 +33,12 @@ type subscriberRegistryClientProvider struct {
 	timeout                   time.Duration
 }
 
-func NewSubscriberRegistryClientProvider(subscriberRegistryHost string, timeout time.Duration) SubscriberRegistryClientProvider {
-	return &subscriberRegistryClientProvider{subscriberRegistryHost: subscriberRegistryHost, timeout: timeout}
+func NewSubscriberRegistryClientProvider(subscriberRegistryHost string,
+	timeout time.Duration) SubscriberRegistryClientProvider {
+	return &subscriberRegistryClientProvider{
+		subscriberRegistryHost: subscriberRegistryHost,
+		timeout:                timeout,
+	}
 }
 
 func (p *subscriberRegistryClientProvider) GetClient() (pb.RegistryServiceClient, error) {
@@ -50,9 +54,11 @@ func (p *subscriberRegistryClientProvider) GetClient() (pb.RegistryServiceClient
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithUnaryInterceptor(timeoutUnaryClientInterceptor(p.timeout)))
 		if err != nil {
-			log.Errorf("Failed to connect to Subscriber Registry service %s. Error: %v", p.subscriberRegistryHost, err)
+			log.Errorf("Failed to connect to Subscriber Registry service %s. Error: %v",
+				p.subscriberRegistryHost, err)
 
-			return nil, fmt.Errorf("failed to connect to remote Subscriber Registry service: %w", err)
+			return nil, fmt.Errorf("failed to connect to remote Subscriber "+
+				"Registry service: %w", err)
 		}
 
 		p.subscriberRegistryService = pb.NewRegistryServiceClient(conn)

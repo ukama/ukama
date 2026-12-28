@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/ukama/ukama/systems/common/grpc"
 	"github.com/ukama/ukama/systems/common/msgbus"
 	"github.com/ukama/ukama/systems/common/ukama"
@@ -21,7 +23,6 @@ import (
 	"github.com/ukama/ukama/systems/subscriber/sim-manager/pkg"
 	"github.com/ukama/ukama/systems/subscriber/sim-manager/pkg/clients/adapters"
 	"github.com/ukama/ukama/systems/subscriber/sim-manager/pkg/clients/providers"
-	"gorm.io/gorm"
 
 	log "github.com/sirupsen/logrus"
 	mb "github.com/ukama/ukama/systems/common/msgBusServiceClient"
@@ -54,10 +55,13 @@ type SimManagerEventServer struct {
 	epb.UnimplementedEventNotificationServiceServer
 }
 
-func NewSimManagerEventServer(orgName, orgId string, simRepo sims.SimRepo, packageRepo sims.PackageRepo, agentFactory adapters.AgentFactory,
-	packageClient cdplan.PackageClient, subscriberRegistryService providers.SubscriberRegistryClientProvider,
+func NewSimManagerEventServer(orgName, orgId string, simRepo sims.SimRepo,
+	packageRepo sims.PackageRepo, agentFactory adapters.AgentFactory,
+	packageClient cdplan.PackageClient,
+	subscriberRegistryService providers.SubscriberRegistryClientProvider,
 	networkClient creg.NetworkClient, nucleusOrgClient cnuc.OrgClient,
-	nucleusUserClient cnuc.UserClient, msgBus mb.MsgBusServiceClient, pushMetricHost string) *SimManagerEventServer {
+	nucleusUserClient cnuc.UserClient, msgBus mb.MsgBusServiceClient,
+	pushMetricHost string) *SimManagerEventServer {
 	return &SimManagerEventServer{
 		simRepo:                   simRepo,
 		packageRepo:               packageRepo,
@@ -68,7 +72,8 @@ func NewSimManagerEventServer(orgName, orgId string, simRepo sims.SimRepo, packa
 		nucleusUserClient:         nucleusUserClient,
 		subscriberRegistryService: subscriberRegistryService,
 		msgbus:                    msgBus,
-		baseRoutingKey: msgbus.NewRoutingKeyBuilder().SetCloudSource().SetSystem(pkg.SystemName).
+		baseRoutingKey: msgbus.NewRoutingKeyBuilder().SetCloudSource().
+			SetSystem(pkg.SystemName).
 			SetOrgName(orgName).SetService(pkg.ServiceName),
 		orgName:       orgName,
 		orgId:         orgId,
@@ -76,11 +81,14 @@ func NewSimManagerEventServer(orgName, orgId string, simRepo sims.SimRepo, packa
 	}
 }
 
-func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.Event) (*epb.EventResponse, error) {
-	log.Infof("Received a message with Routing key %s and Message %+v", e.RoutingKey, e.Msg)
+func (es *SimManagerEventServer) EventNotification(ctx context.Context,
+	e *epb.Event) (*epb.EventResponse, error) {
+	log.Infof("Received a message with Routing key %s and Message %+v", e.RoutingKey,
+		e.Msg)
 
 	switch e.RoutingKey {
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.payments.processor.payment.success"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.payments.processor.payment.success"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.Payment](e.Msg)
 		if err != nil {
 			return nil, err
@@ -91,7 +99,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.operator.cdr.cdr.create"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.operator.cdr.cdr.create"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.EventOperatorCdrReport](e.Msg)
 		if err != nil {
 			return nil, err
@@ -102,7 +111,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.ukamaagent.cdr.cdr.create"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.ukamaagent.cdr.cdr.create"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.CDRReported](e.Msg)
 		if err != nil {
 			return nil, err
@@ -113,7 +123,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.ukamaagent.asr.activesubscriber.create"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.ukamaagent.asr.activesubscriber.create"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.AsrProfileCreated](e.Msg)
 		if err != nil {
 			return nil, err
@@ -124,7 +135,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.ukamaagent.asr.activesubscriber.delete"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.ukamaagent.asr.activesubscriber.delete"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.AsrProfileDeleted](e.Msg)
 		if err != nil {
 			return nil, err
@@ -135,7 +147,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.ukamaagent.asr.policy.violation"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.ukamaagent.asr.policy.violation"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.PolicyViolation](e.Msg)
 		if err != nil {
 			return nil, err
@@ -146,7 +159,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 			return nil, err
 		}
 
-	case msgbus.PrepareRoute(es.orgName, "event.cloud.local.{{ .Org}}.subscriber.simmanager.sim.addpackage"):
+	case msgbus.PrepareRoute(es.orgName,
+		"event.cloud.local.{{ .Org}}.subscriber.simmanager.sim.addpackage"):
 		msg, err := cpb.UnmarshalProtoEvent[epb.EventSimAddPackage](e.Msg)
 		if err != nil {
 			return nil, err
@@ -163,7 +177,8 @@ func (es *SimManagerEventServer) EventNotification(ctx context.Context, e *epb.E
 	return &epb.EventResponse{}, nil
 }
 
-func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string, msg *epb.Payment) error {
+func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string,
+	msg *epb.Payment) error {
 	log.Infof("Keys %s and Proto is: %+v", key, msg)
 
 	paymentStatus := ukama.ParseStatusType(msg.Status)
@@ -178,24 +193,28 @@ func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string, 
 
 	err := json.Unmarshal(msg.Metadata, &metadata)
 	if err != nil {
-		return fmt.Errorf("failed to Unmarshal payment metadata as map[string]string: %w", err)
+		return fmt.Errorf("failed to Unmarshal payment metadata as map[string]string: %w",
+			err)
 	}
 
 	simId, ok := metadata[metadataSimKey]
 	if !ok {
-		return fmt.Errorf("missing sim metadata for successful package payment: %s", msg.ItemId)
+		return fmt.Errorf("missing sim metadata for successful package payment: %s",
+			msg.ItemId)
 	}
 
 	// Payments recorded by sim allocation already provisioned the package
 	// (added inline in AllocateSim), so skip adding it again here. The payment
 	// is still a valid sale record; only the package-add is suppressed.
 	if metadata[metadataProvisionedKey] == metadataProvisionedYes {
-		log.Infof("payment for sim %s is already provisioned; skipping package add", simId)
+		log.Infof("payment for sim %s is already provisioned; skipping package add",
+			simId)
 
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*handlerTimeoutFactor)
+	ctx, cancel := context.WithTimeout(context.Background(),
+		time.Second*handlerTimeoutFactor)
 	defer cancel()
 
 	startDate := time.Now().UTC().Format(time.RFC3339)
@@ -203,12 +222,14 @@ func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string, 
 	log.Infof("Adding package %s to sim %s", msg.ItemId, simId)
 
 	// The sale is already settled, so a package retired since then must still be delivered.
-	return addPackageForSim(ctx, simId, msg.ItemId, startDate, true, es.simRepo, es.packageRepo, es.packageClient,
-		es.orgName, es.orgId, es.metricsPusher, es.nucleusOrgClient, es.nucleusUserClient,
-		es.subscriberRegistryService, es.networkClient, es.msgbus, es.baseRoutingKey)
+	return addPackageForSim(ctx, simId, msg.ItemId, startDate, true, es.simRepo,
+		es.packageRepo, es.packageClient, es.orgName, es.orgId, es.metricsPusher,
+		es.nucleusOrgClient, es.nucleusUserClient, es.subscriberRegistryService,
+		es.networkClient, es.msgbus, es.baseRoutingKey)
 }
 
-func (es *SimManagerEventServer) handleOperatorCdrCreateEvent(key string, cdr *epb.EventOperatorCdrReport) error {
+func (es *SimManagerEventServer) handleOperatorCdrCreateEvent(key string,
+	cdr *epb.EventOperatorCdrReport) error {
 	log.Infof("Keys %s and Proto is: %+v", key, cdr)
 
 	if cdr.Type != ukama.CdrTypeData.String() {
@@ -249,7 +270,8 @@ func (es *SimManagerEventServer) handleOperatorCdrCreateEvent(key string, cdr *e
 	return nil
 }
 
-func (es *SimManagerEventServer) handleUkamaAgentCdrCreateEvent(key string, cdr *epb.CDRReported) error {
+func (es *SimManagerEventServer) handleUkamaAgentCdrCreateEvent(key string,
+	cdr *epb.CDRReported) error {
 	log.Infof("Keys %s and Proto is: %+v", key, cdr)
 
 	sim, err := es.getSimOfType("", cdr.Imsi, ukama.SimTypeUkamaData,
@@ -282,7 +304,8 @@ func (es *SimManagerEventServer) handleUkamaAgentCdrCreateEvent(key string, cdr 
 	return nil
 }
 
-func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key string, asrProfile *epb.AsrProfileCreated) error {
+func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key string,
+	asrProfile *epb.AsrProfileCreated) error {
 	log.Infof("Keys %s and Proto is: %+v", key, asrProfile)
 
 	sim, err := es.getSimOfType(asrProfile.Subscriber.Iccid, "", ukama.SimTypeUkamaData,
@@ -314,7 +337,8 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key strin
 		es.metricsPusher, es.msgbus, es.baseRoutingKey)
 }
 
-func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key string, asrProfile *epb.AsrProfileDeleted) error {
+func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key string,
+	asrProfile *epb.AsrProfileDeleted) error {
 	log.Infof("Keys %s and Proto is: %+v", key, asrProfile)
 
 	sim, err := es.getSimOfType(asrProfile.Subscriber.Iccid, "", ukama.SimTypeUkamaData,
@@ -325,11 +349,13 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key strin
 
 	log.Infof("Terminating all packages on sim %s", sim.Id.String())
 
-	err = expireAllPackagesForSim(sim.Id.String(), es.packageRepo, es.msgbus, es.baseRoutingKey)
+	err = expireAllPackagesForSim(sim.Id.String(), es.packageRepo, es.msgbus,
+		es.baseRoutingKey)
 	if err != nil {
 		log.Errorf("Failed to expire packages on sim %s. Error: %v", sim.Id.String(), err)
 
-		return fmt.Errorf("failed to expire packages on sim %s. Error: %w", sim.Id.String(), err)
+		return fmt.Errorf("failed to expire packages on sim %s. Error: %w",
+			sim.Id.String(), err)
 	}
 
 	// Terminating sim
@@ -358,7 +384,8 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key strin
 	return nil
 }
 
-func (es *SimManagerEventServer) handleUkamaAgentAsrPolicyViolationEvent(key string, violation *epb.PolicyViolation) error {
+func (es *SimManagerEventServer) handleUkamaAgentAsrPolicyViolationEvent(key string,
+	violation *epb.PolicyViolation) error {
 	log.Infof("Keys %s and Proto is: %+v", key, violation)
 
 	sim, err := es.getSimOfType(violation.Profile.Iccid, "", ukama.SimTypeUkamaData,
@@ -369,14 +396,15 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrPolicyViolationEvent(key str
 
 	packageId, err := uuid.FromString(violation.Profile.SimPackage)
 	if err != nil {
-		log.Errorf("Invalid sim package uuid %q on policy violation for sim %s. Error: %v",
-			violation.Profile.SimPackage, sim.Id.String(), err)
+		log.Errorf("Invalid sim package uuid %q on policy violation for sim "+
+			"%s. Error: %v", violation.Profile.SimPackage, sim.Id.String(), err)
 
-		return fmt.Errorf("invalid sim package uuid %q on policy violation for sim %s. Error: %w",
-			violation.Profile.SimPackage, sim.Id.String(), err)
+		return fmt.Errorf("invalid sim package uuid %q on policy violation for sim "+
+			"%s. Error: %w", violation.Profile.SimPackage, sim.Id.String(), err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*handlerTimeoutFactor)
+	ctx, cancel := context.WithTimeout(context.Background(),
+		time.Second*handlerTimeoutFactor)
 	defer cancel()
 
 	if sim.Package.Id == packageId {
@@ -401,24 +429,27 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrPolicyViolationEvent(key str
 			}
 
 		default:
-			log.Infof("Policy violation (%s) recorded for sim %s. No further action for this reason yet.",
-				reason, sim.Id.String())
+			log.Infof("Policy violation (%s) recorded for sim %s. No further action "+
+				"for this reason yet.", reason, sim.Id.String())
 
 			return nil
 		}
 	} else {
-		log.Infof("Ignoring stale policy violation for package %s on sim %s: current package is %s",
-			packageId, sim.Id.String(), sim.Package.Id)
+		log.Infof("Ignoring stale policy violation for package %s on sim %s: current "+
+			"package is %s", packageId, sim.Id.String(), sim.Package.Id)
 	}
 
-	return setNextQueuedPackageInUseIfIdle(ctx, sim.Id.String(), es.simRepo, es.packageRepo,
-		es.agentFactory, es.orgId, es.metricsPusher, es.msgbus, es.baseRoutingKey)
+	return setNextQueuedPackageInUseIfIdle(ctx, sim.Id.String(), es.simRepo,
+		es.packageRepo, es.agentFactory, es.orgId, es.metricsPusher, es.msgbus,
+		es.baseRoutingKey)
 }
 
-func (es *SimManagerEventServer) handleSimManagerSimAddPackageEvent(key string, evt *epb.EventSimAddPackage) error {
+func (es *SimManagerEventServer) handleSimManagerSimAddPackageEvent(key string,
+	evt *epb.EventSimAddPackage) error {
 	log.Infof("Keys %s and Proto is: %+v", key, evt)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*handlerTimeoutFactor)
+	ctx, cancel := context.WithTimeout(context.Background(),
+		time.Second*handlerTimeoutFactor)
 	defer cancel()
 
 	return setNextQueuedPackageInUseIfIdle(ctx, evt.Id, es.simRepo, es.packageRepo,
@@ -445,30 +476,32 @@ func (es *SimManagerEventServer) getSimOfType(iccid, imsi string, simType ukama.
 	return sim, nil
 }
 
-func (es *SimManagerEventServer) getSimFromIccidOrImsi(iccid, imsi string) (*sims.Sim, error) {
-	ukamaSims, err := es.simRepo.List(iccid, imsi, "", "", ukama.SimTypeUnknown, ukama.SimStatusUnknown, 0, false, 0, false)
+func (es *SimManagerEventServer) getSimFromIccidOrImsi(
+	iccid, imsi string) (*sims.Sim, error) {
+	ukamaSims, err := es.simRepo.List(iccid, imsi, "", "", ukama.SimTypeUnknown,
+		ukama.SimStatusUnknown, 0, false, 0, false)
 	if err != nil {
 		log.Errorf("Sim list error for given (iccid: %q, imisi: %q). Error:: %v",
 			iccid, imsi, err)
 
-		return nil, fmt.Errorf("sim list error for given (iccid: %q, imisi: %q). Error:: %w",
-			iccid, imsi, err)
+		return nil, fmt.Errorf("sim list error for given (iccid: %q, imisi: "+
+			"%q). Error:: %w", iccid, imsi, err)
 	}
 
 	if len(ukamaSims) == 0 {
 		log.Errorf("No corresponding sim found for given (iccid %q, imsi: %q)",
 			iccid, imsi)
 
-		return nil, fmt.Errorf("no corresponding sim found for given (iccid: %q, imsi: %q)",
-			iccid, imsi)
+		return nil, fmt.Errorf("no corresponding sim found for given (iccid: "+
+			"%q, imsi: %q)", iccid, imsi)
 	}
 
 	if len(ukamaSims) > 1 {
-		log.Errorf("Inconsistent state: multiple sims found for given (iccid: %q, imsi: %q)",
-			iccid, imsi)
+		log.Errorf("Inconsistent state: multiple sims found for given (iccid: "+
+			"%q, imsi: %q)", iccid, imsi)
 
-		return nil, fmt.Errorf("inconsistent state: multiple sims found for given (iccid %q, imsi: %q)",
-			iccid, imsi)
+		return nil, fmt.Errorf("inconsistent state: multiple sims found for given "+
+			"(iccid %q, imsi: %q)", iccid, imsi)
 	}
 
 	sim := ukamaSims[0]

@@ -113,35 +113,44 @@ func runGrpcServer(gormDB sql.Db) {
 		instanceId = inst.String()
 	}
 
-	mbClient := mb.NewMsgBusClient(serviceConfig.MsgClient.Timeout, serviceConfig.OrgName, pkg.SystemName,
-		pkg.ServiceName, instanceId, serviceConfig.Queue.Uri,
-		serviceConfig.Service.Uri, serviceConfig.MsgClient.Host, serviceConfig.MsgClient.Exchange,
-		serviceConfig.MsgClient.ListenQueue, serviceConfig.MsgClient.PublishQueue,
-		serviceConfig.MsgClient.RetryCount,
+	mbClient := mb.NewMsgBusClient(serviceConfig.MsgClient.Timeout, serviceConfig.OrgName,
+		pkg.SystemName, pkg.ServiceName, instanceId, serviceConfig.Queue.Uri,
+		serviceConfig.Service.Uri, serviceConfig.MsgClient.Host,
+		serviceConfig.MsgClient.Exchange, serviceConfig.MsgClient.ListenQueue,
+		serviceConfig.MsgClient.PublishQueue, serviceConfig.MsgClient.RetryCount,
 		serviceConfig.MsgClient.ListenerRoutes)
 
 	log.Debugf("MessageBus Client is %+v", mbClient)
 
-	regUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient, client.WithDebug(serviceConfig.DebugMode)),
-		ic.CreateHostString(serviceConfig.OrgName, registrySystemName), &serviceConfig.OrgName)
+	regUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient,
+		client.WithDebug(serviceConfig.DebugMode)),
+		ic.CreateHostString(serviceConfig.OrgName, registrySystemName),
+		&serviceConfig.OrgName)
 	if err != nil {
 		log.Errorf("Failed to resolve registry address: %v", err)
 	}
 
-	dataplanUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient, client.WithDebug(serviceConfig.DebugMode)),
-		ic.CreateHostString(serviceConfig.OrgName, dataplanSystemName), &serviceConfig.OrgName)
+	dataplanUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient,
+		client.WithDebug(serviceConfig.DebugMode)),
+		ic.CreateHostString(serviceConfig.OrgName, dataplanSystemName),
+		&serviceConfig.OrgName)
 	if err != nil {
 		log.Errorf("Failed to resolve dataplan address: %v", err)
 	}
 
-	ukamaAgentUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient, client.WithDebug(serviceConfig.DebugMode)),
-		ic.CreateHostString(serviceConfig.OrgName, ukamaAgentSystemName), &serviceConfig.OrgName)
+	ukamaAgentUrl, err := ic.GetHostAddress(
+		ic.NewInitClient(serviceConfig.Http.InitClient,
+			client.WithDebug(serviceConfig.DebugMode)),
+		ic.CreateHostString(serviceConfig.OrgName, ukamaAgentSystemName),
+		&serviceConfig.OrgName)
 	if err != nil {
 		log.Errorf("Failed to resolve ukama agent address: %v", err)
 	}
 
-	paymentsUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient, client.WithDebug(serviceConfig.DebugMode)),
-		ic.CreateHostString(serviceConfig.OrgName, paymentsSystemName), &serviceConfig.OrgName)
+	paymentsUrl, err := ic.GetHostAddress(ic.NewInitClient(serviceConfig.Http.InitClient,
+		client.WithDebug(serviceConfig.DebugMode)),
+		ic.CreateHostString(serviceConfig.OrgName, paymentsSystemName),
+		&serviceConfig.OrgName)
 	if err != nil {
 		log.Errorf("Failed to resolve payments address: %v", err)
 	}
@@ -151,8 +160,9 @@ func runGrpcServer(gormDB sql.Db) {
 	nucleusOrgClient := cnuc.NewOrgClient(serviceConfig.Http.NucleusClient)
 	nucleusUserClient := cnuc.NewUserClient(serviceConfig.Http.NucleusClient)
 	paymentClient := cpay.NewPaymentClient(paymentsUrl.String())
-	agentFactory := adapters.NewAgentFactory(serviceConfig.TestAgent, serviceConfig.OperatorAgent,
-		ukamaAgentUrl.String(), serviceConfig.Timeout, pkg.IsDebugMode)
+	agentFactory := adapters.NewAgentFactory(serviceConfig.TestAgent,
+		serviceConfig.OperatorAgent, ukamaAgentUrl.String(), serviceConfig.Timeout,
+		pkg.IsDebugMode)
 
 	simManagerServer := server.NewSimManagerServer(
 		serviceConfig.OrgName,
@@ -160,30 +170,23 @@ func runGrpcServer(gormDB sql.Db) {
 		db.NewPackageRepo(gormDB),
 		agentFactory,
 		pckgClient,
-		providers.NewSubscriberRegistryClientProvider(serviceConfig.Registry, serviceConfig.Timeout),
+		providers.NewSubscriberRegistryClientProvider(serviceConfig.Registry,
+			serviceConfig.Timeout),
 		providers.NewSimPoolClientProvider(serviceConfig.SimPool, serviceConfig.Timeout),
-		utils.NewTokenCodec(serviceConfig.Key),
-		mbClient,
-		serviceConfig.OrgId,
-		serviceConfig.PushGateway,
-		netClient,
-		nucleusOrgClient,
-		nucleusUserClient,
-		paymentClient,
-		serviceConfig.MaxSimsPerSubscriber,
+		utils.NewTokenCodec(serviceConfig.Key), mbClient, serviceConfig.OrgId,
+		serviceConfig.PushGateway, netClient, nucleusOrgClient, nucleusUserClient,
+		paymentClient, serviceConfig.MaxSimsPerSubscriber,
 	)
 
 	simManagerEventServer := server.NewSimManagerEventServer(serviceConfig.OrgName,
-		serviceConfig.OrgId, db.NewSimRepo(gormDB), db.NewPackageRepo(gormDB), agentFactory,
-		pckgClient,
-		providers.NewSubscriberRegistryClientProvider(serviceConfig.Registry, serviceConfig.Timeout),
-		netClient,
-		nucleusOrgClient,
-		nucleusUserClient,
-		mbClient,
+		serviceConfig.OrgId, db.NewSimRepo(gormDB), db.NewPackageRepo(gormDB),
+		agentFactory, pckgClient, providers.NewSubscriberRegistryClientProvider(
+			serviceConfig.Registry, serviceConfig.Timeout),
+		netClient, nucleusOrgClient, nucleusUserClient, mbClient,
 		serviceConfig.PushGateway)
 
-	fsInterceptor := interceptor.NewFakeSimInterceptor(serviceConfig.TestAgent, serviceConfig.Timeout)
+	fsInterceptor := interceptor.NewFakeSimInterceptor(serviceConfig.TestAgent,
+		serviceConfig.Timeout)
 
 	grpcServer := ugrpc.NewGrpcServer(*serviceConfig.Grpc, func(s *grpc.Server) {
 		generated.RegisterSimManagerServiceServer(s, simManagerServer)
@@ -191,7 +194,8 @@ func runGrpcServer(gormDB sql.Db) {
 	})
 
 	grpcServer.RegisterDependency("db", true, ugrpc.DBCheck(gormDB))
-	grpcServer.RegisterDependency("msgclient", true, ugrpc.MsgClientCheck(serviceConfig.MsgClient.Host))
+	grpcServer.RegisterDependency("msgclient", true,
+		ugrpc.MsgClientCheck(serviceConfig.MsgClient.Host))
 
 	grpcServer.ExtraUnaryInterceptors = []grpc.UnaryServerInterceptor{
 		fsInterceptor.UnaryServerInterceptor}
@@ -208,6 +212,7 @@ func msgBusListener(m mb.MsgBusServiceClient) {
 		log.Fatalf("Failed to register to Message Client Service. Error %s", err.Error())
 	}
 	if err := m.Start(); err != nil {
-		log.Fatalf("Failed to start to Message Client Service routine for service %s. Error %s", pkg.ServiceName, err.Error())
+		log.Fatalf("Failed to start to Message Client Service routine for service "+
+			"%s. Error %s", pkg.ServiceName, err.Error())
 	}
 }

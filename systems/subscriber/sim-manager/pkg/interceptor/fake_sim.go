@@ -39,10 +39,12 @@ type FakeSimInterceptor struct {
 	testAgentAdapter adapters.AgentAdapter
 }
 
-func NewFakeSimInterceptor(testAgentHost string, timeout time.Duration) *FakeSimInterceptor {
+func NewFakeSimInterceptor(testAgentHost string,
+	timeout time.Duration) *FakeSimInterceptor {
 	agent, err := adapters.NewTestAgentAdapter(testAgentHost, timeout)
 	if err != nil {
-		log.Fatalf("Failed to connect to Agent service at %s. Error: %v", testAgentHost, err)
+		log.Fatalf("Failed to connect to Agent service at %s. Error: %v", testAgentHost,
+			err)
 	}
 
 	return &FakeSimInterceptor{
@@ -50,7 +52,8 @@ func NewFakeSimInterceptor(testAgentHost string, timeout time.Duration) *FakeSim
 	}
 }
 
-func (f *FakeSimInterceptor) UnaryServerInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, rpcHandler grpc.UnaryHandler) (any, error) {
+func (f *FakeSimInterceptor) UnaryServerInterceptor(ctx context.Context, req any,
+	info *grpc.UnaryServerInfo, rpcHandler grpc.UnaryHandler) (any, error) {
 	switch {
 	case strings.HasSuffix(info.FullMethod, getSimRPCSuffix):
 		if rq, ok := req.(*pb.SimRequest); ok {
@@ -83,7 +86,8 @@ func (f *FakeSimInterceptor) UnaryServerInterceptor(ctx context.Context, req any
 	return rpcHandler(ctx, req)
 }
 
-func (f *FakeSimInterceptor) getSimHandler(ctx context.Context, simId string) (any, error) {
+func (f *FakeSimInterceptor) getSimHandler(ctx context.Context,
+	simId string) (any, error) {
 	fakeIccid, err := utils.GetIccidFromTestUUID(simId)
 	if err != nil {
 		return nil, err
@@ -106,7 +110,8 @@ func (f *FakeSimInterceptor) getSimHandler(ctx context.Context, simId string) (a
 	return nil, status.Errorf(codes.Internal, "an unexpected error has occurred.")
 }
 
-func (f *FakeSimInterceptor) toggleSimStatusHandler(ctx context.Context, simId, simStatus string) (any, error) {
+func (f *FakeSimInterceptor) toggleSimStatusHandler(ctx context.Context,
+	simId, simStatus string) (any, error) {
 	fakeIccid, err := utils.GetIccidFromTestUUID(simId)
 	if err != nil {
 		return nil, err
@@ -122,11 +127,13 @@ func (f *FakeSimInterceptor) toggleSimStatusHandler(ctx context.Context, simId, 
 			Iccid: fakeIccid,
 		})
 	default:
-		return nil, status.Errorf(codes.InvalidArgument, "status %q not supported for operation ", simStatus)
+		return nil, status.Errorf(codes.InvalidArgument,
+			"status %q not supported for operation ", simStatus)
 	}
 }
 
-func (f *FakeSimInterceptor) deleteSimHandler(ctx context.Context, simId string) (any, error) {
+func (f *FakeSimInterceptor) deleteSimHandler(ctx context.Context,
+	simId string) (any, error) {
 	fakeIccid, err := utils.GetIccidFromTestUUID(simId)
 	if err != nil {
 		return nil, err

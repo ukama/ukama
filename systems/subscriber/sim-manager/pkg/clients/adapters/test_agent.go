@@ -29,8 +29,10 @@ type TestAgentAdapter struct {
 	client pb.TestAgentServiceClient
 }
 
-func NewTestAgentAdapter(testAgentHost string, timeout time.Duration) (*TestAgentAdapter, error) {
-	testAgentConn, err := grpc.NewClient(testAgentHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+func NewTestAgentAdapter(testAgentHost string,
+	timeout time.Duration) (*TestAgentAdapter, error) {
+	testAgentConn, err := grpc.NewClient(testAgentHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 
 	if err != nil {
 		return nil, err
@@ -42,7 +44,8 @@ func NewTestAgentAdapter(testAgentHost string, timeout time.Duration) (*TestAgen
 		client: pb.NewTestAgentServiceClient(testAgentConn)}, nil
 }
 
-func (t *TestAgentAdapter) BindSim(ctx context.Context, req client.AgentRequestData) (any, error) {
+func (t *TestAgentAdapter) BindSim(ctx context.Context,
+	req client.AgentRequestData) (any, error) {
 	return t.client.BindSim(ctx, &pb.BindSimRequest{Iccid: req.Iccid})
 }
 
@@ -50,28 +53,34 @@ func (t *TestAgentAdapter) GetSim(ctx context.Context, iccid string) (any, error
 	return t.client.GetSim(ctx, &pb.GetSimRequest{Iccid: iccid})
 }
 
-func (t *TestAgentAdapter) GetUsages(ctx context.Context, iccid string, simPackageIds []string, cdrType, from, to, region string) (any, any, error) {
-	return nil, nil, status.Error(codes.Unimplemented, "usage reporting is not supported for test sims")
+func (t *TestAgentAdapter) GetUsages(ctx context.Context, iccid string,
+	simPackageIds []string, cdrType, from, to, region string) (any, any, error) {
+	return nil, nil, status.Error(codes.Unimplemented,
+		"usage reporting is not supported for test sims")
 }
 
-func (t *TestAgentAdapter) ActivateSim(ctx context.Context, req client.AgentRequestData) error {
+func (t *TestAgentAdapter) ActivateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	_, err := t.client.ActivateSim(ctx, &pb.ActivateSimRequest{Iccid: req.Iccid})
 
 	return err
 }
 
-func (t *TestAgentAdapter) DeactivateSim(ctx context.Context, req client.AgentRequestData) error {
+func (t *TestAgentAdapter) DeactivateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	_, err := t.client.DeactivateSim(ctx, &pb.DeactivateSimRequest{Iccid: req.Iccid})
 
 	return err
 }
 
-func (t *TestAgentAdapter) UpdatePackage(ctx context.Context, req client.AgentRequestData) error {
+func (t *TestAgentAdapter) UpdatePackage(ctx context.Context,
+	req client.AgentRequestData) error {
 	// think of how to use ctx with restclient
 	return nil
 }
 
-func (t *TestAgentAdapter) Update(ctx context.Context, req client.AgentRequestData) error {
+func (t *TestAgentAdapter) Update(ctx context.Context,
+	req client.AgentRequestData) error {
 	if req.IsServiceStatusOn {
 		return t.ActivateSim(ctx, req)
 	}
@@ -79,7 +88,8 @@ func (t *TestAgentAdapter) Update(ctx context.Context, req client.AgentRequestDa
 	return t.DeactivateSim(ctx, req)
 }
 
-func (t *TestAgentAdapter) TerminateSim(ctx context.Context, req client.AgentRequestData) error {
+func (t *TestAgentAdapter) TerminateSim(ctx context.Context,
+	req client.AgentRequestData) error {
 	_, err := t.client.TerminateSim(ctx, &pb.TerminateSimRequest{Iccid: req.Iccid})
 
 	return err
