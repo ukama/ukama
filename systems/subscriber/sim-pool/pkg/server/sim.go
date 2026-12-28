@@ -96,7 +96,7 @@ func (p *SimPoolServer) Release(ctx context.Context,
 	req *pb.ReleaseRequest) (*pb.ReleaseResponse, error) {
 	log.Infof("ReleaseSim iccid: %v", req.GetIccid())
 
-	err := p.simRepo.UpdateStatus(req.GetIccid(), false, false)
+	err := p.simRepo.Release(req.GetIccid())
 	if err != nil {
 		log.Errorf("error releasing sim %s: %v", req.GetIccid(), err)
 		return nil, grpc.SqlErrorToGrpc(err, "sim-pool")

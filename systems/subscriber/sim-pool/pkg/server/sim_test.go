@@ -339,6 +339,7 @@ func TestRelease(t *testing.T) {
 		code    codes.Code
 	}{
 		{name: "Success", code: codes.OK},
+		{name: "NotClaimed", repoErr: gorm.ErrRecordNotFound, code: codes.NotFound},
 		{name: "DbError", repoErr: errors.New(ErrorFetchingSims), code: codes.Internal},
 	}
 
@@ -347,8 +348,7 @@ func TestRelease(t *testing.T) {
 			mockRepo := &mocks.SimRepo{}
 			simService := NewSimPoolServer(OrgName, mockRepo, &cmocks.SimFactoryClient{},
 				&cmocks.MsgBusServiceClient{})
-			mockRepo.On("UpdateStatus", TestIccid1, false, false).Return(tt.repoErr).
-				Once()
+			mockRepo.On("Release", TestIccid1).Return(tt.repoErr).Once()
 
 			res, err := simService.Release(context.Background(),
 				&pb.ReleaseRequest{Iccid: TestIccid1})

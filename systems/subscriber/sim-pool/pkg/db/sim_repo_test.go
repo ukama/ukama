@@ -600,6 +600,55 @@ func Test_Claim(t *testing.T) {
 	}
 }
 
+func Test_Release(t *testing.T) {
+	releaseQuery := `UPDATE "sims" SET "is_allocated"=$1,"updated_at"=$2 WHERE ` +
+		`(iccid = $3 AND is_allocated = $4) AND "sims"."deleted_at" IS NULL`
+
+	tests := []struct {
+		name    string
+		rows    int64
+		execErr error
+		wantErr error
+	}{
+		{name: "Released", rows: 1},
+		{name: "NotClaimed", wantErr: gorm.ErrRecordNotFound},
+		{name: "DatabaseError", execErr: gorm.ErrInvalidDB, wantErr: gorm.ErrInvalidDB},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			assert.NoError(t, err)
+
+			mock.ExpectBegin()
+			exec := mock.ExpectExec(regexp.QuoteMeta(releaseQuery)).
+				WithArgs(false, sqlmock.AnyArg(), TestIccid1, true)
+			if tt.execErr != nil {
+				exec.WillReturnError(tt.execErr)
+				mock.ExpectRollback()
+			} else {
+				exec.WillReturnResult(sqlmock.NewResult(0, tt.rows))
+				mock.ExpectCommit()
+			}
+
+			gdb, err := gorm.Open(postgres.New(postgres.Config{
+				DSN:                  TestDbDSN,
+				DriverName:           TestDbDriver,
+				Conn:                 db,
+				PreferSimpleProtocol: true,
+			}), &gorm.Config{})
+			assert.NoError(t, err)
+
+			r := NewSimRepo(&UkamaDbMock{GormDb: gdb})
+
+			err = r.Release(TestIccid1)
+
+			assert.Equal(t, tt.wantErr, err)
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func Test_Add(t *testing.T) {
 	t.Run("Add", func(t *testing.T) {
 		var db *extsql.DB

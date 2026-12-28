@@ -21,6 +21,7 @@ type SimRepo interface {
 	Get(isPhysicalSim bool, simType ukama.SimType) (*Sim, error)
 	GetByIccid(iccid string) (*Sim, error)
 	Claim(isPhysicalSim bool, simType ukama.SimType, iccid string) (*Sim, error)
+	Release(iccid string) error
 	GetSimsByType(simType ukama.SimType) ([]Sim, error)
 	Add(sims []Sim) error
 	Delete(id []uint64) error
@@ -116,6 +117,20 @@ func (s *simRepo) Claim(isPhysicalSim bool, simType ukama.SimType,
 	}
 
 	return &sim, nil
+}
+
+func (s *simRepo) Release(iccid string) error {
+	result := s.Db.GetGormDb().Model(&Sim{}).
+		Where("iccid = ? AND is_allocated = ?", iccid, true).Update("is_allocated", false)
+	if result.Error != nil {
+		return result.Error
+	}
+
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+
+	return nil
 }
 
 func (s *simRepo) GetSimsByType(simType ukama.SimType) ([]Sim, error) {

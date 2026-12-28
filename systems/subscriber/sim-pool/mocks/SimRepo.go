@@ -200,6 +200,24 @@ func (_m *SimRepo) GetSimsByType(simType ukama.SimType) ([]db.Sim, error) {
 	return r0, r1
 }
 
+// Release provides a mock function with given fields: iccid
+func (_m *SimRepo) Release(iccid string) error {
+	ret := _m.Called(iccid)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Release")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(string) error); ok {
+		r0 = rf(iccid)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // UpdateStatus provides a mock function with given fields: iccid, isAllocated, IsFailed
 func (_m *SimRepo) UpdateStatus(iccid string, isAllocated bool, IsFailed bool) error {
 	ret := _m.Called(iccid, isAllocated, IsFailed)
