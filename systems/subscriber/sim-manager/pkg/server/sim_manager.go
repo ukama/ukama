@@ -50,9 +50,9 @@ import (
 //TODO; Replace all these GetBy with List functions.
 
 const (
-	DefaultMinuteDelayForPackageStartDate = 0
-	eventPublishErrorMsg                  = "Failed to publish message %+v with key %+v. Errors %v"
-	emailDateFormat                       = "January 2, 2006"
+	PackageQueueGap      = time.Minute
+	eventPublishErrorMsg = "Failed to publish message %+v with key %+v. Errors %v"
+	emailDateFormat      = "January 2, 2006"
 
 	// Payment metadata keys. metadataSimKey ties a payment to a SIM;
 	// metadataProvisionedKey marks a payment whose package was already added by
@@ -277,8 +277,7 @@ func (s *SimManagerServer) AllocateSim(ctx context.Context, req *pb.AllocateSimR
 		sim.Id = uuid.NewV4()
 
 		sim.Package.Id = uuid.NewV4()
-		sim.Package.StartDate = time.Now().UTC().
-			Add(time.Minute * DefaultMinuteDelayForPackageStartDate)
+		sim.Package.StartDate = time.Now().UTC()
 		sim.Package.EndDate = validation.CalculateEndDate(sim.Package.StartDate,
 			packageInfo.Duration)
 
@@ -1181,35 +1180,33 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string, a
 		Ulbr:             pkgInfo.PackageDetails.Ulbr,
 	}
 
-	packages, err := packageRepo.List(simId, "", "", "", "", "", nil, nil, 0, true)
+	requestedStart, err := time.Parse(time.RFC3339, formattedStart)
 	if err != nil {
-		log.Errorf("failed to get the sorted list of packages present on sim (%s): %v",
-			simId, err)
-
-		return grpc.SqlErrorToGrpc(err, "packages")
+		return status.Errorf(codes.InvalidArgument, "failed to parse start date: %v", err)
 	}
 
-	if len(packages) == 0 {
-		startDate, err := time.Parse(time.RFC3339, formattedStart)
-		if err != nil {
-			return status.Errorf(codes.InvalidArgument, "failed to parse start date: %v", err)
+	packagesCount := 0
+
+	err = packageRepo.Add(pkg, func(pckg *sims.Package, queue []sims.Package,
+		tx *gorm.DB) error {
+		pckg.Id = uuid.NewV4()
+		pckg.StartDate = requestedStart
+		packagesCount = len(queue)
+
+		if len(queue) > 0 {
+			base := queue[len(queue)-1].EndDate
+			if now := time.Now().UTC(); now.After(base) {
+				base = now
+			}
+
+			pckg.StartDate = base.Add(PackageQueueGap)
 		}
 
-		pkg.StartDate = startDate
-		pkg.EndDate = validation.CalculateEndDate(pkg.StartDate, pkgInfo.Duration)
-	} else {
-		pkg.StartDate = packages[len(packages)-1].EndDate.Add(time.Minute * DefaultMinuteDelayForPackageStartDate)
-		pkg.EndDate = validation.CalculateEndDate(pkg.StartDate, pkgInfo.Duration)
-	}
-
-	log.Infof("Package start date: %v, end date: %v", pkg.StartDate, pkg.EndDate)
-
-	err = packageRepo.Add(pkg, func(pckg *sims.Package, tx *gorm.DB) error {
-		pckg.Id = uuid.NewV4()
+		pckg.EndDate = validation.CalculateEndDate(pckg.StartDate, pkgInfo.Duration)
+		log.Infof("Package start date: %v, end date: %v", pckg.StartDate, pckg.EndDate)
 
 		return nil
 	})
-
 	if err != nil {
 		return grpc.SqlErrorToGrpc(err, "package")
 	}
@@ -1240,7 +1237,7 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string, a
 		OrgName:         orgName,
 		OwnerName:       orgOwnerName(orgName, nucleusOrgClient, nucleusUserClient),
 		PackageName:     pkgInfo.Name,
-		PackagesCount:   fmt.Sprintf("%v", len(packages)+1),
+		PackagesCount:   fmt.Sprintf("%v", packagesCount+1),
 		PackagesDetails: fmt.Sprintf("$%.2f / %v %s / %d days", pkgInfo.Amount, pkgInfo.DataVolume, pkgInfo.DataUnit, pkgInfo.Duration),
 		PackageEndDate:  pkg.EndDate.Format(emailDateFormat),
 	}
@@ -1347,7 +1344,7 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string, s
 			"invalid sim type: %q for sim Id: %q", sim.Type, sim.Id)
 	}
 
-	startDate := time.Now().UTC().Add(time.Minute * DefaultMinuteDelayForPackageStartDate)
+	startDate := time.Now().UTC()
 	endDate := validation.CalculateEndDate(startDate, pkg.DefaultDuration)
 
 	agentRequest := client.AgentRequestData{

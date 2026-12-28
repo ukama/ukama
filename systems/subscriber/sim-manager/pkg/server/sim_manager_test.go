@@ -24,6 +24,7 @@ import (
 	"github.com/ukama/ukama/systems/common/rest/client"
 	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/common/uuid"
+	"github.com/ukama/ukama/systems/common/validation"
 	"github.com/ukama/ukama/systems/subscriber/sim-manager/mocks"
 	"github.com/ukama/ukama/systems/subscriber/sim-manager/pkg/server"
 
@@ -2558,6 +2559,124 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 		simRepo.AssertExpectations(t)
 		packageRepo.AssertExpectations(t)
 		packageClient.AssertExpectations(t)
+	})
+
+	t.Run("PlansStartDate", func(t *testing.T) {
+		const duration = uint64(1440)
+
+		now := time.Now().UTC()
+		requested, err := time.Parse(time.RFC3339, from)
+		assert.NoError(t, err)
+
+		ahead := now.Add(48 * time.Hour).Truncate(time.Second)
+		passed := now.Add(-72 * time.Hour).Truncate(time.Second)
+
+		tests := []struct {
+			name      string
+			queue     []sims.Package
+			addErr    error
+			wantStart time.Time
+			fromNow   bool
+			wantCount string
+			wantCode  codes.Code
+		}{
+			{name: "NoQueue", wantStart: requested, wantCount: "1"},
+			{name: "LastEndAhead", queue: []sims.Package{{EndDate: ahead}},
+				wantStart: ahead.Add(server.PackageQueueGap), wantCount: "2"},
+			{name: "LastEndPassed", queue: []sims.Package{{EndDate: passed}},
+				fromNow: true, wantCount: "2"},
+			{name: "LastOfQueue",
+				queue:     []sims.Package{{EndDate: passed}, {EndDate: ahead}},
+				wantStart: ahead.Add(server.PackageQueueGap), wantCount: "3"},
+			{name: "AddError", addErr: gorm.ErrRecordNotFound, wantCode: codes.NotFound},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				simRepo := &mocks.SimRepo{}
+				packageRepo := &mocks.PackageRepo{}
+				packageClient := &cmocks.PackageClient{}
+				msgbusClient := &cmocks.MsgBusServiceClient{}
+				networkClient := &cmocks.NetworkClient{}
+				orgClient := &cmocks.OrgClient{}
+				subscriberProvider := &mocks.SubscriberRegistryClientProvider{}
+
+				simUuid := uuid.NewV4()
+				packageId := uuid.NewV4()
+
+				simRepo.On("Get", simUuid).Return(&sims.Sim{Id: simUuid,
+					Type: ukama.SimTypeTest}, nil).Once()
+
+				packageClient.On("Get", packageId.String()).Return(&cdplan.PackageInfo{
+					IsActive: true, Duration: duration, SimType: simTypeTest,
+					DataVolume: 10, DataUnit: "GB"}, nil).Once()
+
+				var planned sims.Package
+
+				packageRepo.On("Add", mock.Anything, mock.Anything).
+					Run(func(args mock.Arguments) {
+						pkg := args.Get(0).(*sims.Package)
+						nested := args.Get(1).(func(*sims.Package, []sims.Package,
+							*gorm.DB) error)
+						assert.NoError(t, nested(pkg, tt.queue, nil))
+						planned = *pkg
+					}).Return(tt.addErr).Once()
+
+				var published *epb.EventSimAddPackage
+
+				if tt.addErr == nil {
+					subscriberProvider.On("GetClient").
+						Return(nil, errors.New("registry unavailable")).Once()
+					networkClient.On("Get", mock.Anything).
+						Return(nil, errors.New("network unavailable")).Once()
+					orgClient.On("Get", OrgName).
+						Return(nil, errors.New("org unavailable")).Once()
+					msgbusClient.On("PublishRequest", mock.Anything,
+						mock.AnythingOfType("*events.EventSimAddPackage")).
+						Run(func(args mock.Arguments) {
+							published = args.Get(1).(*epb.EventSimAddPackage)
+						}).Return(nil).Once()
+				}
+
+				s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil,
+					packageClient, subscriberProvider, nil, nil, msgbusClient,
+					orgId, "", networkClient, orgClient, nil, nil, maxSimsPerSubscriber)
+
+				before := time.Now().UTC()
+				resp, err := s.AddPackageForSim(context.TODO(), &pb.AddPackageRequest{
+					SimId:     simUuid.String(),
+					PackageId: packageId.String(),
+					StartDate: from,
+				})
+				after := time.Now().UTC()
+
+				if tt.addErr != nil {
+					assert.Nil(t, resp)
+					assert.Equal(t, tt.wantCode, status.Code(err))
+				} else {
+					assert.NoError(t, err)
+					assert.NotNil(t, resp)
+
+					if tt.fromNow {
+						assert.False(t, planned.StartDate.Before(
+							before.Add(server.PackageQueueGap)))
+						assert.False(t, planned.StartDate.After(
+							after.Add(server.PackageQueueGap)))
+					} else {
+						assert.True(t, tt.wantStart.Equal(planned.StartDate))
+					}
+
+					assert.Equal(t, validation.CalculateEndDate(planned.StartDate,
+						duration), planned.EndDate)
+					assert.Equal(t, tt.wantCount, published.PackagesCount)
+				}
+
+				simRepo.AssertExpectations(t)
+				packageRepo.AssertExpectations(t)
+				packageClient.AssertExpectations(t)
+				msgbusClient.AssertExpectations(t)
+			})
+		}
 	})
 }
 
