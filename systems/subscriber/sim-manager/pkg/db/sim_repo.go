@@ -108,7 +108,6 @@ func (s *simRepo) Get(simId uuid.UUID) (*Sim, error) {
 	return &sim, nil
 }
 
-// Deprecated: Use db.SimRepo.List with iccid as filtering param instead.
 // Deprecated: Use db.SimRepo.List with subscriberId as filtering param instead.
 func (s *simRepo) GetBySubscriber(subscriberId uuid.UUID) ([]Sim, error) {
 	var sims []Sim
