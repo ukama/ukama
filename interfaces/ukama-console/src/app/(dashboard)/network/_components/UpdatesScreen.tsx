@@ -7,175 +7,183 @@
  */
 'use client';
 
-/** Updates — every pending software update on the selected network's nodes. */
-import { useMemo, type ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
+/** Software updates: pending app updates and version history of the network. */
+import { useState, type ReactNode } from 'react';
+import { useApolloClient } from '@apollo/client';
 
-import { useNodesListQuery } from '@/client/graphql/nodes-list.generated';
-import { useSitesListQuery } from '@/client/graphql/sites-list.generated';
-import { EmptyState } from '@/components/EmptyState';
+import { useGetNetworksQuery } from '@/client/graphql/networks.generated';
+import AppTabs from '@/components/AppTabs';
 import SkeletonTable from '@/components/data-table/SkeletonTable';
-import TableFooter from '@/components/data-table/TableFooter';
+import { EmptyState } from '@/components/EmptyState';
 import PageHeader from '@/components/PageHeader';
-import { softwareStatusMeta } from '@/features/software/softwareStatus';
-import { usePendingUpdates } from '@/features/software/usePendingUpdates';
-import { heldQuery } from '@/lib/heldQuery';
-import { POLL_OVERVIEW_MS, visiblePoll } from '@/lib/polling';
-import { useNetworkId, useNetworkQueryPending } from '@/lib/useNetworkId';
+import { useToast } from '@/components/ToastProvider';
+import {
+  plural,
+  type AppNode,
+  type AppUpdate,
+} from '@/features/software/appUpdates';
+import {
+  runKey,
+  startUpdateRun,
+  useUpdateRuns,
+} from '@/features/software/updateRuns';
+import { useAutoUpdate } from '@/features/software/useAutoUpdate';
+import { useNetworkApps } from '@/features/software/useNetworkApps';
+import { AutoUpdateCard, AutoUpdateDialog } from './AutoUpdateSettings';
+import { AppNodesDialog, UpdateAppDialog } from './UpdateAppDialogs';
+import { AppVersionsCard, LastAutoUpdateCard } from './UpdatesHistory';
+import { NeedsActionCard, PendingTable } from './UpdatesPending';
+import './updates.css';
+
+type Dialog =
+  | { kind: 'update'; update: AppUpdate }
+  | { kind: 'nodes'; update: AppUpdate }
+  | { kind: 'auto' };
 
 export default function UpdatesScreen() {
-  const router = useRouter();
-  const networkId = useNetworkId();
-  const networkPending = useNetworkQueryPending();
-
-  const nodesResult = useNodesListQuery({
-    variables: { networkId },
-    skip: !networkId,
-    ...visiblePoll(POLL_OVERVIEW_MS),
-  });
-  const nodesHeld = heldQuery(nodesResult, networkPending);
-  const nodesSection = nodesHeld.data?.nodesView.nodes;
-
-  const { data: sitesData } = useSitesListQuery({
-    variables: { networkId },
-    skip: !networkId,
-  });
-
+  const client = useApolloClient();
+  const toast = useToast();
   const {
+    networkId,
     updates,
-    loading: updatesLoading,
-    error: updatesError,
-    refetch: refetchUpdates,
-  } = usePendingUpdates(!networkId, networkPending);
+    versions,
+    operations,
+    fetchedAt,
+    loading,
+    error,
+    refetch,
+  } = useNetworkApps({ locks: true });
+  const { data: networks } = useGetNetworksQuery();
+  const networkName =
+    networks?.getNetworks.networks.find((n) => n.id === networkId)?.name ??
+    'this network';
+  const auto = useAutoUpdate(networkId);
+  const autoUpdateOn = !!auto?.settings?.enabled;
+  const runs = useUpdateRuns((s) => s.runs);
+  const runOf = (app: string) => runs[runKey(networkId, app)];
 
-  const siteNameById = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const s of sitesData?.sitesView.sites.sites ?? []) m.set(s.id, s.name);
-    return m;
-  }, [sitesData]);
+  const [tab, setTab] = useState<'pending' | 'history'>('pending');
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const close = () => setDialog(null);
+  const openUpdate = (update: AppUpdate) =>
+    setDialog({ kind: 'update', update });
 
-  const rows = useMemo(() => {
-    const nodeById = new Map<
-      string,
-      { id: string; name: string; site: string }
-    >();
-    for (const n of nodesSection?.nodes ?? []) {
-      nodeById.set(n.id.toLowerCase(), {
-        id: n.id,
-        name: n.name || n.id,
-        site: (n.site?.siteId && siteNameById.get(n.site.siteId)) || '—',
-      });
-    }
-    return updates
-      .flatMap((u) => {
-        const node = nodeById.get(u.nodeId);
-        return node
-          ? [{ ...u, nodeId: node.id, node: node.name, site: node.site }]
-          : [];
-      })
-      .sort(
-        (a, b) => a.node.localeCompare(b.node) || a.app.localeCompare(b.app),
-      );
-  }, [updates, nodesSection?.nodes, siteNameById]);
+  const start = async (app: string, nodes: AppNode[]) => {
+    close();
+    const run = await startUpdateRun(client, networkId, app, nodes);
+    if (!run) return;
+    const done = run.nodes.filter((n) => n.state === 'done').length;
+    toast(`${app}: ${done} of ${plural(run.nodes.length, 'node')} updated`);
+  };
 
-  const loading = nodesHeld.loading || updatesLoading;
-  let errorMessage = nodesSection?.error?.message;
-  if (!nodesSection && nodesResult.error) {
-    errorMessage = "Couldn't load the node list.";
-  } else if (!errorMessage && updatesError) {
-    errorMessage = "The software service didn't respond.";
-  }
+  const pendingLabel =
+    updates.length > 0
+      ? `Pending · ${plural(updates.length, 'app')}`
+      : 'Pending';
+
+  const inCard = (children: ReactNode) => (
+    <div className="card card-pad">{children}</div>
+  );
 
   let content: ReactNode;
   if (loading) {
-    content = <SkeletonTable cols={6} rows={5} />;
-  } else if (errorMessage) {
-    content = (
+    content = inCard(<SkeletonTable cols={5} rows={4} />);
+  } else if (error) {
+    content = inCard(
       <EmptyState
         art="error"
         title="Couldn't load updates"
-        sub={errorMessage}
+        sub={error}
         cta="Try again"
-        onCta={() => {
-          void nodesResult.refetch();
-          void refetchUpdates();
-        }}
-      />
+        onCta={refetch}
+      />,
     );
-  } else if (rows.length === 0) {
+  } else if (tab === 'history') {
     content = (
+      <>
+        {auto?.lastRun && <LastAutoUpdateCard run={auto.lastRun} />}
+        {versions.length > 0 ? (
+          <AppVersionsCard versions={versions} />
+        ) : (
+          inCard(
+            <EmptyState
+              title="No apps"
+              sub="The nodes of this network have not reported any apps."
+            />,
+          )
+        )}
+      </>
+    );
+  } else if (updates.length === 0) {
+    content = inCard(
       <EmptyState
-        art="search"
         title="No pending updates"
-        sub="Apps with an available or failed update appear here."
-      />
+        sub="Every app on this network runs its latest release."
+      />,
     );
   } else {
     content = (
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableCell>Node</TableCell>
-            <TableCell>Site</TableCell>
-            <TableCell>App</TableCell>
-            <TableCell>Current version</TableCell>
-            <TableCell>Target version</TableCell>
-            <TableCell>Status</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((r) => {
-            const open = () => router.push(`/network/nodes/${r.nodeId}`);
-            const meta = softwareStatusMeta(r.status);
-            return (
-              <TableRow
-                key={r.id}
-                hover
-                tabIndex={0}
-                sx={{ cursor: 'pointer' }}
-                onClick={open}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') open();
-                }}
-              >
-                <TableCell style={{ fontWeight: 600 }}>{r.node}</TableCell>
-                <TableCell className="muted">{r.site}</TableCell>
-                <TableCell>{r.app}</TableCell>
-                <TableCell className="tnum">
-                  {r.currentVersion || '—'}
-                </TableCell>
-                <TableCell className="tnum">
-                  {r.desiredVersion || '—'}
-                </TableCell>
-                <TableCell style={{ fontWeight: 600, color: meta.color }}>
-                  {meta.label}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+      <PendingTable
+        updates={updates}
+        runOf={runOf}
+        operations={operations}
+        autoUpdateOn={autoUpdateOn}
+        onUpdate={openUpdate}
+        onShowNodes={(update) => setDialog({ kind: 'nodes', update })}
+      />
     );
   }
 
   return (
     <div className="page">
       <PageHeader
-        title="Updates"
-        count={rows.length}
-        sub="Software updates waiting on nodes in this network."
+        title="Software updates"
+        sub={`App updates for the nodes of ${networkName}.`}
+        fetchedAt={fetchedAt}
       />
-      <div className="card card-pad">
-        <div className="tbl-wrap">{content}</div>
-        {!loading && !errorMessage && (
-          <TableFooter count={rows.length} noun="pending updates" />
+      <div className="upd">
+        {tab === 'pending' && auto && (
+          <AutoUpdateCard
+            settings={auto.settings}
+            onEdit={() => setDialog({ kind: 'auto' })}
+          />
         )}
+        {tab === 'pending' && autoUpdateOn && (
+          <NeedsActionCard
+            updates={updates}
+            runOf={runOf}
+            onUpdate={openUpdate}
+          />
+        )}
+        <AppTabs
+          tabs={[pendingLabel, 'History']}
+          value={tab === 'history' ? 'History' : pendingLabel}
+          onChange={(v) => setTab(v === 'History' ? 'history' : 'pending')}
+        />
+        {content}
       </div>
+
+      {dialog?.kind === 'update' && (
+        <UpdateAppDialog
+          update={dialog.update}
+          onClose={close}
+          onConfirm={(nodes) => void start(dialog.update.app, nodes)}
+        />
+      )}
+      {dialog?.kind === 'nodes' && (
+        <AppNodesDialog update={dialog.update} onClose={close} />
+      )}
+      {dialog?.kind === 'auto' && auto && (
+        <AutoUpdateDialog
+          settings={auto.settings}
+          networkName={networkName}
+          onClose={close}
+          onSave={(settings) => {
+            auto.save(settings);
+            close();
+          }}
+        />
+      )}
     </div>
   );
 }

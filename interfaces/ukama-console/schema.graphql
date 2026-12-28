@@ -1496,6 +1496,7 @@ type OperationDto {
   requestedBy: String
   idempotencyKey: String
   resourceKey: String!
+  scopeKey: String
   leaseExpiresAt: String
   error: String
   startedAt: String

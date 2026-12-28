@@ -58,3 +58,25 @@ export function useElapsed(fromIso?: string | null): string {
 export function byWhom(requestedBy?: string | null): string {
   return requestedBy ? ` by ${requestedBy}` : '';
 }
+
+const SCOPE_LABELS: Record<string, string> = {
+  network: 'Network',
+  site: 'Site',
+};
+
+type LabelledOperation = {
+  type?: string | null;
+  scopeKey?: string | null;
+  requestedBy?: string | null;
+};
+
+export function scopedOpType(op?: LabelledOperation | null): string {
+  const label = prettyOpType(op?.type);
+  const scope = SCOPE_LABELS[op?.scopeKey?.split(':')[0] ?? ''];
+  if (!scope) return label;
+  return `${scope} ${label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}`;
+}
+
+export function opInProgress(op?: LabelledOperation | null): string {
+  return `${scopedOpType(op)} in progress${byWhom(op?.requestedBy)}`;
+}

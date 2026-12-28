@@ -17,6 +17,7 @@ interface OperationRest {
   requested_by?: string;
   idempotency_key?: string;
   resource_key: string;
+  scope_key?: string;
   lease_expires_at?: string;
   error?: string;
   started_at?: string;
@@ -37,6 +38,7 @@ const mapOperation = (op?: OperationRest | null): OperationDto | undefined => {
     requestedBy: op.requested_by,
     idempotencyKey: op.idempotency_key,
     resourceKey: op.resource_key,
+    scopeKey: op.scope_key,
     leaseExpiresAt: op.lease_expires_at,
     error: op.error,
     startedAt: op.started_at,

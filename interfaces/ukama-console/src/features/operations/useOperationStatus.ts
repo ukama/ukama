@@ -105,7 +105,7 @@ function usePollWhileBusy(poller: Poller, busy: boolean) {
 }
 
 type OperationView =
-  | { id: string; type: string; status: string; requestedBy?: string | null; startedAt?: string | null }
+  | { id: string; type: string; status: string; requestedBy?: string | null; scopeKey?: string | null; startedAt?: string | null }
   | undefined;
 
 export interface NodeOperationView {
@@ -159,7 +159,7 @@ export interface SiteOperationView {
   >['getSiteOperationStatus']['nodes'];
   /** Operation blocking the site (first busy node's op), for labels. */
   activeOperation:
-    | { type: string; requestedBy?: string | null; startedAt?: string | null }
+    | { type: string; requestedBy?: string | null; scopeKey?: string | null; startedAt?: string | null }
     | undefined;
   markBusy: () => void;
   refetch: () => void;

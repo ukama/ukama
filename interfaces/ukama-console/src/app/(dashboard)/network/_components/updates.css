@@ -1,0 +1,139 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026-present, Ukama Inc.
+ */
+.upd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uk-sec-gap);
+}
+.upd .MuiTabs-root {
+  margin-bottom: 0;
+}
+.upd-card {
+  overflow: hidden;
+}
+.upd-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--uk-line);
+}
+.upd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.upd-strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--uk-ink);
+}
+.upd-sub {
+  font-size: 13px;
+  color: var(--uk-ink-2);
+  margin-top: 3px;
+}
+.upd-card .MuiTableCell-head {
+  padding: 11px 20px;
+}
+.upd-card .MuiTableCell-body {
+  padding: 12px 20px;
+  height: 68px;
+}
+.upd-card td.upd-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.upd-card td.upd-app,
+.upd-wrap b {
+  font-weight: 600;
+}
+.upd-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.upd-line {
+  font-size: 12.5px;
+  margin-top: 5px;
+}
+.upd-fail {
+  color: var(--uk-error);
+  font-weight: 600;
+}
+.upd-updating {
+  color: var(--uk-ac-dark);
+  font-weight: 600;
+}
+.upd .link,
+.upd-link {
+  color: var(--uk-ac-dark);
+  text-decoration: none;
+  font-weight: 600;
+}
+.upd-card .link {
+  padding: 0;
+}
+.upd-kv {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--uk-line-soft);
+  font-size: 13.5px;
+}
+.upd-note {
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-radius: var(--uk-r-sm);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--uk-ink);
+  background: color-mix(in srgb, var(--uk-warning) 18%, transparent);
+}
+.upd-note.info {
+  color: var(--uk-ac-dark);
+  background: var(--uk-ac-soft);
+}
+.upd-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border: 1px solid var(--uk-line);
+  border-radius: var(--uk-r-md);
+}
+.upd-field {
+  margin-top: 18px;
+}
+.upd-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+.upd-day {
+  padding: 11px 0;
+  border: 1px solid var(--uk-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--uk-ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.upd-day[aria-pressed='true'] {
+  border-color: var(--uk-ac);
+  background: var(--uk-ac-soft);
+  color: var(--uk-ac-dark);
+  font-weight: 600;
+}
+.upd-day:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

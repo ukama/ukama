@@ -42,6 +42,9 @@ export class OperationDto {
   resourceKey: string;
 
   @Field({ nullable: true })
+  scopeKey?: string;
+
+  @Field({ nullable: true })
   leaseExpiresAt?: string;
 
   @Field({ nullable: true })

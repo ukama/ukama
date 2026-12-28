@@ -43,7 +43,7 @@ import PageHeader from '@/components/PageHeader';
 import SectionCard from '@/components/SectionCard';
 import { useToast } from '@/components/ToastProvider';
 import { ActionButton } from '@/components/ActionButton';
-import { byWhom, prettyOpType, useElapsed } from '@/features/operations/labels';
+import { opInProgress, scopedOpType, useElapsed } from '@/features/operations/labels';
 import { softwareStatusMeta } from '@/features/software/softwareStatus';
 import { useNodeOperationStatus } from '@/features/operations/useOperationStatus';
 import { metricLabel } from '@/lib/labels';
@@ -291,11 +291,13 @@ function RestartAction({
   const blocker = lock.blockingOperation;
   const offline = (connectivity ?? '').toLowerCase() !== 'online';
   const siteBusy = lock.blocked && !lock.busy;
-  const busyLabel = `Restarting…${elapsed ? ` (${elapsed})` : ''}`;
+  const busyWith =
+    op && !op.type.toLowerCase().startsWith('restart') ? scopedOpType(op) : 'Restarting';
+  const busyLabel = `${busyWith}…${elapsed ? ` (${elapsed})` : ''}`;
   const busyReason = offline
     ? `${name} is offline — it can't be restarted until it reconnects`
     : blocker
-      ? `${prettyOpType(blocker.type)} in progress${byWhom(blocker.requestedBy)}`
+      ? opInProgress(blocker)
       : undefined;
 
   const [restart, { loading }] = useRestartNodeMutation({
@@ -835,7 +837,7 @@ function NodeApps({
   const updateBlockedReason = offline
     ? "Node is offline — software can't be updated until it reconnects"
     : lock.blocked
-      ? `${prettyOpType(lock.blockingOperation?.type)} in progress${byWhom(lock.blockingOperation?.requestedBy)}`
+      ? opInProgress(lock.blockingOperation)
       : stateBlocked
         ? `Node is ${nodeStateLabel(state)}. Software can be updated once it is Ready, Operational or Faulty`
         : undefined;

@@ -21,6 +21,8 @@ export interface NavItem {
   icon: string;
   /** exact match only (e.g. lens home) instead of prefix matching */
   exact?: boolean;
+  /** Shows the number of apps with a pending update. */
+  updateCount?: boolean;
   /**
    * Opens outside the console (new tab, no active-state matching). The
    * Sidebar builds the real URL at render time — for the backend-status
@@ -68,7 +70,12 @@ export const NETWORK_NAV: NavGroup[] = [
       { href: '/network', label: 'Home', icon: 'home', exact: true },
       { href: '/network/sites', label: 'Sites', icon: 'location_on' },
       { href: '/network/nodes', label: 'Nodes', icon: 'router' },
-      { href: '/network/updates', label: 'Updates', icon: 'system_update_alt' },
+      {
+        href: '/network/updates',
+        label: 'Updates',
+        icon: 'system_update_alt',
+        updateCount: true,
+      },
       { href: '/network/customers', label: 'Customers', icon: 'group' },
     ],
   },

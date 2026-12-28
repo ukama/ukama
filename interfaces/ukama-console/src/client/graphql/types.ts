@@ -1300,6 +1300,7 @@ export type OperationDto = {
   leaseExpiresAt?: Maybe<Scalars['String']['output']>;
   requestedBy?: Maybe<Scalars['String']['output']>;
   resourceKey: Scalars['String']['output'];
+  scopeKey?: Maybe<Scalars['String']['output']>;
   startedAt?: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   system: Scalars['String']['output'];

@@ -36,6 +36,8 @@ export interface PublicEnv {
   statusAppUrl: string;
   /** Feature flag: show the "Service status" sidebar item ('true'/'false'). */
   statusAppEnabled: string;
+  /** Feature flag: preview the auto-update screens with sample data ('true'/'false'). */
+  autoUpdatePreview: string;
   /** CARTO basemap API key (street map tiles). */
   cartoApiKey: string;
 }
@@ -49,6 +51,7 @@ const DEFAULTS: PublicEnv = {
   simType: 'test',
   statusAppUrl: 'http://localhost:3001',
   statusAppEnabled: 'false',
+  autoUpdatePreview: 'false',
   cartoApiKey: '',
 };
 
@@ -75,6 +78,10 @@ export function readServerEnv(): PublicEnv {
     statusAppEnabled: pick(
       'NEXT_PUBLIC_STATUS_APP_ENABLED',
       DEFAULTS.statusAppEnabled,
+    ),
+    autoUpdatePreview: pick(
+      'NEXT_PUBLIC_AUTO_UPDATE_PREVIEW',
+      DEFAULTS.autoUpdatePreview,
     ),
     cartoApiKey: pick('NEXT_PUBLIC_CARTO_API_KEY', DEFAULTS.cartoApiKey),
   };

@@ -6,10 +6,12 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 import { NODE_CONNECTIVITY, NODE_TYPE } from "../common/enums";
+import { mapResourceLock } from "./datasource/mapper";
 import {
   NodeLockStatus,
   SiteNodeStatus,
   buildSiteActions,
+  busyReason,
   isLockBusy,
   leaseExpired,
   nodeResourceKey,
@@ -84,6 +86,42 @@ describe("leaseExpired", () => {
     expect(
       leaseExpired(op({ leaseExpiresAt: new Date(NOW - 1).toISOString() }), NOW)
     ).toBe(true);
+  });
+});
+
+describe("busyReason", () => {
+  it.each([
+    ["network:n1", "UpdateSoftware", "Network software update"],
+    ["site:s1", "UpdateSoftware", "Site software update"],
+    ["network:n1", "ToggleRF", "Network RF change"],
+    [undefined, "UpdateSoftware", "Software update"],
+    ["other:x", "UpdateSoftware", "Software update"],
+  ])("scope %s on %s reads as %s", (scopeKey, type, label) => {
+    expect(busyReason(op({ scopeKey, type }))).toBe(
+      `${label} in progress by alan`
+    );
+  });
+});
+
+describe("mapResourceLock", () => {
+  it("carries the scope key", () => {
+    const rest = {
+      id: "op-1",
+      type: "UpdateSoftware",
+      system: "node",
+      status: "RUNNING",
+      fencing_token: 1,
+      resource_key: "node:n1",
+    };
+    expect(
+      mapResourceLock({
+        locked: true,
+        operation: { ...rest, scope_key: "network:n1" },
+      }).operation?.scopeKey
+    ).toBe("network:n1");
+    expect(
+      mapResourceLock({ locked: true, operation: rest }).operation?.scopeKey
+    ).toBeUndefined();
   });
 });
 
@@ -186,7 +224,7 @@ describe("buildSiteActions — independent async release", () => {
     ]);
     for (const action of [a.restartSite, a.rf, a.service]) {
       expect(action.available).toBe(false);
-      expect(action.reason).toBe("UpdateSoftware in progress by kim");
+      expect(action.reason).toBe("Software update in progress by kim");
     }
   });
 

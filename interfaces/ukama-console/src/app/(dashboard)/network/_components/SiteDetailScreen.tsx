@@ -54,7 +54,7 @@ import PageHeader from '@/components/PageHeader';
 import SectionCard from '@/components/SectionCard';
 import StatusBadge from '@/components/StatusBadge';
 import { useToast } from '@/components/ToastProvider';
-import { byWhom, prettyOpType } from '@/features/operations/labels';
+import { opInProgress } from '@/features/operations/labels';
 import { useSiteOperationStatus } from '@/features/operations/useOperationStatus';
 import { normalizeCoords } from '@/lib/geo';
 import { KPI_KEYS } from '@/lib/kpis';
@@ -470,7 +470,7 @@ function SwitchPortsPanel({
   const blockedReason = !controllerOnline
     ? "Controller node is offline — ports can't be switched"
     : lock.busy
-      ? `${prettyOpType(op?.type)} in progress${byWhom(op?.requestedBy)}`
+      ? opInProgress(op)
       : undefined;
 
   return (
@@ -698,7 +698,7 @@ function SiteActions({
   const lock = useSiteOperationStatus(siteId);
   const siteOp = lock.activeOperation;
   const siteBusyReason = siteOp
-    ? `${prettyOpType(siteOp.type)} in progress${byWhom(siteOp.requestedBy)}`
+    ? opInProgress(siteOp)
     : 'Working…';
 
   const [restartSite, { loading: restarting }] = useRestartSiteMutation({

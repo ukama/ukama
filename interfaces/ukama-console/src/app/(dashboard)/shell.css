@@ -388,6 +388,22 @@
 .navitem.active .ni-ic {
   color: var(--uk-ac);
 }
+.navitem .ni-badge {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--uk-ac);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.app[data-rail='icon'] .navitem .ni-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 5px;
+  font-size: 10px;
+}
 .app[data-rail='icon'] .navitem {
   justify-content: center;
   gap: 0;

@@ -116,6 +116,7 @@ const OP_LABELS: Record<string, string> = {
   togglerf: "RF change",
   togglerfstatus: "RF change",
   toggleservice: "Service change",
+  updatesoftware: "Software update",
 };
 
 /** Short, human label for an operation type; falls back to the raw type. */
@@ -124,10 +125,22 @@ export const prettyOpType = (type?: string): string => {
   return OP_LABELS[type.toLowerCase()] ?? type;
 };
 
+const SCOPE_LABELS: Record<string, string> = {
+  network: "Network",
+  site: "Site",
+};
+
+export const scopedOpType = (op?: OperationDto): string => {
+  const label = prettyOpType(op?.type);
+  const scope = SCOPE_LABELS[op?.scopeKey?.split(":")[0] ?? ""];
+  if (!scope) return label;
+  return `${scope} ${label.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase())}`;
+};
+
 /** Reason string for a disabled action, derived from the blocking op. */
 export const busyReason = (op?: OperationDto): string => {
   const who = op?.requestedBy ? ` by ${op.requestedBy}` : "";
-  return `${prettyOpType(op?.type)} in progress${who}`;
+  return `${scopedOpType(op)} in progress${who}`;
 };
 
 /**

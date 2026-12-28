@@ -8,6 +8,7 @@
 'use client';
 
 import { useAuth } from '@/lib/auth/context';
+import { useNetworkApps } from '@/features/software/useNetworkApps';
 import { publicEnv } from '@/lib/runtime-env';
 import { useUiPrefs } from '@/lib/store';
 import ChevronLeftRounded from '@mui/icons-material/ChevronLeftRounded';
@@ -23,6 +24,16 @@ function isActive(pathname: string, item: NavItem): boolean {
   return pathname === item.href || pathname.startsWith(item.href + '/');
 }
 
+function UpdateCount() {
+  const { updates } = useNetworkApps();
+  if (updates.length === 0) return null;
+  return (
+    <span className="ni-badge tnum" aria-label={`${updates.length} pending`}>
+      {updates.length}
+    </span>
+  );
+}
+
 function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   const active = isActive(pathname, item);
   return (
@@ -33,6 +44,7 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
     >
       <Ic name={item.icon} className="ni-ic" />
       <span className="ni-label">{item.label}</span>
+      {item.updateCount && <UpdateCount />}
     </Link>
   );
 }

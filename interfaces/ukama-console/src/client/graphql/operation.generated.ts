@@ -3,21 +3,21 @@ import * as Types from './types';
 import { gql } from '@apollo/client';
 import * as Apollo from '@apollo/client';
 const defaultOptions = {} as const;
-export type OperationFieldsFragment = { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null };
+export type OperationFieldsFragment = { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, scopeKey?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null };
 
 export type GetNodeOperationStatusQueryVariables = Types.Exact<{
   nodeId: Types.Scalars['String']['input'];
 }>;
 
 
-export type GetNodeOperationStatusQuery = { __typename?: 'Query', getNodeOperationStatus: { __typename?: 'NodeOperationStatusDto', nodeId: string, busy: boolean, blocked: boolean, operation?: { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null } | null, blockingOperation?: { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null } | null } };
+export type GetNodeOperationStatusQuery = { __typename?: 'Query', getNodeOperationStatus: { __typename?: 'NodeOperationStatusDto', nodeId: string, busy: boolean, blocked: boolean, operation?: { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, scopeKey?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null } | null, blockingOperation?: { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, scopeKey?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null } | null } };
 
 export type GetSiteOperationStatusQueryVariables = Types.Exact<{
   siteId: Types.Scalars['String']['input'];
 }>;
 
 
-export type GetSiteOperationStatusQuery = { __typename?: 'Query', getSiteOperationStatus: { __typename?: 'SiteOperationStatusDto', siteId: string, busy: boolean, degraded: boolean, nodes: Array<{ __typename?: 'NodeOperationStatusDto', nodeId: string, type?: Types.NodeTypeEnum | null, busy: boolean, operation?: { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null } | null }>, actions: { __typename?: 'SiteActionsDto', restartSite: { __typename?: 'ActionAvailabilityDto', available: boolean, reason?: string | null }, rf: { __typename?: 'ActionAvailabilityDto', available: boolean, reason?: string | null }, service: { __typename?: 'ActionAvailabilityDto', available: boolean, reason?: string | null } } } };
+export type GetSiteOperationStatusQuery = { __typename?: 'Query', getSiteOperationStatus: { __typename?: 'SiteOperationStatusDto', siteId: string, busy: boolean, degraded: boolean, nodes: Array<{ __typename?: 'NodeOperationStatusDto', nodeId: string, type?: Types.NodeTypeEnum | null, busy: boolean, operation?: { __typename?: 'OperationDto', id: string, type: string, status: string, requestedBy?: string | null, scopeKey?: string | null, startedAt?: string | null, leaseExpiresAt?: string | null } | null }>, actions: { __typename?: 'SiteActionsDto', restartSite: { __typename?: 'ActionAvailabilityDto', available: boolean, reason?: string | null }, rf: { __typename?: 'ActionAvailabilityDto', available: boolean, reason?: string | null }, service: { __typename?: 'ActionAvailabilityDto', available: boolean, reason?: string | null } } } };
 
 export const OperationFieldsFragmentDoc = gql`
     fragment OperationFields on OperationDto {
@@ -25,6 +25,7 @@ export const OperationFieldsFragmentDoc = gql`
   type
   status
   requestedBy
+  scopeKey
   startedAt
   leaseExpiresAt
 }

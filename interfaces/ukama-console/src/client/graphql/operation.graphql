@@ -13,6 +13,7 @@ fragment OperationFields on OperationDto {
   type
   status
   requestedBy
+  scopeKey
   startedAt
   leaseExpiresAt
 }
