@@ -27,6 +27,10 @@ service SimService {
     /// Get sim from pool
     rpc Get (GetRequest) returns (GetResponse) {}
     rpc GetByIccid (GetByIccidRequest) returns (GetByIccidResponse) {}
+    /// Claim a free sim from pool
+    rpc Claim (ClaimRequest) returns (ClaimResponse) {}
+    /// Release a claimed sim back to pool
+    rpc Release (ReleaseRequest) returns (ReleaseResponse) {}
     /// Get sim pool statistaics
     rpc GetStats (GetStatsRequest) returns (GetStatsResponse) {}
     /// Add sims to pool
@@ -63,6 +67,19 @@ message GetByIccidRequest{
 }
 message GetByIccidResponse {
     Sim sim = 1; /// Sim object
+}
+message ClaimRequest{
+    bool isPhysicalSim = 1 [json_name = "is_physical_sim"]; /// True/False
+    string simType = 2 [json_name = "sim_type"]; /// SimType string enum
+    string iccid = 3; /// Sim iccid string, claims this sim only when set
+}
+message ClaimResponse {
+    Sim sim = 1; /// Sim object
+}
+message ReleaseRequest{
+    string iccid = 1; /// Sim iccid string
+}
+message ReleaseResponse {
 }
 message GetStatsRequest{
     string simType = 1 [json_name = "sim_type"]; /// SimType string enum

@@ -28,12 +28,14 @@ type SimRepo interface {
 	Add(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error
 
 	// This one keeps concurrent allocations for one subscriber within the limit.
-	AddWithSubscriberLimit(sim *Sim, limit uint32, nestedFunc func(*Sim, *gorm.DB) error) error
+	AddWithSubscriberLimit(sim *Sim, limit uint32,
+		nestedFunc func(*Sim, *gorm.DB) error) error
 
 	Get(simId uuid.UUID) (*Sim, error)
 	CountHeldSims(subscriberId uuid.UUID) (int64, error)
-	List(iccid, imsi, SubscriberId, networkId string, simType ukama.SimType, status ukama.SimStatus,
-		TrafficPolicy uint32, IsPhysical bool, count uint32, sort bool) ([]Sim, error)
+	List(iccid, imsi, SubscriberId, networkId string, simType ukama.SimType,
+		status ukama.SimStatus, TrafficPolicy uint32, IsPhysical bool, count uint32,
+		sort bool) ([]Sim, error)
 	Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error
 
 	// This one avoids race conditionned status updates.
@@ -136,7 +138,8 @@ func (s *simRepo) GetByNetwork(networkId uuid.UUID) ([]Sim, error) {
 	return sims, nil
 }
 
-func (r *simRepo) List(iccid, imsi, subscriberId, networkId string, simType ukama.SimType, simStatus ukama.SimStatus,
+func (r *simRepo) List(iccid, imsi, subscriberId, networkId string, simType ukama.SimType,
+	simStatus ukama.SimStatus,
 	trafficPolicy uint32, IsPhysical bool, count uint32, sort bool) ([]Sim, error) {
 
 	sims := []Sim{}

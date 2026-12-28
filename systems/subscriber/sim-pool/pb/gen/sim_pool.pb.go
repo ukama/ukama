@@ -399,6 +399,190 @@ func (x *GetByIccidResponse) GetSim() *Sim {
 	return nil
 }
 
+type ClaimRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	IsPhysicalSim bool                   `protobuf:"varint,1,opt,name=isPhysicalSim,json=is_physical_sim,proto3" json:"isPhysicalSim,omitempty"` /// True/False
+	SimType       string                 `protobuf:"bytes,2,opt,name=simType,json=sim_type,proto3" json:"simType,omitempty"`                     /// SimType string enum
+	Iccid         string                 `protobuf:"bytes,3,opt,name=iccid,proto3" json:"iccid,omitempty"`                                       /// Sim iccid string, claims this sim only when set
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimRequest) Reset() {
+	*x = ClaimRequest{}
+	mi := &file_sim_pool_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimRequest) ProtoMessage() {}
+
+func (x *ClaimRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sim_pool_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimRequest.ProtoReflect.Descriptor instead.
+func (*ClaimRequest) Descriptor() ([]byte, []int) {
+	return file_sim_pool_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ClaimRequest) GetIsPhysicalSim() bool {
+	if x != nil {
+		return x.IsPhysicalSim
+	}
+	return false
+}
+
+func (x *ClaimRequest) GetSimType() string {
+	if x != nil {
+		return x.SimType
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetIccid() string {
+	if x != nil {
+		return x.Iccid
+	}
+	return ""
+}
+
+type ClaimResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sim           *Sim                   `protobuf:"bytes,1,opt,name=sim,proto3" json:"sim,omitempty"` /// Sim object
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimResponse) Reset() {
+	*x = ClaimResponse{}
+	mi := &file_sim_pool_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimResponse) ProtoMessage() {}
+
+func (x *ClaimResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_sim_pool_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimResponse.ProtoReflect.Descriptor instead.
+func (*ClaimResponse) Descriptor() ([]byte, []int) {
+	return file_sim_pool_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ClaimResponse) GetSim() *Sim {
+	if x != nil {
+		return x.Sim
+	}
+	return nil
+}
+
+type ReleaseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Iccid         string                 `protobuf:"bytes,1,opt,name=iccid,proto3" json:"iccid,omitempty"` /// Sim iccid string
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseRequest) Reset() {
+	*x = ReleaseRequest{}
+	mi := &file_sim_pool_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseRequest) ProtoMessage() {}
+
+func (x *ReleaseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sim_pool_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseRequest.ProtoReflect.Descriptor instead.
+func (*ReleaseRequest) Descriptor() ([]byte, []int) {
+	return file_sim_pool_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ReleaseRequest) GetIccid() string {
+	if x != nil {
+		return x.Iccid
+	}
+	return ""
+}
+
+type ReleaseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseResponse) Reset() {
+	*x = ReleaseResponse{}
+	mi := &file_sim_pool_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseResponse) ProtoMessage() {}
+
+func (x *ReleaseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_sim_pool_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseResponse.ProtoReflect.Descriptor instead.
+func (*ReleaseResponse) Descriptor() ([]byte, []int) {
+	return file_sim_pool_proto_rawDescGZIP(), []int{11}
+}
+
 type GetStatsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SimType       string                 `protobuf:"bytes,1,opt,name=simType,json=sim_type,proto3" json:"simType,omitempty"` /// SimType string enum
@@ -408,7 +592,7 @@ type GetStatsRequest struct {
 
 func (x *GetStatsRequest) Reset() {
 	*x = GetStatsRequest{}
-	mi := &file_sim_pool_proto_msgTypes[8]
+	mi := &file_sim_pool_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -420,7 +604,7 @@ func (x *GetStatsRequest) String() string {
 func (*GetStatsRequest) ProtoMessage() {}
 
 func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[8]
+	mi := &file_sim_pool_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -433,7 +617,7 @@ func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetStatsRequest) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{8}
+	return file_sim_pool_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetStatsRequest) GetSimType() string {
@@ -457,7 +641,7 @@ type GetStatsResponse struct {
 
 func (x *GetStatsResponse) Reset() {
 	*x = GetStatsResponse{}
-	mi := &file_sim_pool_proto_msgTypes[9]
+	mi := &file_sim_pool_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -469,7 +653,7 @@ func (x *GetStatsResponse) String() string {
 func (*GetStatsResponse) ProtoMessage() {}
 
 func (x *GetStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[9]
+	mi := &file_sim_pool_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -482,7 +666,7 @@ func (x *GetStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsResponse.ProtoReflect.Descriptor instead.
 func (*GetStatsResponse) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{9}
+	return file_sim_pool_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetStatsResponse) GetTotal() uint64 {
@@ -536,7 +720,7 @@ type AddRequest struct {
 
 func (x *AddRequest) Reset() {
 	*x = AddRequest{}
-	mi := &file_sim_pool_proto_msgTypes[10]
+	mi := &file_sim_pool_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -548,7 +732,7 @@ func (x *AddRequest) String() string {
 func (*AddRequest) ProtoMessage() {}
 
 func (x *AddRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[10]
+	mi := &file_sim_pool_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -561,7 +745,7 @@ func (x *AddRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddRequest.ProtoReflect.Descriptor instead.
 func (*AddRequest) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{10}
+	return file_sim_pool_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AddRequest) GetSim() []*AddSim {
@@ -580,7 +764,7 @@ type AddResponse struct {
 
 func (x *AddResponse) Reset() {
 	*x = AddResponse{}
-	mi := &file_sim_pool_proto_msgTypes[11]
+	mi := &file_sim_pool_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -592,7 +776,7 @@ func (x *AddResponse) String() string {
 func (*AddResponse) ProtoMessage() {}
 
 func (x *AddResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[11]
+	mi := &file_sim_pool_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -605,7 +789,7 @@ func (x *AddResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddResponse.ProtoReflect.Descriptor instead.
 func (*AddResponse) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{11}
+	return file_sim_pool_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AddResponse) GetSim() []*Sim {
@@ -624,7 +808,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_sim_pool_proto_msgTypes[12]
+	mi := &file_sim_pool_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -636,7 +820,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[12]
+	mi := &file_sim_pool_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -649,7 +833,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{12}
+	return file_sim_pool_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *DeleteRequest) GetId() []uint64 {
@@ -668,7 +852,7 @@ type DeleteResponse struct {
 
 func (x *DeleteResponse) Reset() {
 	*x = DeleteResponse{}
-	mi := &file_sim_pool_proto_msgTypes[13]
+	mi := &file_sim_pool_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -680,7 +864,7 @@ func (x *DeleteResponse) String() string {
 func (*DeleteResponse) ProtoMessage() {}
 
 func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[13]
+	mi := &file_sim_pool_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -693,7 +877,7 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{13}
+	return file_sim_pool_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DeleteResponse) GetId() []uint64 {
@@ -713,7 +897,7 @@ type UploadRequest struct {
 
 func (x *UploadRequest) Reset() {
 	*x = UploadRequest{}
-	mi := &file_sim_pool_proto_msgTypes[14]
+	mi := &file_sim_pool_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -725,7 +909,7 @@ func (x *UploadRequest) String() string {
 func (*UploadRequest) ProtoMessage() {}
 
 func (x *UploadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[14]
+	mi := &file_sim_pool_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -738,7 +922,7 @@ func (x *UploadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadRequest.ProtoReflect.Descriptor instead.
 func (*UploadRequest) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{14}
+	return file_sim_pool_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *UploadRequest) GetSimData() []byte {
@@ -765,7 +949,7 @@ type UploadResponse struct {
 
 func (x *UploadResponse) Reset() {
 	*x = UploadResponse{}
-	mi := &file_sim_pool_proto_msgTypes[15]
+	mi := &file_sim_pool_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -777,7 +961,7 @@ func (x *UploadResponse) String() string {
 func (*UploadResponse) ProtoMessage() {}
 
 func (x *UploadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[15]
+	mi := &file_sim_pool_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -790,7 +974,7 @@ func (x *UploadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadResponse.ProtoReflect.Descriptor instead.
 func (*UploadResponse) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{15}
+	return file_sim_pool_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *UploadResponse) GetIccid() []string {
@@ -828,7 +1012,7 @@ type Sim struct {
 
 func (x *Sim) Reset() {
 	*x = Sim{}
-	mi := &file_sim_pool_proto_msgTypes[16]
+	mi := &file_sim_pool_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -840,7 +1024,7 @@ func (x *Sim) String() string {
 func (*Sim) ProtoMessage() {}
 
 func (x *Sim) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[16]
+	mi := &file_sim_pool_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -853,7 +1037,7 @@ func (x *Sim) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sim.ProtoReflect.Descriptor instead.
 func (*Sim) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{16}
+	return file_sim_pool_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Sim) GetId() uint64 {
@@ -962,7 +1146,7 @@ type AddSim struct {
 
 func (x *AddSim) Reset() {
 	*x = AddSim{}
-	mi := &file_sim_pool_proto_msgTypes[17]
+	mi := &file_sim_pool_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -974,7 +1158,7 @@ func (x *AddSim) String() string {
 func (*AddSim) ProtoMessage() {}
 
 func (x *AddSim) ProtoReflect() protoreflect.Message {
-	mi := &file_sim_pool_proto_msgTypes[17]
+	mi := &file_sim_pool_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -987,7 +1171,7 @@ func (x *AddSim) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddSim.ProtoReflect.Descriptor instead.
 func (*AddSim) Descriptor() ([]byte, []int) {
-	return file_sim_pool_proto_rawDescGZIP(), []int{17}
+	return file_sim_pool_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AddSim) GetIccid() string {
@@ -1062,7 +1246,16 @@ const file_sim_pool_proto_rawDesc = "" +
 	"\x11GetByIccidRequest\x12\x14\n" +
 	"\x05iccid\x18\x01 \x01(\tR\x05iccid\"I\n" +
 	"\x12GetByIccidResponse\x123\n" +
-	"\x03sim\x18\x01 \x01(\v2!.ukama.subscriber.sim_pool.v1.SimR\x03sim\",\n" +
+	"\x03sim\x18\x01 \x01(\v2!.ukama.subscriber.sim_pool.v1.SimR\x03sim\"g\n" +
+	"\fClaimRequest\x12&\n" +
+	"\risPhysicalSim\x18\x01 \x01(\bR\x0fis_physical_sim\x12\x19\n" +
+	"\asimType\x18\x02 \x01(\tR\bsim_type\x12\x14\n" +
+	"\x05iccid\x18\x03 \x01(\tR\x05iccid\"D\n" +
+	"\rClaimResponse\x123\n" +
+	"\x03sim\x18\x01 \x01(\v2!.ukama.subscriber.sim_pool.v1.SimR\x03sim\"&\n" +
+	"\x0eReleaseRequest\x12\x14\n" +
+	"\x05iccid\x18\x01 \x01(\tR\x05iccid\"\x11\n" +
+	"\x0fReleaseResponse\",\n" +
 	"\x0fGetStatsRequest\x12\x19\n" +
 	"\asimType\x18\x01 \x01(\tR\bsim_type\"\xaa\x01\n" +
 	"\x10GetStatsResponse\x12\x14\n" +
@@ -1119,12 +1312,14 @@ const file_sim_pool_proto_rawDesc = "" +
 	"\x0eactivationCode\x18\x05 \x01(\tR\x0factivation_code\x12\x17\n" +
 	"\x06qrCode\x18\x06 \x01(\tR\aqr_code\x12\x1f\n" +
 	"\n" +
-	"isPhysical\x18\a \x01(\bR\vis_physical2\xe0\x05\n" +
+	"isPhysical\x18\a \x01(\bR\vis_physical2\xae\a\n" +
 	"\n" +
 	"SimService\x12\\\n" +
 	"\x03Get\x12(.ukama.subscriber.sim_pool.v1.GetRequest\x1a).ukama.subscriber.sim_pool.v1.GetResponse\"\x00\x12q\n" +
 	"\n" +
-	"GetByIccid\x12/.ukama.subscriber.sim_pool.v1.GetByIccidRequest\x1a0.ukama.subscriber.sim_pool.v1.GetByIccidResponse\"\x00\x12k\n" +
+	"GetByIccid\x12/.ukama.subscriber.sim_pool.v1.GetByIccidRequest\x1a0.ukama.subscriber.sim_pool.v1.GetByIccidResponse\"\x00\x12b\n" +
+	"\x05Claim\x12*.ukama.subscriber.sim_pool.v1.ClaimRequest\x1a+.ukama.subscriber.sim_pool.v1.ClaimResponse\"\x00\x12h\n" +
+	"\aRelease\x12,.ukama.subscriber.sim_pool.v1.ReleaseRequest\x1a-.ukama.subscriber.sim_pool.v1.ReleaseResponse\"\x00\x12k\n" +
 	"\bGetStats\x12-.ukama.subscriber.sim_pool.v1.GetStatsRequest\x1a..ukama.subscriber.sim_pool.v1.GetStatsResponse\"\x00\x12\\\n" +
 	"\x03Add\x12(.ukama.subscriber.sim_pool.v1.AddRequest\x1a).ukama.subscriber.sim_pool.v1.AddResponse\"\x00\x12e\n" +
 	"\x06Delete\x12+.ukama.subscriber.sim_pool.v1.DeleteRequest\x1a,.ukama.subscriber.sim_pool.v1.DeleteResponse\"\x00\x12e\n" +
@@ -1143,7 +1338,7 @@ func file_sim_pool_proto_rawDescGZIP() []byte {
 	return file_sim_pool_proto_rawDescData
 }
 
-var file_sim_pool_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_sim_pool_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_sim_pool_proto_goTypes = []any{
 	(*GetSimsRequest)(nil),       // 0: ukama.subscriber.sim_pool.v1.GetSimsRequest
 	(*GetSimsResponse)(nil),      // 1: ukama.subscriber.sim_pool.v1.GetSimsResponse
@@ -1153,42 +1348,51 @@ var file_sim_pool_proto_goTypes = []any{
 	(*GetResponse)(nil),          // 5: ukama.subscriber.sim_pool.v1.GetResponse
 	(*GetByIccidRequest)(nil),    // 6: ukama.subscriber.sim_pool.v1.GetByIccidRequest
 	(*GetByIccidResponse)(nil),   // 7: ukama.subscriber.sim_pool.v1.GetByIccidResponse
-	(*GetStatsRequest)(nil),      // 8: ukama.subscriber.sim_pool.v1.GetStatsRequest
-	(*GetStatsResponse)(nil),     // 9: ukama.subscriber.sim_pool.v1.GetStatsResponse
-	(*AddRequest)(nil),           // 10: ukama.subscriber.sim_pool.v1.AddRequest
-	(*AddResponse)(nil),          // 11: ukama.subscriber.sim_pool.v1.AddResponse
-	(*DeleteRequest)(nil),        // 12: ukama.subscriber.sim_pool.v1.DeleteRequest
-	(*DeleteResponse)(nil),       // 13: ukama.subscriber.sim_pool.v1.DeleteResponse
-	(*UploadRequest)(nil),        // 14: ukama.subscriber.sim_pool.v1.UploadRequest
-	(*UploadResponse)(nil),       // 15: ukama.subscriber.sim_pool.v1.UploadResponse
-	(*Sim)(nil),                  // 16: ukama.subscriber.sim_pool.v1.Sim
-	(*AddSim)(nil),               // 17: ukama.subscriber.sim_pool.v1.AddSim
+	(*ClaimRequest)(nil),         // 8: ukama.subscriber.sim_pool.v1.ClaimRequest
+	(*ClaimResponse)(nil),        // 9: ukama.subscriber.sim_pool.v1.ClaimResponse
+	(*ReleaseRequest)(nil),       // 10: ukama.subscriber.sim_pool.v1.ReleaseRequest
+	(*ReleaseResponse)(nil),      // 11: ukama.subscriber.sim_pool.v1.ReleaseResponse
+	(*GetStatsRequest)(nil),      // 12: ukama.subscriber.sim_pool.v1.GetStatsRequest
+	(*GetStatsResponse)(nil),     // 13: ukama.subscriber.sim_pool.v1.GetStatsResponse
+	(*AddRequest)(nil),           // 14: ukama.subscriber.sim_pool.v1.AddRequest
+	(*AddResponse)(nil),          // 15: ukama.subscriber.sim_pool.v1.AddResponse
+	(*DeleteRequest)(nil),        // 16: ukama.subscriber.sim_pool.v1.DeleteRequest
+	(*DeleteResponse)(nil),       // 17: ukama.subscriber.sim_pool.v1.DeleteResponse
+	(*UploadRequest)(nil),        // 18: ukama.subscriber.sim_pool.v1.UploadRequest
+	(*UploadResponse)(nil),       // 19: ukama.subscriber.sim_pool.v1.UploadResponse
+	(*Sim)(nil),                  // 20: ukama.subscriber.sim_pool.v1.Sim
+	(*AddSim)(nil),               // 21: ukama.subscriber.sim_pool.v1.AddSim
 }
 var file_sim_pool_proto_depIdxs = []int32{
-	16, // 0: ukama.subscriber.sim_pool.v1.GetSimsResponse.sims:type_name -> ukama.subscriber.sim_pool.v1.Sim
-	16, // 1: ukama.subscriber.sim_pool.v1.GetResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
-	16, // 2: ukama.subscriber.sim_pool.v1.GetByIccidResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
-	17, // 3: ukama.subscriber.sim_pool.v1.AddRequest.sim:type_name -> ukama.subscriber.sim_pool.v1.AddSim
-	16, // 4: ukama.subscriber.sim_pool.v1.AddResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
-	4,  // 5: ukama.subscriber.sim_pool.v1.SimService.Get:input_type -> ukama.subscriber.sim_pool.v1.GetRequest
-	6,  // 6: ukama.subscriber.sim_pool.v1.SimService.GetByIccid:input_type -> ukama.subscriber.sim_pool.v1.GetByIccidRequest
-	8,  // 7: ukama.subscriber.sim_pool.v1.SimService.GetStats:input_type -> ukama.subscriber.sim_pool.v1.GetStatsRequest
-	10, // 8: ukama.subscriber.sim_pool.v1.SimService.Add:input_type -> ukama.subscriber.sim_pool.v1.AddRequest
-	12, // 9: ukama.subscriber.sim_pool.v1.SimService.Delete:input_type -> ukama.subscriber.sim_pool.v1.DeleteRequest
-	14, // 10: ukama.subscriber.sim_pool.v1.SimService.Upload:input_type -> ukama.subscriber.sim_pool.v1.UploadRequest
-	0,  // 11: ukama.subscriber.sim_pool.v1.SimService.GetSims:input_type -> ukama.subscriber.sim_pool.v1.GetSimsRequest
-	5,  // 12: ukama.subscriber.sim_pool.v1.SimService.Get:output_type -> ukama.subscriber.sim_pool.v1.GetResponse
-	7,  // 13: ukama.subscriber.sim_pool.v1.SimService.GetByIccid:output_type -> ukama.subscriber.sim_pool.v1.GetByIccidResponse
-	9,  // 14: ukama.subscriber.sim_pool.v1.SimService.GetStats:output_type -> ukama.subscriber.sim_pool.v1.GetStatsResponse
-	11, // 15: ukama.subscriber.sim_pool.v1.SimService.Add:output_type -> ukama.subscriber.sim_pool.v1.AddResponse
-	13, // 16: ukama.subscriber.sim_pool.v1.SimService.Delete:output_type -> ukama.subscriber.sim_pool.v1.DeleteResponse
-	15, // 17: ukama.subscriber.sim_pool.v1.SimService.Upload:output_type -> ukama.subscriber.sim_pool.v1.UploadResponse
-	1,  // 18: ukama.subscriber.sim_pool.v1.SimService.GetSims:output_type -> ukama.subscriber.sim_pool.v1.GetSimsResponse
-	12, // [12:19] is the sub-list for method output_type
-	5,  // [5:12] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	20, // 0: ukama.subscriber.sim_pool.v1.GetSimsResponse.sims:type_name -> ukama.subscriber.sim_pool.v1.Sim
+	20, // 1: ukama.subscriber.sim_pool.v1.GetResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
+	20, // 2: ukama.subscriber.sim_pool.v1.GetByIccidResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
+	20, // 3: ukama.subscriber.sim_pool.v1.ClaimResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
+	21, // 4: ukama.subscriber.sim_pool.v1.AddRequest.sim:type_name -> ukama.subscriber.sim_pool.v1.AddSim
+	20, // 5: ukama.subscriber.sim_pool.v1.AddResponse.sim:type_name -> ukama.subscriber.sim_pool.v1.Sim
+	4,  // 6: ukama.subscriber.sim_pool.v1.SimService.Get:input_type -> ukama.subscriber.sim_pool.v1.GetRequest
+	6,  // 7: ukama.subscriber.sim_pool.v1.SimService.GetByIccid:input_type -> ukama.subscriber.sim_pool.v1.GetByIccidRequest
+	8,  // 8: ukama.subscriber.sim_pool.v1.SimService.Claim:input_type -> ukama.subscriber.sim_pool.v1.ClaimRequest
+	10, // 9: ukama.subscriber.sim_pool.v1.SimService.Release:input_type -> ukama.subscriber.sim_pool.v1.ReleaseRequest
+	12, // 10: ukama.subscriber.sim_pool.v1.SimService.GetStats:input_type -> ukama.subscriber.sim_pool.v1.GetStatsRequest
+	14, // 11: ukama.subscriber.sim_pool.v1.SimService.Add:input_type -> ukama.subscriber.sim_pool.v1.AddRequest
+	16, // 12: ukama.subscriber.sim_pool.v1.SimService.Delete:input_type -> ukama.subscriber.sim_pool.v1.DeleteRequest
+	18, // 13: ukama.subscriber.sim_pool.v1.SimService.Upload:input_type -> ukama.subscriber.sim_pool.v1.UploadRequest
+	0,  // 14: ukama.subscriber.sim_pool.v1.SimService.GetSims:input_type -> ukama.subscriber.sim_pool.v1.GetSimsRequest
+	5,  // 15: ukama.subscriber.sim_pool.v1.SimService.Get:output_type -> ukama.subscriber.sim_pool.v1.GetResponse
+	7,  // 16: ukama.subscriber.sim_pool.v1.SimService.GetByIccid:output_type -> ukama.subscriber.sim_pool.v1.GetByIccidResponse
+	9,  // 17: ukama.subscriber.sim_pool.v1.SimService.Claim:output_type -> ukama.subscriber.sim_pool.v1.ClaimResponse
+	11, // 18: ukama.subscriber.sim_pool.v1.SimService.Release:output_type -> ukama.subscriber.sim_pool.v1.ReleaseResponse
+	13, // 19: ukama.subscriber.sim_pool.v1.SimService.GetStats:output_type -> ukama.subscriber.sim_pool.v1.GetStatsResponse
+	15, // 20: ukama.subscriber.sim_pool.v1.SimService.Add:output_type -> ukama.subscriber.sim_pool.v1.AddResponse
+	17, // 21: ukama.subscriber.sim_pool.v1.SimService.Delete:output_type -> ukama.subscriber.sim_pool.v1.DeleteResponse
+	19, // 22: ukama.subscriber.sim_pool.v1.SimService.Upload:output_type -> ukama.subscriber.sim_pool.v1.UploadResponse
+	1,  // 23: ukama.subscriber.sim_pool.v1.SimService.GetSims:output_type -> ukama.subscriber.sim_pool.v1.GetSimsResponse
+	15, // [15:24] is the sub-list for method output_type
+	6,  // [6:15] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_sim_pool_proto_init() }
@@ -1202,7 +1406,7 @@ func file_sim_pool_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sim_pool_proto_rawDesc), len(file_sim_pool_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

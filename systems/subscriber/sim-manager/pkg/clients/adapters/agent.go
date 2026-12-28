@@ -21,7 +21,8 @@ import (
 type AgentAdapter interface {
 	BindSim(context.Context, client.AgentRequestData) (any, error)
 	GetSim(context.Context, string) (any, error)
-	GetUsages(context.Context, string, []string, string, string, string, string) (any, any, error)
+	GetUsages(context.Context, string, []string, string, string, string,
+		string) (any, any, error)
 	ActivateSim(context.Context, client.AgentRequestData) error
 	DeactivateSim(context.Context, client.AgentRequestData) error
 	UpdatePackage(context.Context, client.AgentRequestData) error
@@ -39,7 +40,8 @@ type agentFactory struct {
 	factory map[ukama.SimType]AgentAdapter
 }
 
-func NewAgentFactory(testAgentHost, operatorAgentHost, ukamaAgentHost string, timeout time.Duration, debug bool) *agentFactory {
+func NewAgentFactory(testAgentHost, operatorAgentHost, ukamaAgentHost string,
+	timeout time.Duration, debug bool) *agentFactory {
 	// we should lookup from provided config to get {realHost, realAgent, timeout} mappings
 	// in order to dynamically fill the factory map with available running agents
 

@@ -36,7 +36,8 @@ func TestSimAllocationEvent(t *testing.T) {
 	mockRepo := &spmock.SimRepo{}
 	server := NewSimPoolEventServer(testOrgName, mockRepo)
 	msgbusClient := &mbmocks.MsgBusServiceClient{}
-	routingKey := msgbus.PrepareRoute(testOrgName, "event.cloud.local.{{ .Org}}.subscriber.simmanager.sim.allocate")
+	routingKey := msgbus.PrepareRoute(testOrgName,
+		"event.cloud.local.{{ .Org}}.subscriber.simmanager.sim.allocate")
 
 	t.Run("Success", func(t *testing.T) {
 		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).

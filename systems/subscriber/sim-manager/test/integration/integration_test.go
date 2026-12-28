@@ -196,7 +196,8 @@ func CreateSimManagerClient() (*grpc.ClientConn, pb.SimManagerServiceClient, err
 	context, cancel := context.WithTimeout(context.Background(), time.Second*3)
 	defer cancel()
 
-	conn, err := grpc.DialContext(context, tConfig.ServiceHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.DialContext(context, tConfig.ServiceHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -16,14 +16,15 @@ import (
 	"testing"
 	"time"
 
-	confr "github.com/num30/config"
-	"github.com/ukama/ukama/systems/common/config"
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/ukama/ukama/systems/common/config"
+
+	confr "github.com/num30/config"
 	log "github.com/sirupsen/logrus"
-	"github.com/stretchr/testify/assert"
 	pb "github.com/ukama/ukama/systems/subscriber/sim-pool/pb/gen"
-	"google.golang.org/grpc"
 )
 
 type TestConfig struct {
@@ -60,10 +61,14 @@ func Test_FullFlow(t *testing.T) {
 		_, err := c.Add(ctx, &pb.AddRequest{
 			Sim: []*pb.AddSim{
 				{
-					Iccid: "123456789", SimType: "ukama_data", Msisdn: "555-555-1234", SmDpAddress: "http://example.com", ActivationCode: "abc123", QrCode: "qr123", IsPhysical: true,
+					Iccid: "123456789", SimType: "ukama_data", Msisdn: "555-555-1234",
+					SmDpAddress: "http://example.com", ActivationCode: "abc123",
+					QrCode: "qr123", IsPhysical: true,
 				},
 				{
-					Iccid: "12273", SimType: "ukama_data", Msisdn: "583-5343-0234", SmDpAddress: "http://example.com", ActivationCode: "abc123", QrCode: "qr123", IsPhysical: true,
+					Iccid: "12273", SimType: "ukama_data", Msisdn: "583-5343-0234",
+					SmDpAddress: "http://example.com", ActivationCode: "abc123",
+					QrCode: "qr123", IsPhysical: true,
 				},
 			},
 		})
@@ -118,7 +123,8 @@ func CreateSimClient() (*grpc.ClientConn, pb.SimServiceClient, error) {
 	log.Infoln("Connecting to SimPool ", tConfig.ServiceHost)
 	context, cancel := context.WithTimeout(context.Background(), time.Second*3)
 	defer cancel()
-	conn, err := grpc.DialContext(context, tConfig.ServiceHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.DialContext(context, tConfig.ServiceHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -12,9 +12,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/ukama/ukama/systems/subscriber/sim-pool/pkg/db"
+
 	ukama "github.com/ukama/ukama/systems/common/ukama"
 	pb "github.com/ukama/ukama/systems/subscriber/sim-pool/pb/gen"
-	"github.com/ukama/ukama/systems/subscriber/sim-pool/pkg/db"
 )
 
 const (
@@ -118,9 +120,12 @@ func TestPoolStats(t *testing.T) {
 		{
 			name: "All available physical sims",
 			sims: []db.Sim{
-				{Iccid: TestIccidPool1, IsAllocated: false, IsFailed: false, IsPhysical: true},
-				{Iccid: TestIccidPool2, IsAllocated: false, IsFailed: false, IsPhysical: true},
-				{Iccid: TestIccidPool3, IsAllocated: false, IsFailed: false, IsPhysical: true},
+				{Iccid: TestIccidPool1, IsAllocated: false, IsFailed: false,
+					IsPhysical: true},
+				{Iccid: TestIccidPool2, IsAllocated: false, IsFailed: false,
+					IsPhysical: true},
+				{Iccid: TestIccidPool3, IsAllocated: false, IsFailed: false,
+					IsPhysical: true},
 			},
 			expected: &pb.GetStatsResponse{
 				Total:     3,
@@ -134,8 +139,10 @@ func TestPoolStats(t *testing.T) {
 		{
 			name: "All available esims",
 			sims: []db.Sim{
-				{Iccid: TestIccidPool1, IsAllocated: false, IsFailed: false, IsPhysical: false},
-				{Iccid: TestIccidPool2, IsAllocated: false, IsFailed: false, IsPhysical: false},
+				{Iccid: TestIccidPool1, IsAllocated: false, IsFailed: false,
+					IsPhysical: false},
+				{Iccid: TestIccidPool2, IsAllocated: false, IsFailed: false,
+					IsPhysical: false},
 			},
 			expected: &pb.GetStatsResponse{
 				Total:     2,
@@ -168,8 +175,10 @@ func TestPoolStats(t *testing.T) {
 		{
 			name: "All consumed sims",
 			sims: []db.Sim{
-				{Iccid: TestIccidPool1, IsAllocated: true, IsFailed: false, IsPhysical: true},
-				{Iccid: TestIccidPool2, IsAllocated: true, IsFailed: false, IsPhysical: false},
+				{Iccid: TestIccidPool1, IsAllocated: true, IsFailed: false,
+					IsPhysical: true},
+				{Iccid: TestIccidPool2, IsAllocated: true, IsFailed: false,
+					IsPhysical: false},
 			},
 			expected: &pb.GetStatsResponse{
 				Total:     2,
@@ -183,8 +192,10 @@ func TestPoolStats(t *testing.T) {
 		{
 			name: "All failed sims",
 			sims: []db.Sim{
-				{Iccid: TestIccidPool1, IsAllocated: false, IsFailed: true, IsPhysical: true},
-				{Iccid: TestIccidPool2, IsAllocated: false, IsFailed: true, IsPhysical: false},
+				{Iccid: TestIccidPool1, IsAllocated: false, IsFailed: true,
+					IsPhysical: true},
+				{Iccid: TestIccidPool2, IsAllocated: false, IsFailed: true,
+					IsPhysical: false},
 			},
 			expected: &pb.GetStatsResponse{
 				Total:     2,
@@ -334,8 +345,11 @@ func TestParseBytesToRawSim(t *testing.T) {
 		{
 			name: "Valid CSV with headers",
 			input: []byte(TestCsvHeader + "\n" +
-				TestIccidCsv1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," + TestActivationCode1 + "," + TestQrCode1 + "," + TestPhysicalTrue + "\n" +
-				TestIccidCsv2 + "," + TestMsisdn2 + "," + TestSmDpAddress2 + "," + TestActivationCode2 + "," + TestQrCode2 + "," + TestPhysicalFalse),
+				TestIccidCsv1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," +
+				TestActivationCode1 + "," + TestQrCode1 + "," + TestPhysicalTrue +
+				"\n" +
+				TestIccidCsv2 + "," + TestMsisdn2 + "," + TestSmDpAddress2 + "," +
+				TestActivationCode2 + "," + TestQrCode2 + "," + TestPhysicalFalse),
 			expected: []RawSim{
 				{
 					Iccid:          TestIccidCsv1,
@@ -358,7 +372,8 @@ func TestParseBytesToRawSim(t *testing.T) {
 		{
 			name: "Single row CSV",
 			input: []byte(TestCsvHeader + "\n" +
-				TestIccidCsv3 + "," + TestMsisdn3 + "," + TestSmDpAddress3 + "," + TestActivationCode3 + "," + TestQrCode3 + "," + TestPhysicalTrue),
+				TestIccidCsv3 + "," + TestMsisdn3 + "," + TestSmDpAddress3 + "," +
+				TestActivationCode3 + "," + TestQrCode3 + "," + TestPhysicalTrue),
 			expected: []RawSim{
 				{
 					Iccid:          TestIccidCsv3,
@@ -373,7 +388,8 @@ func TestParseBytesToRawSim(t *testing.T) {
 		{
 			name: "CSV with empty fields",
 			input: []byte(TestCsvHeader + "\n" +
-				TestIccidCsv1 + ",," + TestSmDpAddress1 + ",," + TestQrCode1 + "," + TestPhysicalTrue),
+				TestIccidCsv1 + ",," + TestSmDpAddress1 + ",," + TestQrCode1 + "," +
+				TestPhysicalTrue),
 			expected: []RawSim{
 				{
 					Iccid:          TestIccidCsv1,
@@ -388,7 +404,9 @@ func TestParseBytesToRawSim(t *testing.T) {
 		{
 			name: "Invalid CSV format - wrong number of columns",
 			input: []byte(TestCsvHeader + "\n" +
-				TestIccidCsv1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," + TestActivationCode1 + "," + TestQrCode1 + "," + TestPhysicalTrue + ",EXTRA_COLUMN"),
+				TestIccidCsv1 + "," + TestMsisdn1 + "," + TestSmDpAddress1 + "," +
+				TestActivationCode1 + "," + TestQrCode1 + "," + TestPhysicalTrue +
+				",EXTRA_COLUMN"),
 			expectError: true,
 		},
 	}
