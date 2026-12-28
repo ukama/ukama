@@ -29,14 +29,19 @@ type ConflictError struct {
 	ResourceKey string
 	HolderId    uuid.UUID
 	HolderType  string
+	HolderScope string
 }
 
 func (e *ConflictError) Error() string {
 	if e.HolderId == uuid.Nil {
 		return fmt.Sprintf("%s is locked by an active operation", e.ResourceKey)
 	}
-	return fmt.Sprintf("%s is busy with %s operation %s", e.ResourceKey,
+	msg := fmt.Sprintf("%s is busy with %s operation %s", e.ResourceKey,
 		e.HolderType, e.HolderId)
+	if e.HolderScope != "" {
+		msg += " for " + e.HolderScope
+	}
+	return msg
 }
 
 func (e *ConflictError) Is(target error) bool {
@@ -48,6 +53,7 @@ type heldLock struct {
 	OperationId uuid.UUID
 	Type        string
 	Status      OperationStatus
+	ScopeKey    string
 }
 
 type LockRepo interface {
@@ -118,7 +124,7 @@ func checkFree(tx *gorm.DB, targets, mustBeFree []string) error {
 	var held []heldLock
 	if err := tx.Table("resource_locks").
 		Select("resource_locks.resource_key, resource_locks.operation_id, "+
-			"operations.type, operations.status").
+			"operations.type, operations.status, operations.scope_key").
 		Joins("LEFT JOIN operations ON operations.id = resource_locks.operation_id").
 		Where("resource_locks.resource_key IN ?", sortedUnique(targets, mustBeFree)).
 		Order("resource_locks.resource_key").
@@ -133,7 +139,7 @@ func checkFree(tx *gorm.DB, targets, mustBeFree []string) error {
 	for _, h := range held {
 		if isTarget[h.ResourceKey] || !h.Status.IsTerminal() {
 			return &ConflictError{ResourceKey: h.ResourceKey,
-				HolderId: h.OperationId, HolderType: h.Type}
+				HolderId: h.OperationId, HolderType: h.Type, HolderScope: h.ScopeKey}
 		}
 	}
 	return nil

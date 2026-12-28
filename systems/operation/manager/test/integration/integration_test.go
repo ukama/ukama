@@ -386,6 +386,37 @@ func TestStartWindow(t *testing.T) {
 	assertLockFree(t, ctx, c, op)
 }
 
+func TestStartScope(t *testing.T) {
+	c := newClient(t)
+	ctx := newContext(t)
+	scope := "network:" + uuid.NewV4().String()
+	req := &pb.StartOperationRequest{
+		Type:         "IntegrationTest",
+		System:       "operation",
+		ResourceKeys: []string{"test:integration:" + uuid.NewV4().String()},
+		RequestedBy:  actor,
+		ScopeKey:     scope,
+	}
+
+	resp, err := c.StartOperation(ctx, req)
+	assert.NoError(t, err)
+	op := resp.Operations[0]
+
+	held, err := c.GetByResource(ctx, &pb.GetByResourceRequest{ResourceKey: op.ResourceKey})
+	assert.NoError(t, err)
+	assert.Equal(t, scope, held.GetOperation().GetScopeKey())
+
+	_, err = c.StartOperation(ctx, req)
+	assert.Equal(t, codes.AlreadyExists, status.Code(err))
+	assert.Contains(t, status.Convert(err).Message(), " for "+scope)
+
+	_, err = c.ForceUnlock(ctx, &pb.ForceUnlockRequest{
+		Id: op.Id, Actor: actor, Reason: reason,
+	})
+	assert.NoError(t, err)
+	assertLockFree(t, ctx, c, op)
+}
+
 func TestStartConflict(t *testing.T) {
 	c := newClient(t)
 	ctx := newContext(t)

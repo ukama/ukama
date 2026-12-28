@@ -75,6 +75,7 @@ type Operation struct {
 	RequestedBy    string          `gorm:"index" json:"requestedBy,omitempty"`
 	IdempotencyKey *string         `gorm:"uniqueIndex:idx_op_idem,where:deleted_at is null" json:"idempotencyKey,omitempty"`
 	ResourceKey    string          `gorm:"not null;index" json:"resourceKey"`
+	ScopeKey       string          `json:"scopeKey,omitempty"`
 	LeaseExpiresAt time.Time       `gorm:"not null;index" json:"leaseExpiresAt"`
 	WindowStartsAt *time.Time      `json:"windowStartsAt,omitempty"`
 	Error          string          `gorm:"" json:"error,omitempty"`
