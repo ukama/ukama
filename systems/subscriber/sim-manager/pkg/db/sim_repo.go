@@ -31,6 +31,7 @@ type SimRepo interface {
 	AddWithSubscriberLimit(sim *Sim, limit uint32, nestedFunc func(*Sim, *gorm.DB) error) error
 
 	Get(simId uuid.UUID) (*Sim, error)
+	CountHeldSims(subscriberId uuid.UUID) (int64, error)
 	List(iccid, imsi, SubscriberId, networkId string, simType ukama.SimType, status ukama.SimStatus,
 		TrafficPolicy uint32, IsPhysical bool, count uint32, sort bool) ([]Sim, error)
 	Update(sim *Sim, nestedFunc func(*Sim, *gorm.DB) error) error
@@ -40,9 +41,6 @@ type SimRepo interface {
 		expectedReason ServiceOffReason) error
 	UpdateWithPackageInUseGuard(sim *Sim, expectedStatus ukama.SimStatus,
 		expectedReason ServiceOffReason) error
-
-	// Deprecated: Use db.SimRepo.List with iccid as filtering param instead.
-	GetByIccid(iccid string) (*Sim, error)
 
 	// Deprecated: Use db.SimRepo.List with subscriberId as filtering param instead.
 	GetBySubscriber(subscriberId uuid.UUID) ([]Sim, error)
@@ -111,19 +109,6 @@ func (s *simRepo) Get(simId uuid.UUID) (*Sim, error) {
 }
 
 // Deprecated: Use db.SimRepo.List with iccid as filtering param instead.
-func (s *simRepo) GetByIccid(iccid string) (*Sim, error) {
-	var sim Sim
-
-	result := s.Db.GetGormDb().Model(&Sim{}).Where(&Sim{Iccid: iccid}).
-		Preload("Package", "is_currently_in_use is true").First(&sim)
-
-	if result.Error != nil {
-		return nil, result.Error
-	}
-
-	return &sim, nil
-}
-
 // Deprecated: Use db.SimRepo.List with subscriberId as filtering param instead.
 func (s *simRepo) GetBySubscriber(subscriberId uuid.UUID) ([]Sim, error) {
 	var sims []Sim
@@ -268,6 +253,21 @@ func lockPackageInUse(sim *Sim, tx *gorm.DB) error {
 	return err
 }
 
+func (s *simRepo) CountHeldSims(subscriberId uuid.UUID) (int64, error) {
+	return countHeldSims(subscriberId, s.Db.GetGormDb())
+}
+
+func countHeldSims(subscriberId uuid.UUID, tx *gorm.DB) (int64, error) {
+	var heldSims int64
+
+	err := tx.Model(&Sim{}).
+		Where("subscriber_id = ? AND status <> ?", subscriberId.String(),
+			ukama.SimStatusTerminated).
+		Count(&heldSims).Error
+
+	return heldSims, err
+}
+
 func reserveSubscriberSimSlot(subscriberId uuid.UUID, limit uint32, tx *gorm.DB) error {
 	// A row lock cannot guard a subscriber that has no sim yet, so lock on the subscriber id.
 	err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
@@ -276,12 +276,7 @@ func reserveSubscriberSimSlot(subscriberId uuid.UUID, limit uint32, tx *gorm.DB)
 		return err
 	}
 
-	var heldSims int64
-
-	err = tx.Model(&Sim{}).
-		Where("subscriber_id = ? AND status <> ?", subscriberId.String(),
-			ukama.SimStatusTerminated).
-		Count(&heldSims).Error
+	heldSims, err := countHeldSims(subscriberId, tx)
 	if err != nil {
 		return err
 	}

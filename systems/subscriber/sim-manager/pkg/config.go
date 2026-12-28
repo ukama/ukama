@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/ukama/ukama/systems/common/config"
-
-	pmetric "github.com/ukama/ukama/systems/common/metrics"
 )
 
 const (
@@ -74,31 +72,4 @@ func NewConfig(name string) *Config {
 			},
 		},
 	}
-}
-
-var SimMetric = []pmetric.MetricConfig{
-	{
-		Name:   NumberOfSims,
-		Type:   GaugeType,
-		Labels: map[string]string{"network": "", "org": ""},
-		Value:  0,
-	},
-	{
-		Name:   ActiveCount,
-		Type:   GaugeType,
-		Labels: map[string]string{"network": "", "org": ""},
-		Value:  0,
-	},
-	{
-		Name:   InactiveCount,
-		Type:   GaugeType,
-		Labels: map[string]string{"network": "", "org": ""},
-		Value:  0,
-	},
-	{
-		Name:   TerminatedCount,
-		Type:   GaugeType,
-		Labels: map[string]string{"network": "", "org": ""},
-		Value:  0,
-	},
 }

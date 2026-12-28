@@ -54,6 +54,34 @@ func (_m *SimRepo) AddWithSubscriberLimit(sim *db.Sim, limit uint32, nestedFunc 
 	return r0
 }
 
+// CountHeldSims provides a mock function with given fields: subscriberId
+func (_m *SimRepo) CountHeldSims(subscriberId uuid.UUID) (int64, error) {
+	ret := _m.Called(subscriberId)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountHeldSims")
+	}
+
+	var r0 int64
+	var r1 error
+	if rf, ok := ret.Get(0).(func(uuid.UUID) (int64, error)); ok {
+		return rf(subscriberId)
+	}
+	if rf, ok := ret.Get(0).(func(uuid.UUID) int64); ok {
+		r0 = rf(subscriberId)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+
+	if rf, ok := ret.Get(1).(func(uuid.UUID) error); ok {
+		r1 = rf(subscriberId)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // Get provides a mock function with given fields: simId
 func (_m *SimRepo) Get(simId uuid.UUID) (*db.Sim, error) {
 	ret := _m.Called(simId)
@@ -77,36 +105,6 @@ func (_m *SimRepo) Get(simId uuid.UUID) (*db.Sim, error) {
 
 	if rf, ok := ret.Get(1).(func(uuid.UUID) error); ok {
 		r1 = rf(simId)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetByIccid provides a mock function with given fields: iccid
-func (_m *SimRepo) GetByIccid(iccid string) (*db.Sim, error) {
-	ret := _m.Called(iccid)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetByIccid")
-	}
-
-	var r0 *db.Sim
-	var r1 error
-	if rf, ok := ret.Get(0).(func(string) (*db.Sim, error)); ok {
-		return rf(iccid)
-	}
-	if rf, ok := ret.Get(0).(func(string) *db.Sim); ok {
-		r0 = rf(iccid)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.Sim)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(string) error); ok {
-		r1 = rf(iccid)
 	} else {
 		r1 = ret.Error(1)
 	}

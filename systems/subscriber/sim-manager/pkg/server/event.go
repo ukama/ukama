@@ -219,21 +219,10 @@ func (es *SimManagerEventServer) handleOperatorCdrCreateEvent(key string, cdr *e
 			ukama.CdrTypeData.String(), cdr.Type)
 	}
 
-	sim, err := es.getSimFromIccidOrImsi(cdr.Iccid, "")
+	sim, err := es.getSimOfType(cdr.Iccid, "", ukama.SimTypeOperatorData,
+		"operator agent CDR create")
 	if err != nil {
-		log.Errorf("Error while looking up sim for operator agent CDR create event. Error: %v",
-			err)
-
-		return fmt.Errorf("error while looking up sim for operator agent CDR create event. Error: %w",
-			err)
-	}
-
-	if sim.Type != ukama.SimTypeOperatorData {
-		log.Errorf("Invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeOperatorData.String(), sim.Type.String())
-
-		return fmt.Errorf("invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeOperatorData.String(), sim.Type.String())
+		return err
 	}
 
 	usageMsg := &epb.EventSimUsage{
@@ -263,21 +252,10 @@ func (es *SimManagerEventServer) handleOperatorCdrCreateEvent(key string, cdr *e
 func (es *SimManagerEventServer) handleUkamaAgentCdrCreateEvent(key string, cdr *epb.CDRReported) error {
 	log.Infof("Keys %s and Proto is: %+v", key, cdr)
 
-	sim, err := es.getSimFromIccidOrImsi("", cdr.Imsi)
+	sim, err := es.getSimOfType("", cdr.Imsi, ukama.SimTypeUkamaData,
+		"ukama agent CDR create")
 	if err != nil {
-		log.Errorf("Error while looking up sim for ukama agent CDR create event. Error: %v",
-			err)
-
-		return fmt.Errorf("error while looking up sim for ukama agent CDR create event. Error: %w",
-			err)
-	}
-
-	if sim.Type != ukama.SimTypeUkamaData {
-		log.Errorf("Invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
-
-		return fmt.Errorf("invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
+		return err
 	}
 
 	usageMsg := &epb.EventSimUsage{
@@ -307,21 +285,18 @@ func (es *SimManagerEventServer) handleUkamaAgentCdrCreateEvent(key string, cdr 
 func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key string, asrProfile *epb.AsrProfileCreated) error {
 	log.Infof("Keys %s and Proto is: %+v", key, asrProfile)
 
-	sim, err := es.getSimFromIccidOrImsi(asrProfile.Subscriber.Iccid, "")
+	sim, err := es.getSimOfType(asrProfile.Subscriber.Iccid, "", ukama.SimTypeUkamaData,
+		"ukama agent ASR create")
 	if err != nil {
-		log.Errorf("Error while looking up sim for ukama agent ASR create event. Error: %v",
-			err)
-
-		return fmt.Errorf("error while looking up sim for ukama agent ASR create event. Error: %w",
-			err)
+		return err
 	}
 
-	if sim.Type != ukama.SimTypeUkamaData {
-		log.Errorf("Invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
-
-		return fmt.Errorf("invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
+	imsi := asrProfile.Subscriber.Imsi
+	if imsi != "" && sim.Imsi != imsi {
+		err = es.simRepo.Update(&sims.Sim{Id: sim.Id, Imsi: imsi}, nil)
+		if err != nil {
+			return fmt.Errorf("failed to save imsi of sim %s. Error: %w", sim.Id, err)
+		}
 	}
 
 	if sim.Status == ukama.SimStatusServiceOn {
@@ -342,21 +317,10 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileCreateEvent(key strin
 func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key string, asrProfile *epb.AsrProfileDeleted) error {
 	log.Infof("Keys %s and Proto is: %+v", key, asrProfile)
 
-	sim, err := es.getSimFromIccidOrImsi(asrProfile.Subscriber.Iccid, "")
+	sim, err := es.getSimOfType(asrProfile.Subscriber.Iccid, "", ukama.SimTypeUkamaData,
+		"ukama agent ASR delete")
 	if err != nil {
-		log.Errorf("Error while looking up sim for ukama agent ASR delete event. Error: %v",
-			err)
-
-		return fmt.Errorf("error while looking up sim for ukama agent ASR delte event. Error: %w",
-			err)
-	}
-
-	if sim.Type != ukama.SimTypeUkamaData {
-		log.Errorf("Invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
-
-		return fmt.Errorf("invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
+		return err
 	}
 
 	log.Infof("Terminating all packages on sim %s", sim.Id.String())
@@ -384,17 +348,7 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key strin
 		return grpc.SqlErrorToGrpc(err, "sim")
 	}
 
-	err = pushTerminatedSimsCountMetric(sim.NetworkId.String(), es.simRepo, es.orgId, es.metricsPusher)
-	if err != nil {
-		log.Errorf("Error while pushing metrics on sim terminate operation: %s", err.Error())
-	}
-
-	err = pushInactiveSimsCountMetric(sim.NetworkId.String(), es.simRepo, es.orgId, es.metricsPusher)
-	if err != nil {
-		log.Errorf("Error while pushing metrics on sim terminate operation: %s", err.Error())
-	}
-
-	err = pushActiveSimsCountMetric(sim.NetworkId.String(), es.simRepo, es.orgId,
+	err = pushNetworkSimsCountMetrics(sim.NetworkId.String(), es.simRepo, es.orgId,
 		es.metricsPusher)
 	if err != nil {
 		log.Errorf("Error while pushing metrics on sim terminate operation: %s",
@@ -407,21 +361,10 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrProfileDeleteEvent(key strin
 func (es *SimManagerEventServer) handleUkamaAgentAsrPolicyViolationEvent(key string, violation *epb.PolicyViolation) error {
 	log.Infof("Keys %s and Proto is: %+v", key, violation)
 
-	sim, err := es.getSimFromIccidOrImsi(violation.Profile.Iccid, "")
+	sim, err := es.getSimOfType(violation.Profile.Iccid, "", ukama.SimTypeUkamaData,
+		"ukama agent policy violation")
 	if err != nil {
-		log.Errorf("Error while looking up sim for ukama agent policy violation event. Error: %v",
-			err)
-
-		return fmt.Errorf("error while looking up sim for ukama agent policy violation event. Error: %w",
-			err)
-	}
-
-	if sim.Type != ukama.SimTypeUkamaData {
-		log.Errorf("Invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
-
-		return fmt.Errorf("invalid sim type: sim must be of type %s, not %s",
-			ukama.SimTypeUkamaData.String(), sim.Type.String())
+		return err
 	}
 
 	packageId, err := uuid.FromString(violation.Profile.SimPackage)
@@ -441,30 +384,20 @@ func (es *SimManagerEventServer) handleUkamaAgentAsrPolicyViolationEvent(key str
 		reason := ukama.ParsePolicyViolationReason(violation.Reason)
 
 		switch reason {
-		case ukama.PolicyViolationReasonPackageExpired:
-			log.Infof("Expiring package %s on sim %s", packageId, sim.Id.String())
+		case ukama.PolicyViolationReasonPackageExpired,
+			ukama.PolicyViolationReasonDataCapExceeded:
+			log.Infof("Ending package %s on sim %s: %s", packageId, sim.Id.String(),
+				reason)
 
-			err = markPackageExpiredForSim(sim.Id.String(), packageId.String(), es.simRepo,
-				es.packageRepo, es.msgbus, es.baseRoutingKey)
+			err = endPackageForSim(sim.Id.String(), packageId.String(), reason,
+				violation.Profile.TotalDataBytes, es.simRepo, es.packageRepo, es.msgbus,
+				es.baseRoutingKey)
 			if err != nil {
-				log.Errorf("Failed to mark package %s as expired on sim %s. Error: %v",
-					packageId, sim.Id.String(), err)
+				log.Errorf("Failed to end package %s on sim %s (%s). Error: %v",
+					packageId, sim.Id.String(), reason, err)
 
-				return fmt.Errorf("failed to mark package %s as expired on sim %s. Error: %w",
-					packageId, sim.Id.String(), err)
-			}
-
-		case ukama.PolicyViolationReasonDataCapExceeded:
-			log.Infof("Draining package %s on sim %s", packageId, sim.Id.String())
-
-			err = markPackageDrainedForSim(sim.Id.String(), packageId.String(), violation.Profile.TotalDataBytes,
-				es.simRepo, es.packageRepo, es.msgbus, es.baseRoutingKey)
-			if err != nil {
-				log.Errorf("Failed to mark package %s as drained on sim %s. Error: %v",
-					packageId, sim.Id.String(), err)
-
-				return fmt.Errorf("failed to mark package %s as drained on sim %s. Error: %w",
-					packageId, sim.Id.String(), err)
+				return fmt.Errorf("failed to end package %s on sim %s (%s). Error: %w",
+					packageId, sim.Id.String(), reason, err)
 			}
 
 		default:
@@ -490,6 +423,26 @@ func (es *SimManagerEventServer) handleSimManagerSimAddPackageEvent(key string, 
 
 	return setNextQueuedPackageInUseIfIdle(ctx, evt.Id, es.simRepo, es.packageRepo,
 		es.agentFactory, es.orgId, es.metricsPusher, es.msgbus, es.baseRoutingKey)
+}
+
+func (es *SimManagerEventServer) getSimOfType(iccid, imsi string, simType ukama.SimType,
+	event string) (*sims.Sim, error) {
+	sim, err := es.getSimFromIccidOrImsi(iccid, imsi)
+	if err != nil {
+		log.Errorf("Error while looking up sim for %s event. Error: %v", event, err)
+
+		return nil, fmt.Errorf("error while looking up sim for %s event. Error: %w",
+			event, err)
+	}
+
+	if sim.Type != simType {
+		log.Errorf("Invalid sim type: sim must be of type %s, not %s", simType, sim.Type)
+
+		return nil, fmt.Errorf("invalid sim type: sim must be of type %s, not %s",
+			simType, sim.Type)
+	}
+
+	return sim, nil
 }
 
 func (es *SimManagerEventServer) getSimFromIccidOrImsi(iccid, imsi string) (*sims.Sim, error) {
