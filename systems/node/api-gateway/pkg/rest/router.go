@@ -309,6 +309,10 @@ func (r *Router) getReleaseCatalogHandler(c *gin.Context, req *GetReleaseCatalog
 }
 
 func (r *Router) putUpdateWindowHandler(c *gin.Context, req *SetUpdateWindowRequest) (*umpb.SetWindowResponse, error) {
+	if req.Enabled == nil {
+		return nil, status.Errorf(codes.InvalidArgument, "enabled is required")
+	}
+
 	days := make([]umpb.Weekday, 0, len(req.Days))
 	for _, day := range req.Days {
 		value, ok := umpb.Weekday_value[day]

@@ -147,9 +147,10 @@ func (u *Updater) lockNodes(run *db.Run) bool {
 		log.Infof("Run %s got its locks after the window closed and gives them back",
 			run.Id)
 		u.release(run, locks)
-		if err = u.runs.SetLocks(run.Id, nil, db.RunPending); err == nil {
-			run.Locks = nil
+		if err = u.runs.SetLocks(run.Id, nil, db.RunPending); err != nil {
+			log.Errorf("Run %s failed to clear its lock targets: %v", run.Id, err)
 		}
+		run.Locks = nil
 		return false
 	}
 

@@ -147,6 +147,21 @@ func TestPutUpdateWindowHandler_UnknownDay(t *testing.T) {
 	um.AssertNotCalled(t, "SetWindow", mock.Anything, mock.Anything)
 }
 
+func TestPutUpdateWindowHandler_NoEnabled(t *testing.T) {
+	um := &ummocks.UpdateManagerServiceClient{}
+	r := &Router{clients: &Clients{UpdateManager: client.NewUpdateManagerFromClient(um)}}
+
+	_, err := r.putUpdateWindowHandler(nil, &SetUpdateWindowRequest{
+		NetworkId: updateNetworkId,
+		Days:      []string{"MONDAY"},
+		StartTime: "01:00",
+		EndTime:   "04:00",
+	})
+
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	um.AssertNotCalled(t, "SetWindow", mock.Anything, mock.Anything)
+}
+
 func TestGetUpdateWindow(t *testing.T) {
 	um := &ummocks.UpdateManagerServiceClient{}
 	um.On("GetWindow", mock.Anything, &umpb.GetWindowRequest{NetworkId: updateNetworkId}).

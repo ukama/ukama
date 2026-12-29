@@ -260,6 +260,29 @@ func TestRun_GivesBackLocksGrantedAfterWindowClosed(t *testing.T) {
 	f.locks.AssertExpectations(t)
 }
 
+func TestRun_NotStartedWhenLateLocksCannotBeCleared(t *testing.T) {
+	network := uuid.NewV4()
+	run := pendingRun(network)
+	run.Locks = []db.Lock{{NodeId: nodeA}}
+	f := newUpdaterFixture(utc(28, 6, 0))
+	f.runs.On("SetLocks", run.Id, []db.Lock(nil), db.RunPending).
+		Return(errors.New("db down")).Once()
+	f.runs.On("SetStatus", run.Id, db.RunNotStarted).Return(nil).Once()
+	late := operation("op-a", nodeA, copr.StatusRunning, 7)
+	late.CreatedAt = utc(28, 5, 0)
+	f.locks.On("Start", lockRequest(run, nodeA)).Return(&copr.StartResponse{
+		Operations: []*copr.OperationInfo{late}}, nil).Once()
+	f.locks.On("Complete", "op-a", uint64(7), pkg.ServiceName, releaseReason).
+		Return(nil, nil).Once()
+
+	f.updater.run(context.TODO(), run)
+
+	assert.Empty(t, run.Locks)
+	f.locks.AssertNumberOfCalls(t, "Start", 1)
+	f.locks.AssertExpectations(t)
+	f.runs.AssertExpectations(t)
+}
+
 func TestRun_FailsUnfinishedTasksWhenLocksExpire(t *testing.T) {
 	network := uuid.NewV4()
 	run := pendingRun(network)
