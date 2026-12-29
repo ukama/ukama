@@ -35,6 +35,7 @@ type GrpcEndpoints struct {
 	SiteController   string
 	OperationMonitor string
 	Health           string
+	UpdateManager    string
 }
 
 // ServiceDescriptions holds a human-readable description per gRPC service,
@@ -49,6 +50,7 @@ type ServiceDescriptions struct {
 	SiteController   string
 	OperationMonitor string
 	Health           string
+	UpdateManager    string
 }
 
 type HttpEndpoints struct {
@@ -74,6 +76,7 @@ func NewConfig() *Config {
 			SiteController:   "site-controller:9090",
 			OperationMonitor: "operation-monitor:9090",
 			Health:           "health:9090",
+			UpdateManager:    "update-manager:9090",
 		},
 		Descriptions: ServiceDescriptions{
 			Controller:       "Node controller: node lifecycle control operations",
@@ -83,6 +86,7 @@ func NewConfig() *Config {
 			SiteController:   "Site controller: site-level control operations",
 			OperationMonitor: "Operation monitoring: tracking long-running node operations",
 			Health:           "Node health: health reports, app status and interfaces",
+			UpdateManager:    "Update manager: update windows and scheduled software updates",
 		},
 		Http: HttpEndpoints{
 			Timeout: 3 * time.Second,
