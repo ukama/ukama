@@ -53,27 +53,35 @@ type Clients struct {
 
 type rates interface {
 	GetRate(req *rpb.GetRateRequest) (*rpb.GetRateResponse, error)
-	UpdateDefaultMarkup(req *rpb.UpdateDefaultMarkupRequest) (*rpb.UpdateDefaultMarkupResponse, error)
+	UpdateDefaultMarkup(
+		req *rpb.UpdateDefaultMarkupRequest) (*rpb.UpdateDefaultMarkupResponse, error)
 	UpdateMarkup(req *rpb.UpdateMarkupRequest) (*rpb.UpdateMarkupResponse, error)
-	GetDefaultMarkup(req *rpb.GetDefaultMarkupRequest) (*rpb.GetDefaultMarkupResponse, error)
-	GetDefaultMarkupHistory(req *rpb.GetDefaultMarkupHistoryRequest) (*rpb.GetDefaultMarkupHistoryResponse, error)
-	GetMarkupHistory(req *rpb.GetMarkupHistoryRequest) (*rpb.GetMarkupHistoryResponse, error)
+	GetDefaultMarkup(
+		req *rpb.GetDefaultMarkupRequest) (*rpb.GetDefaultMarkupResponse, error)
+	GetDefaultMarkupHistory(
+		req *rpb.GetDefaultMarkupHistoryRequest) (*rpb.GetDefaultMarkupHistoryResponse, error)
+	GetMarkupHistory(
+		req *rpb.GetMarkupHistoryRequest) (*rpb.GetMarkupHistoryResponse, error)
 	DeleteMarkup(req *rpb.DeleteMarkupRequest) (*rpb.DeleteMarkupResponse, error)
 	GetMarkup(req *rpb.GetMarkupRequest) (*rpb.GetMarkupResponse, error)
 }
 
 type baserate interface {
-	GetBaseRatesById(req *bpb.GetBaseRatesByIdRequest) (*bpb.GetBaseRatesByIdResponse, error)
+	GetBaseRatesById(
+		req *bpb.GetBaseRatesByIdRequest) (*bpb.GetBaseRatesByIdResponse, error)
 	GetBaseRates(req *bpb.GetBaseRatesRequest) (*bpb.GetBaseRatesResponse, error)
-	GetBaseRatesHistoryByCountry(req *bpb.GetBaseRatesByCountryRequest) (*bpb.GetBaseRatesResponse, error)
-	GetBaseRatesForPeriod(req *bpb.GetBaseRatesByPeriodRequest) (*bpb.GetBaseRatesResponse, error)
-	GetBaseRatesForPackage(req *bpb.GetBaseRatesByPeriodRequest) (*bpb.GetBaseRatesResponse, error)
+	GetBaseRatesHistoryByCountry(
+		req *bpb.GetBaseRatesByCountryRequest) (*bpb.GetBaseRatesResponse, error)
+	GetBaseRatesForPeriod(
+		req *bpb.GetBaseRatesByPeriodRequest) (*bpb.GetBaseRatesResponse, error)
+	GetBaseRatesForPackage(
+		req *bpb.GetBaseRatesByPeriodRequest) (*bpb.GetBaseRatesResponse, error)
 	UploadBaseRates(req *bpb.UploadBaseRatesRequest) (*bpb.UploadBaseRatesResponse, error)
 }
 type packageS interface {
 	AddPackage(req *pb.AddPackageRequest) (*pb.AddPackageResponse, error)
 	UpdatePackage(req *pb.UpdatePackageRequest) (*pb.UpdatePackageResponse, error)
-	GetPackage(id string) (*pb.GetPackageResponse, error)
+	GetPackage(id string, includeDeleted bool) (*pb.GetPackageResponse, error)
 	GetPackageDetails(id string) (*pb.GetPackageResponse, error)
 	GetPackages() (*pb.GetAllResponse, error)
 	DeletePackage(id string) (*pb.DeletePackageResponse, error)
@@ -89,7 +97,8 @@ func NewClientsSet(endpoints *pkg.GrpcEndpoints) *Clients {
 	return c
 }
 
-func NewRouter(clients *Clients, config *RouterConfig, authfunc func(*gin.Context, string) error) *Router {
+func NewRouter(clients *Clients, config *RouterConfig,
+	authfunc func(*gin.Context, string) error) *Router {
 
 	r := &Router{
 		clients: clients,
@@ -125,7 +134,8 @@ func (r *Router) Run() {
 }
 
 func (r *Router) init(f func(*gin.Context, string) error) {
-	r.f = rest.NewFizzRouter(r.config.serverConf, pkg.SystemName, version.Version, r.config.debugMode, r.config.auth.AuthAppUrl+"?redirect=true")
+	r.f = rest.NewFizzRouter(r.config.serverConf, pkg.SystemName, version.Version,
+		r.config.debugMode, r.config.auth.AuthAppUrl+"?redirect=true")
 
 	desc := r.config.descriptions
 	if desc == nil {
@@ -134,56 +144,86 @@ func (r *Router) init(f func(*gin.Context, string) error) {
 
 	if r.config.grpcEndpoints != nil {
 		rest.RegisterStatusEndpoint(r.f, pkg.SystemName, map[string]rest.StatusTarget{
-			"package":  {Host: r.config.grpcEndpoints.Package, Description: desc.Package},
-			"baserate": {Host: r.config.grpcEndpoints.Baserate, Description: desc.Baserate},
-			"rate":     {Host: r.config.grpcEndpoints.Rate, Description: desc.Rate},
+			"package": {Host: r.config.grpcEndpoints.Package, Description: desc.Package},
+			"baserate": {Host: r.config.grpcEndpoints.Baserate,
+				Description: desc.Baserate},
+			"rate": {Host: r.config.grpcEndpoints.Rate, Description: desc.Rate},
 		}, r.config.grpcEndpoints.Timeout)
 	}
 
-	auth := r.f.Group("/v1", "API Gateway", "Data-plan system version v1", func(ctx *gin.Context) {
-		if r.config.auth.BypassAuthMode {
-			logrus.Info("Bypassing auth")
-			return
-		}
-		s := fmt.Sprintf("%s, %s, %s", pkg.SystemName, ctx.Request.Method, ctx.Request.URL.Path)
-		ctx.Request.Header.Set("Meta", s)
-		err := f(ctx, r.config.auth.AuthAPIGW)
-		if err != nil {
-			ctx.AbortWithStatusJSON(http.StatusUnauthorized, err.Error())
-		}
-	})
+	auth := r.f.Group("/v1", "API Gateway", "Data-plan system version v1",
+		func(ctx *gin.Context) {
+			if r.config.auth.BypassAuthMode {
+				logrus.Info("Bypassing auth")
+				return
+			}
+			s := fmt.Sprintf("%s, %s, %s", pkg.SystemName, ctx.Request.Method,
+				ctx.Request.URL.Path)
+			ctx.Request.Header.Set("Meta", s)
+			err := f(ctx, r.config.auth.AuthAPIGW)
+			if err != nil {
+				ctx.AbortWithStatusJSON(http.StatusUnauthorized, err.Error())
+			}
+		})
 
 	auth.Use()
 	{
 		baseRates := auth.Group("/baserates", "BaseRates", "BaseRates operations")
-		baseRates.GET("/:base_rate", formatDoc("Get BaseRate", ""), tonic.Handler(r.getBaseRateHandler, http.StatusOK))
-		baseRates.POST("/upload", formatDoc("Upload baseRates", ""), tonic.Handler(r.uploadBaseRateHandler, http.StatusCreated))
-		baseRates.GET("", formatDoc("Get BaseRates", ""), tonic.Handler(r.getBaseRatesHandler, http.StatusOK))
-		baseRates.GET("/history", formatDoc("Get BaseRate", ""), tonic.Handler(r.getBaseRateHistoryByCountryHandler, http.StatusOK))
-		baseRates.GET("/period", formatDoc("Get BaseRate", ""), tonic.Handler(r.getBaseRateForPeriodHandler, http.StatusOK))
-		baseRates.GET("/package", formatDoc("Get BaseRate for package", ""), tonic.Handler(r.getBaseRateForPackageHandler, http.StatusOK))
+		baseRates.GET("/:base_rate", formatDoc("Get BaseRate", ""),
+			tonic.Handler(r.getBaseRateHandler, http.StatusOK))
+		baseRates.POST("/upload", formatDoc("Upload baseRates", ""),
+			tonic.Handler(r.uploadBaseRateHandler, http.StatusCreated))
+		baseRates.GET("", formatDoc("Get BaseRates", ""),
+			tonic.Handler(r.getBaseRatesHandler, http.StatusOK))
+		baseRates.GET("/history", formatDoc("Get BaseRate", ""),
+			tonic.Handler(r.getBaseRateHistoryByCountryHandler, http.StatusOK))
+		baseRates.GET("/period", formatDoc("Get BaseRate", ""),
+			tonic.Handler(r.getBaseRateForPeriodHandler, http.StatusOK))
+		baseRates.GET("/package", formatDoc("Get BaseRate for package", ""),
+			tonic.Handler(r.getBaseRateForPackageHandler, http.StatusOK))
 
 		packages := auth.Group("/packages", "Packages", "Packages operations")
-		packages.POST("", formatDoc("Add Package", ""), tonic.Handler(r.AddPackageHandler, http.StatusCreated))
-		packages.GET("", formatDoc("Get all packages", ""), tonic.Handler(r.getPackagesHandler, http.StatusOK))
-		packages.GET("/name-availability", formatDoc("Check package name availability", ""), tonic.Handler(r.isPackageNameAvailableHandler, http.StatusOK))
-		packages.GET("/:uuid", formatDoc("Get package", ""), tonic.Handler(r.getPackageHandler, http.StatusOK))
-		packages.GET("/:uuid/details", formatDoc("Get package details", ""), tonic.Handler(r.getPackageDetailsHandler, http.StatusOK))
-		packages.PATCH("/:uuid", formatDoc("Update Package", ""), tonic.Handler(r.UpdatePackageHandler, http.StatusOK))
-		packages.DELETE("/:uuid", formatDoc("Delete Package", ""), tonic.Handler(r.deletePackageHandler, http.StatusOK))
+		packages.POST("", formatDoc("Add Package", ""),
+			tonic.Handler(r.AddPackageHandler, http.StatusCreated))
+		packages.GET("", formatDoc("Get all packages", ""),
+			tonic.Handler(r.getPackagesHandler, http.StatusOK))
+		packages.GET("/name-availability",
+			formatDoc("Check package name availability", ""),
+			tonic.Handler(r.isPackageNameAvailableHandler, http.StatusOK))
+		packages.GET("/:uuid", formatDoc("Get package", ""),
+			tonic.Handler(r.getPackageHandler, http.StatusOK))
+		packages.GET("/:uuid/details", formatDoc("Get package details", ""),
+			tonic.Handler(r.getPackageDetailsHandler, http.StatusOK))
+		packages.PATCH("/:uuid", formatDoc("Update Package", ""),
+			tonic.Handler(r.UpdatePackageHandler, http.StatusOK))
+		packages.DELETE("/:uuid", formatDoc("Delete Package", ""),
+			tonic.Handler(r.deletePackageHandler, http.StatusOK))
 
 		rates := auth.Group("/rates", "Rates", "Get rates for a user")
-		rates.GET("/users/:user_id/rate", formatDoc("Get Rate for user", ""), tonic.Handler(r.getRateHandler, http.StatusOK))
+		rates.GET("/users/:user_id/rate", formatDoc("Get Rate for user", ""),
+			tonic.Handler(r.getRateHandler, http.StatusOK))
 
-		markup := auth.Group("/markup", "Rates", "Get rates for a user and set markup percentages for user")
-		markup.GET("/users/:user_id", formatDoc("get markup percentage for user", ""), tonic.Handler(r.getMarkupHandler, http.StatusOK))
-		markup.DELETE("/users/:user_id", formatDoc("delete markup percentage for user", ""), tonic.Handler(r.deleteMarkupHandler, http.StatusOK))
-		markup.POST(":markup/users/:user_id", formatDoc("set markup percentage for user", ""), tonic.Handler(r.setMarkupHandler, http.StatusCreated))
-		markup.GET("/users/:user_id/history", formatDoc("get markup percentage history", ""), tonic.Handler(r.getMarkupHistory, http.StatusOK))
+		markup := auth.Group("/markup", "Rates",
+			"Get rates for a user and set markup percentages for user")
+		markup.GET("/users/:user_id", formatDoc("get markup percentage for user", ""),
+			tonic.Handler(r.getMarkupHandler, http.StatusOK))
+		markup.DELETE("/users/:user_id",
+			formatDoc("delete markup percentage for user", ""),
+			tonic.Handler(r.deleteMarkupHandler, http.StatusOK))
+		markup.POST(":markup/users/:user_id",
+			formatDoc("set markup percentage for user", ""),
+			tonic.Handler(r.setMarkupHandler, http.StatusCreated))
+		markup.GET("/users/:user_id/history",
+			formatDoc("get markup percentage history", ""),
+			tonic.Handler(r.getMarkupHistory, http.StatusOK))
 
-		markup.POST("/:markup/default", formatDoc("set default markup percentage", ""), tonic.Handler(r.setDefaultMarkupHandler, http.StatusCreated))
-		markup.GET("/default", formatDoc("get default markup percentage", ""), tonic.Handler(r.getDefaultMarkupHandler, http.StatusOK))
-		markup.GET("/default/history", formatDoc("get default markup percentage history", ""), tonic.Handler(r.getDefaultMarkupHistory, http.StatusOK))
+		markup.POST("/:markup/default", formatDoc("set default markup percentage", ""),
+			tonic.Handler(r.setDefaultMarkupHandler, http.StatusCreated))
+		markup.GET("/default", formatDoc("get default markup percentage", ""),
+			tonic.Handler(r.getDefaultMarkupHandler, http.StatusOK))
+		markup.GET("/default/history",
+			formatDoc("get default markup percentage history", ""),
+			tonic.Handler(r.getDefaultMarkupHistory, http.StatusOK))
 	}
 }
 
@@ -198,17 +238,20 @@ func (r *Router) getPackagesHandler(c *gin.Context) (*pb.GetAllResponse, error) 
 	return r.clients.p.GetPackages()
 }
 
-func (r *Router) isPackageNameAvailableHandler(c *gin.Context, req *CheckPackageNameRequest) (*pb.IsNameAvailableResponse, error) {
+func (r *Router) isPackageNameAvailableHandler(c *gin.Context,
+	req *CheckPackageNameRequest) (*pb.IsNameAvailableResponse, error) {
 	return r.clients.p.IsPackageNameAvailable(req.Name)
 }
 
-func (r *Router) getBaseRateHandler(c *gin.Context, req *GetBaseRateRequest) (*bpb.GetBaseRatesByIdResponse, error) {
+func (r *Router) getBaseRateHandler(c *gin.Context,
+	req *GetBaseRateRequest) (*bpb.GetBaseRatesByIdResponse, error) {
 	return r.clients.b.GetBaseRatesById(&bpb.GetBaseRatesByIdRequest{
 		Uuid: req.RateId,
 	})
 }
 
-func (r *Router) getBaseRatesHandler(c *gin.Context, req *GetBaseRatesRequest) (*bpb.GetBaseRatesResponse, error) {
+func (r *Router) getBaseRatesHandler(c *gin.Context,
+	req *GetBaseRatesRequest) (*bpb.GetBaseRatesResponse, error) {
 	return r.clients.b.GetBaseRates(&bpb.GetBaseRatesRequest{
 		Country:  req.Country,
 		Provider: req.Provider,
@@ -216,7 +259,8 @@ func (r *Router) getBaseRatesHandler(c *gin.Context, req *GetBaseRatesRequest) (
 	})
 }
 
-func (r *Router) getBaseRateHistoryByCountryHandler(c *gin.Context, req *GetBaseRatesByCountryRequest) (*bpb.GetBaseRatesResponse, error) {
+func (r *Router) getBaseRateHistoryByCountryHandler(c *gin.Context,
+	req *GetBaseRatesByCountryRequest) (*bpb.GetBaseRatesResponse, error) {
 	return r.clients.b.GetBaseRatesHistoryByCountry(&bpb.GetBaseRatesByCountryRequest{
 		Country:     req.Country,
 		Provider:    req.Provider,
@@ -225,7 +269,8 @@ func (r *Router) getBaseRateHistoryByCountryHandler(c *gin.Context, req *GetBase
 	})
 }
 
-func (r *Router) getBaseRateForPeriodHandler(c *gin.Context, req *GetBaseRatesForPeriodRequest) (*bpb.GetBaseRatesResponse, error) {
+func (r *Router) getBaseRateForPeriodHandler(c *gin.Context,
+	req *GetBaseRatesForPeriodRequest) (*bpb.GetBaseRatesResponse, error) {
 	return r.clients.b.GetBaseRatesForPeriod(&bpb.GetBaseRatesByPeriodRequest{
 		Country:  req.Country,
 		Provider: req.Provider,
@@ -235,7 +280,8 @@ func (r *Router) getBaseRateForPeriodHandler(c *gin.Context, req *GetBaseRatesFo
 	})
 }
 
-func (r *Router) getBaseRateForPackageHandler(c *gin.Context, req *GetBaseRatesForPeriodRequest) (*bpb.GetBaseRatesResponse, error) {
+func (r *Router) getBaseRateForPackageHandler(c *gin.Context,
+	req *GetBaseRatesForPeriodRequest) (*bpb.GetBaseRatesResponse, error) {
 	return r.clients.b.GetBaseRatesForPackage(&bpb.GetBaseRatesByPeriodRequest{
 		Country:  req.Country,
 		Provider: req.Provider,
@@ -245,7 +291,8 @@ func (r *Router) getBaseRateForPackageHandler(c *gin.Context, req *GetBaseRatesF
 	})
 }
 
-func (r *Router) uploadBaseRateHandler(c *gin.Context, req *UploadBaseRatesRequest) (*bpb.UploadBaseRatesResponse, error) {
+func (r *Router) uploadBaseRateHandler(c *gin.Context,
+	req *UploadBaseRatesRequest) (*bpb.UploadBaseRatesResponse, error) {
 
 	return r.clients.b.UploadBaseRates(&bpb.UploadBaseRatesRequest{
 		FileURL:     req.FileURL,
@@ -255,19 +302,23 @@ func (r *Router) uploadBaseRateHandler(c *gin.Context, req *UploadBaseRatesReque
 	})
 }
 
-func (r *Router) getPackageHandler(c *gin.Context, req *PackagesRequest) (*pb.GetPackageResponse, error) {
-	return r.clients.p.GetPackage(req.Uuid)
+func (r *Router) getPackageHandler(c *gin.Context,
+	req *GetPackageRequest) (*pb.GetPackageResponse, error) {
+	return r.clients.p.GetPackage(req.Uuid, req.IncludeDeleted)
 }
 
-func (r *Router) getPackageDetailsHandler(c *gin.Context, req *PackagesRequest) (*pb.GetPackageResponse, error) {
+func (r *Router) getPackageDetailsHandler(c *gin.Context,
+	req *PackagesRequest) (*pb.GetPackageResponse, error) {
 	return r.clients.p.GetPackageDetails(req.Uuid)
 }
 
-func (r *Router) deletePackageHandler(c *gin.Context, req *PackagesRequest) (*pb.DeletePackageResponse, error) {
+func (r *Router) deletePackageHandler(c *gin.Context,
+	req *PackagesRequest) (*pb.DeletePackageResponse, error) {
 	return r.clients.p.DeletePackage(req.Uuid)
 }
 
-func (r *Router) UpdatePackageHandler(c *gin.Context, req *UpdatePackageRequest) (*pb.UpdatePackageResponse, error) {
+func (r *Router) UpdatePackageHandler(c *gin.Context,
+	req *UpdatePackageRequest) (*pb.UpdatePackageResponse, error) {
 	return r.clients.p.UpdatePackage(&pb.UpdatePackageRequest{
 		Uuid:   req.Uuid,
 		Name:   req.Name,
@@ -275,7 +326,8 @@ func (r *Router) UpdatePackageHandler(c *gin.Context, req *UpdatePackageRequest)
 	})
 }
 
-func (r *Router) AddPackageHandler(c *gin.Context, req *AddPackageRequest) (*pb.AddPackageResponse, error) {
+func (r *Router) AddPackageHandler(c *gin.Context,
+	req *AddPackageRequest) (*pb.AddPackageResponse, error) {
 
 	pack := &pb.AddPackageRequest{
 		Name:          req.Name,
@@ -307,7 +359,8 @@ func (r *Router) AddPackageHandler(c *gin.Context, req *AddPackageRequest) (*pb.
 	return r.clients.p.AddPackage(pack)
 }
 
-func (r *Router) getRateHandler(c *gin.Context, req *GetRateRequest) (*rpb.GetRateResponse, error) {
+func (r *Router) getRateHandler(c *gin.Context,
+	req *GetRateRequest) (*rpb.GetRateResponse, error) {
 	return r.clients.r.GetRate(&rpb.GetRateRequest{
 		OwnerId:  req.UserId,
 		Country:  req.Country,
@@ -319,41 +372,48 @@ func (r *Router) getRateHandler(c *gin.Context, req *GetRateRequest) (*rpb.GetRa
 
 }
 
-func (r *Router) deleteMarkupHandler(c *gin.Context, req *DeleteMarkupRequest) (*rpb.DeleteMarkupResponse, error) {
+func (r *Router) deleteMarkupHandler(c *gin.Context,
+	req *DeleteMarkupRequest) (*rpb.DeleteMarkupResponse, error) {
 	return r.clients.r.DeleteMarkup(&rpb.DeleteMarkupRequest{
 		OwnerId: req.OwnerId,
 	})
 }
 
-func (r *Router) setMarkupHandler(c *gin.Context, req *SetMarkupRequest) (*rpb.UpdateMarkupResponse, error) {
+func (r *Router) setMarkupHandler(c *gin.Context,
+	req *SetMarkupRequest) (*rpb.UpdateMarkupResponse, error) {
 	return r.clients.r.UpdateMarkup(&rpb.UpdateMarkupRequest{
 		OwnerId: req.OwnerId,
 		Markup:  req.Markup,
 	})
 }
 
-func (r *Router) getMarkupHandler(c *gin.Context, req *GetMarkupRequest) (*rpb.GetMarkupResponse, error) {
+func (r *Router) getMarkupHandler(c *gin.Context,
+	req *GetMarkupRequest) (*rpb.GetMarkupResponse, error) {
 	return r.clients.r.GetMarkup(&rpb.GetMarkupRequest{
 		OwnerId: req.OwnerId,
 	})
 }
 
-func (r *Router) getMarkupHistory(c *gin.Context, req *GetMarkupHistoryRequest) (*rpb.GetMarkupHistoryResponse, error) {
+func (r *Router) getMarkupHistory(c *gin.Context,
+	req *GetMarkupHistoryRequest) (*rpb.GetMarkupHistoryResponse, error) {
 	return r.clients.r.GetMarkupHistory(&rpb.GetMarkupHistoryRequest{
 		OwnerId: req.OwnerId,
 	})
 }
 
-func (r *Router) setDefaultMarkupHandler(c *gin.Context, req *SetDefaultMarkupRequest) (*rpb.UpdateDefaultMarkupResponse, error) {
+func (r *Router) setDefaultMarkupHandler(c *gin.Context,
+	req *SetDefaultMarkupRequest) (*rpb.UpdateDefaultMarkupResponse, error) {
 	return r.clients.r.UpdateDefaultMarkup(&rpb.UpdateDefaultMarkupRequest{
 		Markup: req.Markup,
 	})
 }
 
-func (r *Router) getDefaultMarkupHandler(c *gin.Context, req *GetDefaultMarkupRequest) (*rpb.GetDefaultMarkupResponse, error) {
+func (r *Router) getDefaultMarkupHandler(c *gin.Context,
+	req *GetDefaultMarkupRequest) (*rpb.GetDefaultMarkupResponse, error) {
 	return r.clients.r.GetDefaultMarkup(&rpb.GetDefaultMarkupRequest{})
 }
 
-func (r *Router) getDefaultMarkupHistory(c *gin.Context, req *GetDefaultMarkupHistoryRequest) (*rpb.GetDefaultMarkupHistoryResponse, error) {
+func (r *Router) getDefaultMarkupHistory(c *gin.Context,
+	req *GetDefaultMarkupHistoryRequest) (*rpb.GetDefaultMarkupHistoryResponse, error) {
 	return r.clients.r.GetDefaultMarkupHistory(&rpb.GetDefaultMarkupHistoryRequest{})
 }

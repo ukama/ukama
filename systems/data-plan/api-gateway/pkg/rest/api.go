@@ -45,6 +45,11 @@ type PackagesRequest struct {
 	Uuid string `example:"{{PackageUUID}}" form:"uuid" json:"uuid" path:"uuid" binding:"required" validate:"required"`
 }
 
+type GetPackageRequest struct {
+	Uuid           string `example:"{{PackageUUID}}" form:"uuid" json:"uuid" path:"uuid" binding:"required" validate:"required"`
+	IncludeDeleted bool   `form:"include_deleted" json:"include_deleted" query:"include_deleted"`
+}
+
 type CheckPackageNameRequest struct {
 	Name string `example:"Monthly-Data" json:"name" query:"name" binding:"required" validate:"required"`
 }

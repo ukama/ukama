@@ -27,7 +27,8 @@ type RateClient struct {
 }
 
 func NewRateClient(rateHost string, timeout time.Duration) *RateClient {
-	conn, err := grpc.NewClient(rateHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(rateHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Fatalf("Failed to connect to Rate Service: %v", err)
 	}
@@ -65,35 +66,40 @@ func (r *RateClient) GetRate(req *pb.GetRateRequest) (*pb.GetRateResponse, error
 	return r.client.GetRate(ctx, req)
 }
 
-func (r *RateClient) UpdateDefaultMarkup(req *pb.UpdateDefaultMarkupRequest) (*pb.UpdateDefaultMarkupResponse, error) {
+func (r *RateClient) UpdateDefaultMarkup(
+	req *pb.UpdateDefaultMarkupRequest) (*pb.UpdateDefaultMarkupResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 
 	return r.client.UpdateDefaultMarkup(ctx, req)
 }
 
-func (r *RateClient) GetDefaultMarkup(req *pb.GetDefaultMarkupRequest) (*pb.GetDefaultMarkupResponse, error) {
+func (r *RateClient) GetDefaultMarkup(
+	req *pb.GetDefaultMarkupRequest) (*pb.GetDefaultMarkupResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 
 	return r.client.GetDefaultMarkup(ctx, req)
 }
 
-func (r *RateClient) GetDefaultMarkupHistory(req *pb.GetDefaultMarkupHistoryRequest) (*pb.GetDefaultMarkupHistoryResponse, error) {
+func (r *RateClient) GetDefaultMarkupHistory(
+	req *pb.GetDefaultMarkupHistoryRequest) (*pb.GetDefaultMarkupHistoryResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 
 	return r.client.GetDefaultMarkupHistory(ctx, req)
 }
 
-func (r *RateClient) UpdateMarkup(req *pb.UpdateMarkupRequest) (*pb.UpdateMarkupResponse, error) {
+func (r *RateClient) UpdateMarkup(
+	req *pb.UpdateMarkupRequest) (*pb.UpdateMarkupResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 
 	return r.client.UpdateMarkup(ctx, req)
 }
 
-func (r *RateClient) DeleteMarkup(req *pb.DeleteMarkupRequest) (*pb.DeleteMarkupResponse, error) {
+func (r *RateClient) DeleteMarkup(
+	req *pb.DeleteMarkupRequest) (*pb.DeleteMarkupResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 	return r.client.DeleteMarkup(ctx, req)
@@ -105,7 +111,8 @@ func (r *RateClient) GetMarkup(req *pb.GetMarkupRequest) (*pb.GetMarkupResponse,
 	return r.client.GetMarkup(ctx, req)
 }
 
-func (r *RateClient) GetMarkupHistory(req *pb.GetMarkupHistoryRequest) (*pb.GetMarkupHistoryResponse, error) {
+func (r *RateClient) GetMarkupHistory(
+	req *pb.GetMarkupHistoryRequest) (*pb.GetMarkupHistoryResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
 	return r.client.GetMarkupHistory(ctx, req)
