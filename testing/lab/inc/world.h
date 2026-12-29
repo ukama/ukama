@@ -145,6 +145,10 @@ package_t *world_package_by_base_ref(world_t *w, const char *ref);
 package_t *world_package_for_network(world_t *w,
                                      const char *package_ref,
                                      const char *network_ref);
+void world_package_name(world_t *w,
+                        const package_t *pkg,
+                        const char *base_name,
+                        char *out, size_t out_len);
 int world_add_ues(world_t *w,
                   const scenario_t *s,
                   const char *phase,

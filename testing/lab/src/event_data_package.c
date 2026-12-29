@@ -124,6 +124,7 @@ static int event_update_package(event_ctx_t *ctx,
     package_t *pkg;
     package_t *other;
     const char *name;
+    char scoped_name[ULAB_MAX_NAME];
 
     pkg = world_package_by_base_ref(ctx->world, event->package_ref);
     if (pkg == NULL) {
@@ -132,7 +133,6 @@ static int event_update_package(event_ctx_t *ctx,
         return ULAB_ERR;
     }
 
-    name = event->name;
     if (event->other_package_ref[0] != '\0') {
         other = world_package_for_network(ctx->world,
                                           event->other_package_ref,
@@ -144,6 +144,10 @@ static int event_update_package(event_ctx_t *ctx,
             return ULAB_ERR;
         }
         name = other->name;
+    } else {
+        world_package_name(ctx->world, pkg, event->name, scoped_name,
+                           sizeof(scoped_name));
+        name = scoped_name;
     }
 
     return bff_update_package_name(ctx->bff, pkg, name, err);

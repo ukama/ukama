@@ -496,6 +496,14 @@ package_t *world_package_by_base_ref(world_t *w, const char *ref) {
     return NULL;
 }
 
+void world_package_name(world_t *w,
+                        const package_t *pkg,
+                        const char *base_name,
+                        char *out, size_t out_len) {
+    make_package_name(out, out_len, base_name,
+                      world_network_by_ref(w, pkg->network_ref), w->run_id);
+}
+
 package_t *world_package_for_network(world_t *w,
                                      const char *package_ref,
                                      const char *network_ref) {
