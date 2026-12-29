@@ -117,7 +117,7 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 
 		packageRepo.On("Add", mock.Anything, mock.Anything).Return(nil)
 
-		packageClient.On("Get", mock.Anything).
+		packageClient.On("GetIncludingDeleted", mock.Anything).
 			Return(&cdplan.PackageInfo{
 				Duration:   1,
 				IsActive:   true,
@@ -195,7 +195,7 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			return !p.IsCurrentlyInUse
 		}), mock.Anything).Return(nil)
 
-		packageClient.On("Get", mock.Anything).
+		packageClient.On("GetIncludingDeleted", mock.Anything).
 			Return(&cdplan.PackageInfo{
 				Duration:   1,
 				IsActive:   true,
@@ -311,7 +311,7 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 		packageRepo.On("Add", mock.Anything, mock.Anything).
 			Return(errors.New("failed to add package to sim"))
 
-		packageClient.On("Get", mock.Anything).
+		packageClient.On("GetIncludingDeleted", mock.Anything).
 			Return(&cdplan.PackageInfo{
 				IsActive: true,
 				SimType:  ukama.SimTypeUkamaData.String(),
@@ -361,7 +361,7 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			mock.Anything).
 			Return(nil, errors.New("failed to list current packages on sim"))
 
-		packageClient.On("Get", mock.Anything).
+		packageClient.On("GetIncludingDeleted", mock.Anything).
 			Return(&cdplan.PackageInfo{
 				IsActive: true,
 				SimType:  ukama.SimTypeUkamaData.String(),
@@ -404,7 +404,7 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			Type: ukama.SimTypeUkamaData,
 		}, nil)
 
-		packageClient.On("Get", mock.Anything).
+		packageClient.On("GetIncludingDeleted", mock.Anything).
 			Return(&cdplan.PackageInfo{
 				IsActive: true,
 				SimType:  ukama.SimTypeOperatorData.String(),
@@ -433,86 +433,99 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 		assert.Error(t, err)
 	})
 
-	t.Run("PackageRetiredAfterPaymentIsStillAdded", func(t *testing.T) {
-		localMsgbusClient := &cmocks.MsgBusServiceClient{}
-		localMsgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).
-			Once()
+	settledSaleTests := []struct {
+		name     string
+		isActive bool
+	}{
+		{name: "PackageRetiredAfterPaymentIsStillAdded", isActive: false},
+		{name: "PackageDeletedAfterPaymentIsStillAdded", isActive: true},
+	}
 
-		simRepo := mocks.SimRepo{}
-		packageRepo := mocks.PackageRepo{}
-		packageClient := &cmocks.PackageClient{}
-		orgClient := &cmocks.OrgClient{}
-		userClient := &cmocks.UserClient{}
-		networkClient := &cmocks.NetworkClient{}
-		subscriberRegistryProvider := &mocks.SubscriberRegistryClientProvider{}
+	for _, tc := range settledSaleTests {
+		t.Run(tc.name, func(t *testing.T) {
+			localMsgbusClient := &cmocks.MsgBusServiceClient{}
+			localMsgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).
+				Once()
 
-		simId := uuid.NewV4()
-		packageId := uuid.NewV4()
+			simRepo := mocks.SimRepo{}
+			packageRepo := mocks.PackageRepo{}
+			packageClient := &cmocks.PackageClient{}
+			orgClient := &cmocks.OrgClient{}
+			userClient := &cmocks.UserClient{}
+			networkClient := &cmocks.NetworkClient{}
+			subscriberRegistryProvider := &mocks.SubscriberRegistryClientProvider{}
 
-		simRepo.On("Get", mock.Anything).Return(&sims.Sim{
-			Id:   simId,
-			Type: ukama.SimTypeUkamaData,
-		}, nil)
+			simId := uuid.NewV4()
+			packageId := uuid.NewV4()
 
-		packageRepo.On("Add", mock.MatchedBy(func(p *sims.Package) bool {
-			return p.PackageId == packageId && p.SimId == simId
-		}), mock.Anything).Return(nil).Once()
-
-		packageClient.On("Get", mock.Anything).
-			Return(&cdplan.PackageInfo{
-				Duration:   1,
-				IsActive:   false,
-				SimType:    ukama.SimTypeUkamaData.String(),
-				DataVolume: 10,
-				DataUnit:   "GB",
-				Name:       "Retired Package",
-				Amount:     1,
+			simRepo.On("Get", mock.Anything).Return(&sims.Sim{
+				Id:   simId,
+				Type: ukama.SimTypeUkamaData,
 			}, nil)
 
-		orgClient.On("Get", mock.Anything).
-			Return(&cnucl.OrgInfo{}, nil)
+			packageRepo.On("Add", mock.MatchedBy(func(p *sims.Package) bool {
+				return p.PackageId == packageId && p.SimId == simId
+			}), mock.Anything).Return(nil).Once()
 
-		userClient.On("GetById", mock.Anything).
-			Return(&cnucl.UserInfo{}, nil)
+			packageClient.On("Get", mock.Anything).Return(nil,
+				errors.New("rest api GET failure: 404")).Maybe()
+			packageClient.On("GetIncludingDeleted", mock.Anything).
+				Return(&cdplan.PackageInfo{
+					Duration:   1,
+					IsActive:   tc.isActive,
+					SimType:    ukama.SimTypeUkamaData.String(),
+					DataVolume: 10,
+					DataUnit:   "GB",
+					Name:       tc.name,
+					Amount:     1,
+				}, nil).Once()
 
-		subscriberRegistryClient := subscriberRegistryProvider.On("GetClient",
-			mock.Anything).Return(&subregpbmocks.RegistryServiceClient{}, nil).Once().
-			ReturnArguments.Get(0).(*subregpbmocks.RegistryServiceClient)
+			orgClient.On("Get", mock.Anything).
+				Return(&cnucl.OrgInfo{}, nil)
 
-		subscriberRegistryClient.On("Get", mock.Anything, mock.Anything).
-			Return(&subregpb.GetSubscriberResponse{
-				Subscriber: &cgenukama.Subscriber{},
-			}, nil)
+			userClient.On("GetById", mock.Anything).
+				Return(&cnucl.UserInfo{}, nil)
 
-		networkClient.On("Get", mock.Anything).
-			Return(&creg.NetworkInfo{}, nil)
+			subscriberRegistryClient := subscriberRegistryProvider.On("GetClient",
+				mock.Anything).Return(&subregpbmocks.RegistryServiceClient{}, nil).Once().
+				ReturnArguments.Get(0).(*subregpbmocks.RegistryServiceClient)
 
-		evt := &epb.Payment{
-			Id:       uuid.NewV4().String(),
-			ItemId:   packageId.String(),
-			Status:   ukama.StatusTypeCompleted.String(),
-			ItemType: ukama.ItemTypePackage.String(),
-			Metadata: []byte(fmt.Sprintf(`{"sim": "%s"}`, simId.String())),
-		}
+			subscriberRegistryClient.On("Get", mock.Anything, mock.Anything).
+				Return(&subregpb.GetSubscriberResponse{
+					Subscriber: &cgenukama.Subscriber{},
+				}, nil)
 
-		anyE, err := anypb.New(evt)
-		assert.NoError(t, err)
+			networkClient.On("Get", mock.Anything).
+				Return(&creg.NetworkInfo{}, nil)
 
-		msg := &epb.Event{
-			RoutingKey: routingKey,
-			Msg:        anyE,
-		}
+			evt := &epb.Payment{
+				Id:       uuid.NewV4().String(),
+				ItemId:   packageId.String(),
+				Status:   ukama.StatusTypeCompleted.String(),
+				ItemType: ukama.ItemTypePackage.String(),
+				Metadata: []byte(fmt.Sprintf(`{"sim": "%s"}`, simId.String())),
+			}
 
-		s := server.NewSimManagerEventServer(OrgName, orgId, &simRepo, &packageRepo, nil,
-			packageClient, subscriberRegistryProvider, networkClient, orgClient,
-			userClient, localMsgbusClient, "")
-		_, err = s.EventNotification(context.TODO(), msg)
+			anyE, err := anypb.New(evt)
+			assert.NoError(t, err)
 
-		assert.NoError(t, err)
+			msg := &epb.Event{
+				RoutingKey: routingKey,
+				Msg:        anyE,
+			}
 
-		packageRepo.AssertExpectations(t)
-		localMsgbusClient.AssertExpectations(t)
-	})
+			s := server.NewSimManagerEventServer(OrgName, orgId, &simRepo, &packageRepo, nil,
+				packageClient, subscriberRegistryProvider, networkClient, orgClient,
+				userClient, localMsgbusClient, "")
+			_, err = s.EventNotification(context.TODO(), msg)
+
+			assert.NoError(t, err)
+
+			packageRepo.AssertExpectations(t)
+			packageClient.AssertExpectations(t)
+			localMsgbusClient.AssertExpectations(t)
+		})
+	}
 
 	t.Run("FailedToGetPackageClient", func(t *testing.T) {
 		repo := mocks.SimRepo{}
@@ -527,7 +540,7 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 			},
 		}, nil)
 
-		packageClient.On("Get", mock.Anything).
+		packageClient.On("GetIncludingDeleted", mock.Anything).
 			Return(nil, errors.New("failed to get package client"))
 
 		evt := &epb.Payment{

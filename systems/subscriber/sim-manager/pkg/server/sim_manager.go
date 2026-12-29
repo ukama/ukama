@@ -1160,7 +1160,7 @@ func validatePlanForSim(plan *cdplan.PackageInfo, simType ukama.SimType) (uint64
 }
 
 func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
-	allowInactivePackage bool, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
+	settledSale bool, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
 	packageClient cdplan.PackageClient, orgName, orgId string,
 	metricsPusher MetricsPusher, nucleusOrgClient cnuc.OrgClient,
 	nucleusUserClient cnuc.UserClient,
@@ -1186,13 +1186,18 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
 			"invalid format of package uuid. Error %s", err.Error())
 	}
 
-	pkgInfo, err := packageClient.Get(packageUuid.String())
+	getPackage := packageClient.Get
+	if settledSale {
+		getPackage = packageClient.GetIncludingDeleted
+	}
+
+	pkgInfo, err := getPackage(packageUuid.String())
 	if err != nil {
 		return status.Errorf(codes.Internal,
 			"failed to retrieve package from data plan system. Error %s", err.Error())
 	}
 
-	if !pkgInfo.IsActive && !allowInactivePackage {
+	if !pkgInfo.IsActive && !settledSale {
 		return status.Error(codes.FailedPrecondition,
 			"cannot set package to sim: data plan package is no more active "+
 				"within its org")
