@@ -16,13 +16,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/grpc"
 	"github.com/ukama/ukama/systems/data-plan/package/mocks"
 	"github.com/ukama/ukama/systems/data-plan/package/pkg/db"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	mbmocks "github.com/ukama/ukama/systems/common/mocks"
 	epb "github.com/ukama/ukama/systems/common/pb/gen/events"
@@ -38,11 +38,12 @@ const OrgName = "testorg"
 const OrgId = "8c6c2bec-5f90-4fee-8ffd-ee6456abf4fc"
 
 const (
-	TestPackageName           = "Daily-pack"
-	TestUpdatedPackageName    = "Daily-pack-updated"
-	TestInactivePackageName   = "Inactive Package"
-	TestFlatratePackageName   = "Flatrate Package"
-	TestSpecialCharPackage    = "Package with special chars: !@#$%^&*()_+-=[]{}|;':\",./<>?"
+	TestPackageName         = "Daily-pack"
+	TestUpdatedPackageName  = "Daily-pack-updated"
+	TestInactivePackageName = "Inactive Package"
+	TestFlatratePackageName = "Flatrate Package"
+	TestSpecialCharPackage  = "Package with special chars: " +
+		"!@#$%^&*()_+-=[]{}|;':\",./<>?"
 	TestZeroVolumePackageName = "Zero Volume Package"
 	TestPremiumPackageName    = "Premium Data Package"
 	TestCountry               = "USA"
@@ -86,7 +87,7 @@ func TestPackageServer_Get(t *testing.T) {
 			Uuid: packageUUID.String(),
 		}
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Name: TestPackageName,
 		}, nil)
 		pkg, err := s.Get(context.TODO(), mockFilters)
@@ -102,7 +103,10 @@ func TestPackageServer_Get(t *testing.T) {
 		var mockFilters = &pb.GetPackageRequest{
 			Uuid: packageUUID.String(),
 		}
-		packageRepo.On("Get", packageUUID).Return(nil, grpc.SqlErrorToGrpc(errors.New("SQL error while fetching records"), "packages"))
+		packageRepo.On("Get", packageUUID, false).
+			Return(nil,
+				grpc.SqlErrorToGrpc(errors.New("SQL error while fetching records"),
+					"packages"))
 		pkg2, err := s.Get(context.TODO(), mockFilters)
 		assert.Error(t, err)
 		assert.Nil(t, pkg2)
@@ -120,6 +124,37 @@ func TestPackageServer_Get(t *testing.T) {
 		assert.Error(t, err)
 		assert.Nil(t, pkg)
 		assert.Contains(t, err.Error(), "invalid format of package uuid")
+	})
+
+	t.Run("IncludeDeleted", func(t *testing.T) {
+		packageRepo := &mocks.PackageRepo{}
+		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
+		packageUUID := uuid.NewV4()
+		packageRepo.On("Get", packageUUID, true).Return(&db.Package{
+			Name: TestPackageName,
+		}, nil).Once()
+
+		pkg, err := s.Get(context.TODO(), &pb.GetPackageRequest{
+			Uuid: packageUUID.String(), IncludeDeleted: true})
+
+		assert.NoError(t, err)
+		assert.Equal(t, TestPackageName, pkg.Package.Name)
+		packageRepo.AssertExpectations(t)
+	})
+
+	t.Run("IncludeDeletedNotFound", func(t *testing.T) {
+		packageRepo := &mocks.PackageRepo{}
+		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
+		packageUUID := uuid.NewV4()
+		packageRepo.On("Get", packageUUID, true).Return(nil, gorm.ErrRecordNotFound).
+			Once()
+
+		pkg, err := s.Get(context.TODO(), &pb.GetPackageRequest{
+			Uuid: packageUUID.String(), IncludeDeleted: true})
+
+		assert.Nil(t, pkg)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+		packageRepo.AssertExpectations(t)
 	})
 }
 
@@ -152,7 +187,9 @@ func TestPackageServer_GetAll(t *testing.T) {
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, orgId.String())
 
 		packageRepo.On("GetAll").
-			Return(nil, grpc.SqlErrorToGrpc(errors.New("SQL error while fetching records"), "packages"))
+			Return(nil,
+				grpc.SqlErrorToGrpc(errors.New("SQL error while fetching records"),
+					"packages"))
 		pkg, err := s.GetAll(context.TODO(), mockFilters)
 		assert.Error(t, err)
 		assert.Nil(t, pkg)
@@ -204,7 +241,8 @@ func TestPackageServer_GetDetails(t *testing.T) {
 		}
 
 		// Mock database error
-		packageRepo.On("GetDetails", packageUUID).Return(nil, errors.New("database connection failed"))
+		packageRepo.On("GetDetails", packageUUID).
+			Return(nil, errors.New("database connection failed"))
 
 		pkg, err := s.GetDetails(context.TODO(), req)
 		assert.Error(t, err)
@@ -533,7 +571,8 @@ func TestPackageServer_Add(t *testing.T) {
 		baserate := uuid.NewV4().String()
 		packageRepo := &mocks.PackageRepo{}
 		rate := &mocks.RateClientProvider{}
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
 		packageRepo.On("Add", mock.MatchedBy(func(p *db.Package) bool {
 			return p.Active == true && p.Name == TestPackageName
 		}), mock.Anything).Return(nil).Once()
@@ -792,8 +831,10 @@ func TestPackageServer_Add(t *testing.T) {
 			},
 		}, nil)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
-		packageRepo.On("Add", mock.Anything, mock.Anything).Return(errors.New("package repo error"))
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
+		packageRepo.On("Add", mock.Anything, mock.Anything).
+			Return(errors.New("package repo error"))
 
 		resp, err := s.Add(context.TODO(), req)
 		assert.Error(t, err)
@@ -842,7 +883,8 @@ func TestPackageServer_Add(t *testing.T) {
 		// Capture what actually gets persisted so we can assert the response
 		// and the stored rate agree (regression for issue #1505).
 		var persistedRate *db.PackageRate
-		packageRepo.On("GetByName", TestFlatratePackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestFlatratePackageName).
+			Return(nil, gorm.ErrRecordNotFound).Once()
 		packageRepo.On("Add", mock.Anything, mock.Anything).Return(nil).
 			Run(func(args mock.Arguments) {
 				persistedRate = args.Get(1).(*db.PackageRate)
@@ -890,11 +932,13 @@ func TestPackageServer_Add(t *testing.T) {
 
 		rateClient := &splmocks.RateServiceClient{}
 		rate.On("GetClient").Return(rateClient, nil)
-		rateClient.On("GetRateById", mock.Anything, mock.Anything).Return(&rpb.GetRateByIdResponse{
-			Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
-		}, nil)
+		rateClient.On("GetRateById", mock.Anything, mock.Anything).
+			Return(&rpb.GetRateByIdResponse{
+				Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
+			}, nil)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
 		packageRepo.On("Add", mock.MatchedBy(func(p *db.Package) bool {
 			return p.NetworkId == networkId
 		}), mock.Anything).Return(nil).Once()
@@ -929,15 +973,18 @@ func TestPackageServer_Add(t *testing.T) {
 
 		rateClient := &splmocks.RateServiceClient{}
 		rate.On("GetClient").Return(rateClient, nil)
-		rateClient.On("GetRateById", mock.Anything, mock.Anything).Return(&rpb.GetRateByIdResponse{
-			Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
-		}, nil)
+		rateClient.On("GetRateById", mock.Anything, mock.Anything).
+			Return(&rpb.GetRateByIdResponse{
+				Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
+			}, nil)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
 		packageRepo.On("Add", mock.Anything, mock.Anything).Return(nil).Once()
-		msgbusClient.On("PublishRequest", mock.Anything, mock.MatchedBy(func(e *epb.CreatePackageEvent) bool {
-			return e.NetworkId == networkId.String()
-		})).Return(nil).Once()
+		msgbusClient.On("PublishRequest", mock.Anything,
+			mock.MatchedBy(func(e *epb.CreatePackageEvent) bool {
+				return e.NetworkId == networkId.String()
+			})).Return(nil).Once()
 
 		resp, err := s.Add(context.TODO(), req)
 		assert.NoError(t, err)
@@ -966,11 +1013,13 @@ func TestPackageServer_Add(t *testing.T) {
 
 		rateClient := &splmocks.RateServiceClient{}
 		rate.On("GetClient").Return(rateClient, nil)
-		rateClient.On("GetRateById", mock.Anything, mock.Anything).Return(&rpb.GetRateByIdResponse{
-			Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
-		}, nil)
+		rateClient.On("GetRateById", mock.Anything, mock.Anything).
+			Return(&rpb.GetRateByIdResponse{
+				Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
+			}, nil)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
 		packageRepo.On("Add", mock.MatchedBy(func(p *db.Package) bool {
 			return p.NetworkId == uuid.Nil
 		}), mock.Anything).Return(nil).Once()
@@ -1063,9 +1112,10 @@ func TestPackageServer_Add(t *testing.T) {
 
 		rateClient := &splmocks.RateServiceClient{}
 		rate.On("GetClient").Return(rateClient, nil)
-		rateClient.On("GetRateById", mock.Anything, mock.Anything).Return(&rpb.GetRateByIdResponse{
-			Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
-		}, nil)
+		rateClient.On("GetRateById", mock.Anything, mock.Anything).
+			Return(&rpb.GetRateByIdResponse{
+				Rate: &bpb.Rate{Country: "USA", Provider: "ukama"},
+			}, nil)
 
 		resp, err := s.Add(context.TODO(), req)
 		assert.Error(t, err)
@@ -1157,7 +1207,8 @@ func TestPackageServer_Delete(t *testing.T) {
 
 		packageRepo.On("Delete", packageUUID).Return(nil)
 
-		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(errors.New("message bus publish failed"))
+		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).
+			Return(errors.New("message bus publish failed"))
 
 		resp, err := s.Delete(context.TODO(), req)
 		assert.NoError(t, err)
@@ -1182,12 +1233,14 @@ func TestPackageServer_Update(t *testing.T) {
 		mockPackage := &pb.UpdatePackageRequest{
 			Name: "Daily-pack-updated",
 		}
-		packageRepo.On("GetByName", "Daily-pack-updated").Return(nil, gorm.ErrRecordNotFound).Once()
-		packageRepo.On("Update", packageUUID, mock.MatchedBy(func(u map[string]interface{}) bool {
-			return u["active"] == true && u["name"] == "Daily-pack-updated"
-		})).Return(nil).Once()
+		packageRepo.On("GetByName", "Daily-pack-updated").
+			Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("Update", packageUUID,
+			mock.MatchedBy(func(u map[string]interface{}) bool {
+				return u["active"] == true && u["name"] == "Daily-pack-updated"
+			})).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   "Daily-pack-updated",
 			Active: true,
@@ -1226,9 +1279,12 @@ func TestPackageServer_Update(t *testing.T) {
 		msgbusClient := &mbmocks.MsgBusServiceClient{}
 		s := NewPackageServer(OrgName, packageRepo, nil, msgbusClient, OrgId)
 		packageUUID := uuid.NewV4()
-		packageRepo.On("GetByName", "fail-update").Return(nil, gorm.ErrRecordNotFound).Once()
-		packageRepo.On("Update", packageUUID, mock.Anything).Return(errors.New("db error")).Once()
-		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).Maybe()
+		packageRepo.On("GetByName", "fail-update").Return(nil, gorm.ErrRecordNotFound).
+			Once()
+		packageRepo.On("Update", packageUUID, mock.Anything).
+			Return(errors.New("db error")).Once()
+		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(nil).
+			Maybe()
 		resp, err := s.Update(context.TODO(), &pb.UpdatePackageRequest{
 			Uuid:   packageUUID.String(),
 			Name:   "fail-update",
@@ -1244,10 +1300,11 @@ func TestPackageServer_Update(t *testing.T) {
 		msgbusClient := &mbmocks.MsgBusServiceClient{}
 		s := NewPackageServer(OrgName, packageRepo, nil, msgbusClient, OrgId)
 		packageUUID := uuid.NewV4()
-		packageRepo.On("GetByName", "msgbus-fail").Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", "msgbus-fail").Return(nil, gorm.ErrRecordNotFound).
+			Once()
 		packageRepo.On("Update", packageUUID, mock.Anything).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   "msgbus-fail",
 			Active: true,
@@ -1255,7 +1312,8 @@ func TestPackageServer_Update(t *testing.T) {
 			To:     fixedToTime,
 		}, nil).Once()
 
-		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).Return(errors.New("msgbus error")).Once()
+		msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).
+			Return(errors.New("msgbus error")).Once()
 		resp, err := s.Update(context.TODO(), &pb.UpdatePackageRequest{
 			Uuid:   packageUUID.String(),
 			Name:   "msgbus-fail",
@@ -1274,11 +1332,12 @@ func TestPackageServer_Update(t *testing.T) {
 		packageUUID := uuid.NewV4()
 
 		packageRepo.On("GetByName", "NameOnly").Return(nil, gorm.ErrRecordNotFound).Once()
-		packageRepo.On("Update", packageUUID, mock.MatchedBy(func(u map[string]interface{}) bool {
-			return u["name"] == "NameOnly" && u["active"] == false
-		})).Return(nil).Once()
+		packageRepo.On("Update", packageUUID,
+			mock.MatchedBy(func(u map[string]interface{}) bool {
+				return u["name"] == "NameOnly" && u["active"] == false
+			})).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   "NameOnly",
 			Active: false,
@@ -1300,11 +1359,12 @@ func TestPackageServer_Update(t *testing.T) {
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
 		packageUUID := uuid.NewV4()
 
-		packageRepo.On("Update", packageUUID, mock.MatchedBy(func(u map[string]interface{}) bool {
-			return u["active"] == false
-		})).Return(nil).Once()
+		packageRepo.On("Update", packageUUID,
+			mock.MatchedBy(func(u map[string]interface{}) bool {
+				return u["active"] == false
+			})).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   "Inactive Package",
 			Active: false,
@@ -1329,7 +1389,7 @@ func TestPackageServer_Update(t *testing.T) {
 		packageRepo.On("GetByName", "NoMsgBus").Return(nil, gorm.ErrRecordNotFound).Once()
 		packageRepo.On("Update", packageUUID, mock.Anything).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   "NoMsgBus",
 			Active: true,
@@ -1355,7 +1415,8 @@ func TestPackageServer_Update(t *testing.T) {
 		packageRepo.On("GetByName", "GetFail").Return(nil, gorm.ErrRecordNotFound).Once()
 		packageRepo.On("Update", packageUUID, mock.Anything).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(nil, errors.New("get error")).Once()
+		packageRepo.On("Get", packageUUID, false).Return(nil, errors.New("get error")).
+			Once()
 
 		resp, err := s.Update(context.TODO(), &pb.UpdatePackageRequest{
 			Uuid:   packageUUID.String(),
@@ -1373,13 +1434,14 @@ func TestPackageServer_Update(t *testing.T) {
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
 		packageUUID := uuid.NewV4()
 
-		packageRepo.On("Update", packageUUID, mock.MatchedBy(func(u map[string]interface{}) bool {
-			_, hasName := u["name"]
+		packageRepo.On("Update", packageUUID,
+			mock.MatchedBy(func(u map[string]interface{}) bool {
+				_, hasName := u["name"]
 
-			return !hasName && u["active"] == true
-		})).Return(nil).Once()
+				return !hasName && u["active"] == true
+			})).Return(nil).Once()
 
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   "",
 			Active: true,
@@ -1428,7 +1490,7 @@ func TestPackageServer_Update(t *testing.T) {
 		packageRepo.On("GetByName", TestPackageName).
 			Return(&db.Package{Uuid: packageUUID, Name: TestPackageName}, nil).Once()
 		packageRepo.On("Update", packageUUID, mock.Anything).Return(nil).Once()
-		packageRepo.On("Get", packageUUID).Return(&db.Package{
+		packageRepo.On("Get", packageUUID, false).Return(&db.Package{
 			Uuid:   packageUUID,
 			Name:   TestPackageName,
 			Active: true,
@@ -1456,9 +1518,11 @@ func TestPackageServer_IsNameAvailable(t *testing.T) {
 		packageRepo := &mocks.PackageRepo{}
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
 
-		resp, err := s.IsNameAvailable(context.TODO(), &pb.IsNameAvailableRequest{Name: TestPackageName})
+		resp, err := s.IsNameAvailable(context.TODO(),
+			&pb.IsNameAvailableRequest{Name: TestPackageName})
 		assert.NoError(t, err)
 		assert.NotNil(t, resp)
 		assert.True(t, resp.IsAvailable)
@@ -1473,7 +1537,8 @@ func TestPackageServer_IsNameAvailable(t *testing.T) {
 		packageRepo.On("GetByName", TestPackageName).
 			Return(&db.Package{Uuid: uuid.NewV4(), Name: TestPackageName}, nil).Once()
 
-		resp, err := s.IsNameAvailable(context.TODO(), &pb.IsNameAvailableRequest{Name: TestPackageName})
+		resp, err := s.IsNameAvailable(context.TODO(),
+			&pb.IsNameAvailableRequest{Name: TestPackageName})
 		assert.NoError(t, err)
 		assert.NotNil(t, resp)
 		assert.False(t, resp.IsAvailable)
@@ -1484,9 +1549,11 @@ func TestPackageServer_IsNameAvailable(t *testing.T) {
 		packageRepo := &mocks.PackageRepo{}
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, gorm.ErrRecordNotFound).
+			Once()
 
-		resp, err := s.IsNameAvailable(context.TODO(), &pb.IsNameAvailableRequest{Name: "  " + TestPackageName + "  "})
+		resp, err := s.IsNameAvailable(context.TODO(),
+			&pb.IsNameAvailableRequest{Name: "  " + TestPackageName + "  "})
 		assert.NoError(t, err)
 		assert.True(t, resp.IsAvailable)
 		assert.Equal(t, TestPackageName, resp.Name)
@@ -1497,7 +1564,8 @@ func TestPackageServer_IsNameAvailable(t *testing.T) {
 		packageRepo := &mocks.PackageRepo{}
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
 
-		resp, err := s.IsNameAvailable(context.TODO(), &pb.IsNameAvailableRequest{Name: "   "})
+		resp, err := s.IsNameAvailable(context.TODO(),
+			&pb.IsNameAvailableRequest{Name: "   "})
 		assert.Error(t, err)
 		assert.Nil(t, resp)
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
@@ -1508,9 +1576,11 @@ func TestPackageServer_IsNameAvailable(t *testing.T) {
 		packageRepo := &mocks.PackageRepo{}
 		s := NewPackageServer(OrgName, packageRepo, nil, nil, OrgId)
 
-		packageRepo.On("GetByName", TestPackageName).Return(nil, errors.New("db error")).Once()
+		packageRepo.On("GetByName", TestPackageName).Return(nil, errors.New("db error")).
+			Once()
 
-		resp, err := s.IsNameAvailable(context.TODO(), &pb.IsNameAvailableRequest{Name: TestPackageName})
+		resp, err := s.IsNameAvailable(context.TODO(),
+			&pb.IsNameAvailableRequest{Name: TestPackageName})
 		assert.Error(t, err)
 		assert.Nil(t, resp)
 		packageRepo.AssertExpectations(t)

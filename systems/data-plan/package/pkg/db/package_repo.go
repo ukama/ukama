@@ -9,17 +9,17 @@
 package db
 
 import (
-	"github.com/ukama/ukama/systems/common/sql"
-
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/ukama/ukama/systems/common/sql"
 
 	uuid "github.com/ukama/ukama/systems/common/uuid"
 )
 
 type PackageRepo interface {
 	Add(dataPackage *Package, packageRate *PackageRate) error
-	Get(uuid uuid.UUID) (*Package, error)
+	Get(uuid uuid.UUID, includeDeleted bool) (*Package, error)
 	GetDetails(uuid.UUID) (*Package, error)
 	GetByName(name string) (*Package, error)
 	Delete(uuid uuid.UUID) error
@@ -62,10 +62,15 @@ func (r *packageRepo) Add(dataPackage *Package, packageRate *PackageRate) error 
 	return tx.Commit().Error
 }
 
-func (p *packageRepo) Get(uuid uuid.UUID) (*Package, error) {
+func (p *packageRepo) Get(uuid uuid.UUID, includeDeleted bool) (*Package, error) {
 	var _package Package
 
-	result := p.Db.GetGormDb().Preload("PackageRate").Where("uuid = ?", uuid).First(&_package)
+	tx := p.Db.GetGormDb()
+	if includeDeleted {
+		tx = tx.Unscoped()
+	}
+
+	result := tx.Preload("PackageRate").Where("uuid = ?", uuid).First(&_package)
 
 	if result.Error != nil {
 		return nil, result.Error
@@ -77,7 +82,8 @@ func (p *packageRepo) Get(uuid uuid.UUID) (*Package, error) {
 func (p *packageRepo) GetDetails(uuid uuid.UUID) (*Package, error) {
 	var _package Package
 
-	result := p.Db.GetGormDb().Preload(clause.Associations).Where("uuid = ?", uuid).First(&_package)
+	result := p.Db.GetGormDb().Preload(clause.Associations).Where("uuid = ?", uuid).
+		First(&_package)
 
 	if result.Error != nil {
 		return nil, result.Error
@@ -113,13 +119,16 @@ func (p *packageRepo) GetAll() ([]Package, error) {
 
 func (r *packageRepo) Delete(uuid uuid.UUID) error {
 	return r.Db.GetGormDb().Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("package_id = ?", uuid).Delete(&PackageRate{}).Error; err != nil {
+		if err := tx.Where("package_id = ?", uuid).Delete(&PackageRate{}).
+			Error; err != nil {
 			return err
 		}
-		if err := tx.Where("package_id = ?", uuid).Delete(&PackageDetails{}).Error; err != nil {
+		if err := tx.Where("package_id = ?", uuid).Delete(&PackageDetails{}).
+			Error; err != nil {
 			return err
 		}
-		if err := tx.Where("package_id = ?", uuid).Delete(&PackageMarkup{}).Error; err != nil {
+		if err := tx.Where("package_id = ?", uuid).Delete(&PackageMarkup{}).
+			Error; err != nil {
 			return err
 		}
 		result := tx.Where("uuid = ?", uuid).Delete(&Package{})
@@ -140,7 +149,8 @@ func (b *packageRepo) Update(uuid uuid.UUID, updates map[string]interface{}) err
 		return tx.Error
 	}
 
-	result := tx.Clauses(clause.Returning{}).Model(&Package{}).Where("uuid = ?", uuid).Updates(updates)
+	result := tx.Clauses(clause.Returning{}).Model(&Package{}).Where("uuid = ?", uuid).
+		Updates(updates)
 	if result.Error != nil {
 		tx.Rollback()
 		return result.Error

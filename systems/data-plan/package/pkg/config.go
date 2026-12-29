@@ -34,8 +34,9 @@ func NewConfig(name string) *Config {
 		},
 		Service: uconf.LoadServiceHostConfig(name),
 		MsgClient: &uconf.MsgClient{
-			Timeout:        5 * time.Second,
-			ListenerRoutes: []string{"event.cloud.local.{{ .Org}}.dataplan.baserate.rate.upload"},
+			Timeout: 5 * time.Second,
+			ListenerRoutes: []string{"event.cloud.local.{{ " +
+				".Org}}.dataplan.baserate.rate.upload"},
 		},
 		Rate: "rate:9090",
 	}
