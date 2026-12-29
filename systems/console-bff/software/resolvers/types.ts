@@ -5,9 +5,13 @@
  *
  * Copyright (c) 2023-present, Ukama Inc.
  */
-import { Field, InputType, ObjectType } from "type-graphql";
+import { Field, InputType, Int, ObjectType } from "type-graphql";
 
-import { SOFTWARE_STATUS } from "../../common/enums";
+import {
+  SOFTWARE_STATUS,
+  UPDATE_RUN_STATUS,
+  UPDATE_WEEKDAY,
+} from "../../common/enums";
 
 @InputType()
 export class GetSoftwaresInput {
@@ -148,4 +152,97 @@ export class Release {
 export class ReleaseCatalog {
   @Field(() => [Release])
   releases: Release[];
+}
+
+@ObjectType()
+export class UpdateWindow {
+  @Field()
+  networkId: string;
+
+  @Field()
+  enabled: boolean;
+
+  @Field(() => [UPDATE_WEEKDAY])
+  days: UPDATE_WEEKDAY[];
+
+  @Field()
+  startTime: string;
+
+  @Field()
+  endTime: string;
+
+  @Field()
+  timezone: string;
+
+  @Field()
+  updatedAt: string;
+}
+
+@InputType()
+export class SetUpdateWindowInput {
+  @Field()
+  networkId: string;
+
+  @Field()
+  enabled: boolean;
+
+  @Field(() => [UPDATE_WEEKDAY])
+  days: UPDATE_WEEKDAY[];
+
+  @Field()
+  startTime: string;
+
+  @Field()
+  endTime: string;
+
+  @Field({ nullable: true })
+  timezone?: string;
+}
+
+@ObjectType()
+export class UpdateRunApp {
+  @Field()
+  name: string;
+
+  @Field(() => Int)
+  pending: number;
+
+  @Field(() => Int)
+  sent: number;
+
+  @Field(() => Int)
+  inProgress: number;
+
+  @Field(() => Int)
+  done: number;
+
+  @Field(() => Int)
+  failed: number;
+}
+
+@ObjectType()
+export class UpdateRun {
+  @Field()
+  id: string;
+
+  @Field()
+  networkId: string;
+
+  @Field(() => UPDATE_RUN_STATUS)
+  status: UPDATE_RUN_STATUS;
+
+  @Field()
+  windowStart: string;
+
+  @Field()
+  windowEnd: string;
+
+  @Field()
+  createdAt: string;
+
+  @Field()
+  updatedAt: string;
+
+  @Field(() => [UpdateRunApp])
+  apps: UpdateRunApp[];
 }

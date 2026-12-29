@@ -52,4 +52,48 @@ query GetApps($data: GetAppsInputDto!) {
     }
   }
 }
+# Scheduled software updates for a network. Both queries return null when
+# the network has no window or no run yet.
+query UpdateWindow($networkId: String!) {
+  getUpdateWindow(networkId: $networkId) {
+    networkId
+    enabled
+    days
+    startTime
+    endTime
+    timezone
+    updatedAt
+  }
+}
+
+mutation SetUpdateWindow($data: SetUpdateWindowInput!) {
+  setUpdateWindow(data: $data) {
+    networkId
+    enabled
+    days
+    startTime
+    endTime
+    timezone
+    updatedAt
+  }
+}
+
+query LatestUpdateRun($networkId: String!) {
+  getLatestUpdateRun(networkId: $networkId) {
+    id
+    status
+    windowStart
+    windowEnd
+    createdAt
+    updatedAt
+    apps {
+      name
+      pending
+      sent
+      inProgress
+      done
+      failed
+    }
+  }
+}
 ### Software End ###

@@ -7,9 +7,12 @@
  */
 import { NonEmptyArray } from "type-graphql";
 
+import { GetLatestUpdateRunResolver } from "./getLatestUpdateRun";
 import { GetReleaseCatalog } from "./getReleaseCatalog";
 import { GetSoftwares } from "./getSoftwares";
+import { GetUpdateWindowResolver } from "./getUpdateWindow";
 import { PromoteReleaseResolver } from "./promoteRelease";
+import { SetUpdateWindowResolver } from "./setUpdateWindow";
 import { UpdateSoftwareResolver } from "./updateSoftware";
 
 const resolvers: NonEmptyArray<any> = [
@@ -17,6 +20,9 @@ const resolvers: NonEmptyArray<any> = [
   UpdateSoftwareResolver,
   PromoteReleaseResolver,
   GetReleaseCatalog,
+  GetUpdateWindowResolver,
+  SetUpdateWindowResolver,
+  GetLatestUpdateRunResolver,
 ];
 
 export default resolvers;

@@ -82,6 +82,33 @@ registerEnumType(SOFTWARE_STATUS, {
   description: "Software status enums",
 });
 
+export enum UPDATE_WEEKDAY {
+  SUNDAY = "SUNDAY",
+  MONDAY = "MONDAY",
+  TUESDAY = "TUESDAY",
+  WEDNESDAY = "WEDNESDAY",
+  THURSDAY = "THURSDAY",
+  FRIDAY = "FRIDAY",
+  SATURDAY = "SATURDAY",
+}
+registerEnumType(UPDATE_WEEKDAY, {
+  name: "UpdateWeekdayEnum",
+  description: "Days an update window can open on",
+});
+
+export enum UPDATE_RUN_STATUS {
+  unknown = "unknown",
+  pending = "pending",
+  locked = "locked",
+  updating = "updating",
+  done = "done",
+  not_started = "not_started",
+}
+registerEnumType(UPDATE_RUN_STATUS, {
+  name: "UpdateRunStatusEnum",
+  description: "Status of a scheduled update run",
+});
+
 export enum SIM_TYPES {
   unknown = "unknown",
   test = "test",
