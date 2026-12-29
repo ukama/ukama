@@ -1123,6 +1123,70 @@ func TestPackageServer_Add(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 		packageRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
 	})
+	addRateTests := []struct {
+		name        string
+		rateCountry string
+		publishErr  error
+		wantCode    codes.Code
+		wantAdd     bool
+	}{
+		{name: "Error_CountryMismatch", rateCountry: "Kenya",
+			wantCode: codes.InvalidArgument, wantAdd: false},
+		{name: "Success_MessageBusPublishError", rateCountry: TestCountry,
+			publishErr: errors.New("publish failed"), wantCode: codes.OK, wantAdd: true},
+	}
+
+	for _, tc := range addRateTests {
+		t.Run(tc.name, func(t *testing.T) {
+			ownerId := uuid.NewV4().String()
+			baserate := uuid.NewV4().String()
+			packageRepo := &mocks.PackageRepo{}
+			rate := &mocks.RateClientProvider{}
+			rateClient := &splmocks.RateServiceClient{}
+			msgbusClient := &mbmocks.MsgBusServiceClient{}
+
+			rate.On("GetClient").Return(rateClient, nil).Once()
+			rateClient.On("GetRateById", mock.Anything, &rpb.GetRateByIdRequest{
+				OwnerId:  ownerId,
+				BaseRate: baserate,
+			}).Return(&rpb.GetRateByIdResponse{Rate: &bpb.Rate{
+				Data: 10, Country: tc.rateCountry, Provider: TestProvider,
+			}}, nil).Once()
+
+			if tc.wantAdd {
+				packageRepo.On("GetByName", TestPackageName).
+					Return(nil, gorm.ErrRecordNotFound).Once()
+				packageRepo.On("Add", mock.Anything, mock.Anything).Return(nil).Once()
+				msgbusClient.On("PublishRequest", mock.Anything, mock.Anything).
+					Return(tc.publishErr).Once()
+			}
+
+			s := NewPackageServer(OrgName, packageRepo, rate, msgbusClient, OrgId)
+
+			resp, err := s.Add(context.TODO(), &pb.AddPackageRequest{
+				Active:     true,
+				Name:       TestPackageName,
+				SimType:    TestSimType,
+				Duration:   1,
+				OwnerId:    ownerId,
+				BaserateId: baserate,
+				Country:    TestCountry,
+				Provider:   TestProvider,
+				From:       fixedFromTime.Format(time.RFC3339),
+				To:         fixedToTime.Format(time.RFC3339),
+			})
+
+			assert.Equal(t, tc.wantCode, status.Code(err))
+			assert.Equal(t, tc.wantAdd, resp != nil)
+			packageRepo.AssertExpectations(t)
+			msgbusClient.AssertExpectations(t)
+			if !tc.wantAdd {
+				packageRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
+				msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+					mock.Anything)
+			}
+		})
+	}
 }
 
 // ============================================================================
