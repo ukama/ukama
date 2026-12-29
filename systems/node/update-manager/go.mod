@@ -4,6 +4,8 @@ go 1.25.0
 
 replace github.com/ukama/ukama/systems/node/update-manager => ./
 
+replace github.com/ukama/ukama/systems/node/software => ../software
+
 replace github.com/ukama/ukama/systems/common => ../../common
 
 require (
@@ -108,5 +110,3 @@ require (
 	gopkg.in/ini.v1 v1.67.0 // indirect
 	sigs.k8s.io/yaml v1.4.0 // indirect
 )
-
-replace github.com/ukama/ukama/systems/node/software => ../software
