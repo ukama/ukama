@@ -37,6 +37,7 @@ import (
 	sitepb "github.com/ukama/ukama/systems/node/site-controller/pb/gen"
 	spb "github.com/ukama/ukama/systems/node/software/pb/gen"
 	nspb "github.com/ukama/ukama/systems/node/state/pb/gen"
+	umpb "github.com/ukama/ukama/systems/node/update-manager/pb/gen"
 )
 
 type Router struct {
@@ -62,6 +63,13 @@ type Clients struct {
 	State           state
 	SiteController  siteController
 	Health          health
+	UpdateManager   updateManager
+}
+
+type updateManager interface {
+	SetWindow(req *umpb.SetWindowRequest) (*umpb.SetWindowResponse, error)
+	GetWindow(networkId string) (*umpb.GetWindowResponse, error)
+	GetLatestRun(networkId string) (*umpb.GetLatestRunResponse, error)
 }
 
 type health interface {
@@ -121,6 +129,7 @@ func NewClientsSet(endpoints *pkg.GrpcEndpoints) *Clients {
 	c.State = client.NewState(endpoints.State, endpoints.Timeout)
 	c.SiteController = client.NewSiteController(endpoints.SiteController, endpoints.Timeout)
 	c.Health = client.NewHealth(endpoints.Health, endpoints.Timeout)
+	c.UpdateManager = client.NewUpdateManager(endpoints.UpdateManager, endpoints.Timeout)
 	return c
 }
 
@@ -175,6 +184,7 @@ func (r *Router) init(f func(*gin.Context, string) error) {
 			"site-controller":   {Host: r.config.grpcEndpoints.SiteController, Description: desc.SiteController},
 			"operation-monitor": {Host: r.config.grpcEndpoints.OperationMonitor, Description: desc.OperationMonitor},
 			"health":            {Host: r.config.grpcEndpoints.Health, Description: desc.Health},
+			"update-manager":    {Host: r.config.grpcEndpoints.UpdateManager, Description: desc.UpdateManager},
 		}, r.config.grpcEndpoints.Timeout)
 	}
 
@@ -228,6 +238,12 @@ func (r *Router) init(f func(*gin.Context, string) error) {
 		softS.GET("/releases", formatDoc("Release catalog", "List published releases and the desired version per app"), tonic.Handler(r.getReleaseCatalogHandler, http.StatusOK))
 		softS.POST("/update/:name/:tag/:node_id", formatDoc("Update software", "Update software"), tonic.Handler(r.postUpdateSoftwareHandler, http.StatusOK))
 		softS.POST("/promote/:name/:version", formatDoc("Promote release", "Mark a version already in the Hub as the desired release"), tonic.Handler(r.postPromoteReleaseHandler, http.StatusOK))
+
+		const upd = "/updates"
+		updS := auth.Group(upd, "Update manager", "Scheduled software updates")
+		updS.PUT("/windows/:network_id", formatDoc("Set update window", "Set the update window of a network"), tonic.Handler(r.putUpdateWindowHandler, http.StatusOK))
+		updS.GET("/windows/:network_id", formatDoc("Get update window", "Get the update window of a network"), tonic.Handler(r.getUpdateWindowHandler, http.StatusOK))
+		updS.GET("/runs/:network_id", formatDoc("Get latest update run", "Get the latest update run of a network with task counts per app"), tonic.Handler(r.getLatestUpdateRunHandler, http.StatusOK))
 
 		const state = "/state"
 		stateS := auth.Group(state, "State", "Operations on state")
@@ -290,6 +306,38 @@ func (r *Router) postPromoteReleaseHandler(c *gin.Context, req *PromoteReleaseRe
 
 func (r *Router) getReleaseCatalogHandler(c *gin.Context, req *GetReleaseCatalogRequest) (*spb.GetReleaseCatalogResponse, error) {
 	return r.clients.SoftwareManager.GetReleaseCatalog(req.Name, req.Type)
+}
+
+func (r *Router) putUpdateWindowHandler(c *gin.Context, req *SetUpdateWindowRequest) (*umpb.SetWindowResponse, error) {
+	if req.Enabled == nil {
+		return nil, status.Errorf(codes.InvalidArgument, "enabled is required")
+	}
+
+	days := make([]umpb.Weekday, 0, len(req.Days))
+	for _, day := range req.Days {
+		value, ok := umpb.Weekday_value[day]
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid day %q", day)
+		}
+		days = append(days, umpb.Weekday(value))
+	}
+
+	return r.clients.UpdateManager.SetWindow(&umpb.SetWindowRequest{
+		NetworkId: req.NetworkId,
+		Enabled:   *req.Enabled,
+		Days:      days,
+		StartTime: req.StartTime,
+		EndTime:   req.EndTime,
+		Timezone:  req.Timezone,
+	})
+}
+
+func (r *Router) getUpdateWindowHandler(c *gin.Context, req *NetworkUpdateRequest) (*umpb.GetWindowResponse, error) {
+	return r.clients.UpdateManager.GetWindow(req.NetworkId)
+}
+
+func (r *Router) getLatestUpdateRunHandler(c *gin.Context, req *NetworkUpdateRequest) (*umpb.GetLatestRunResponse, error) {
+	return r.clients.UpdateManager.GetLatestRun(req.NetworkId)
 }
 
 func (r *Router) getStatesHandler(c *gin.Context, req *GetStatesRequest) (*nspb.GetStatesResponse, error) {

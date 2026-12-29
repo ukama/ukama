@@ -16,6 +16,8 @@ replace github.com/ukama/ukama/systems/node/site-controller => ../site-controlle
 
 replace github.com/ukama/ukama/systems/node/health => ../health
 
+replace github.com/ukama/ukama/systems/node/update-manager => ../update-manager
+
 replace github.com/ukama/ukama/systems/node/api-gateway => ./
 
 require (
@@ -31,6 +33,7 @@ require (
 	github.com/ukama/ukama/systems/node/site-controller v0.0.0-00010101000000-000000000000
 	github.com/ukama/ukama/systems/node/software v0.0.0-00010101000000-000000000000
 	github.com/ukama/ukama/systems/node/state v0.0.0-00010101000000-000000000000
+	github.com/ukama/ukama/systems/node/update-manager v0.0.0-00010101000000-000000000000
 	github.com/wI2L/fizz v0.23.0
 	google.golang.org/grpc v1.84.0
 )
@@ -92,7 +95,7 @@ require (
 	github.com/prometheus/procfs v0.12.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.59.0 // indirect
-	github.com/rabbitmq/amqp091-go v1.10.0 // indirect
+	github.com/rabbitmq/amqp091-go v1.14.0 // indirect
 	github.com/sagikazarmark/locafero v0.4.0 // indirect
 	github.com/sagikazarmark/slog-shim v0.1.0 // indirect
 	github.com/satori/go.uuid v1.2.0 // indirect

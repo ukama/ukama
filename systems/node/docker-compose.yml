@@ -249,6 +249,23 @@ services:
   depends_on:
    - msgclient-node
 
+ update-manager:
+  build: ./update-manager
+  environment:
+   - DEBUGMODE=true
+   - DB_HOST=postgresd-node
+   - DB_PASSWORD=Pass2020!
+   - DB_USER=postgres
+   - ORGNAME=ukama
+   - SOFTWAREHOST=software:9090
+   - HTTP_INITCLIENT=http://api-gateway-init:8080
+  restart: always
+  networks:
+   - ukama-net
+  depends_on:
+   - postgresd-node
+   - software
+
 networks:
  ukama-net:
   external: true

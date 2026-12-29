@@ -153,3 +153,16 @@ type ToggleInternetSwitchRequest struct {
 	Status bool   `json:"status"`
 	Port   int32  `json:"port" validate:"required"`
 }
+
+type SetUpdateWindowRequest struct {
+	NetworkId string   `json:"network_id" validate:"required" path:"network_id"`
+	Enabled   *bool    `json:"enabled" validate:"required"`
+	Days      []string `json:"days" validate:"required,min=1,dive,oneof=SUNDAY MONDAY TUESDAY WEDNESDAY THURSDAY FRIDAY SATURDAY"`
+	StartTime string   `json:"start_time" validate:"required"`
+	EndTime   string   `json:"end_time" validate:"required"`
+	Timezone  string   `json:"timezone"`
+}
+
+type NetworkUpdateRequest struct {
+	NetworkId string `json:"network_id" validate:"required" path:"network_id"`
+}
