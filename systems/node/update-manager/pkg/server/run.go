@@ -13,6 +13,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/common/uuid"
@@ -43,7 +44,7 @@ func (u *Updater) run(ctx context.Context, run *db.Run) {
 }
 
 func (u *Updater) takeLocks(ctx context.Context, run *db.Run) bool {
-	for len(run.Locks) > 0 || u.now().Before(run.WindowEnd) {
+	for u.canLock(run) {
 		if u.lockNodes(run) {
 			return true
 		}
@@ -58,6 +59,17 @@ func (u *Updater) takeLocks(ctx context.Context, run *db.Run) bool {
 		log.Errorf("Failed to mark run %s not started: %v", run.Id, err)
 	}
 	return false
+}
+
+func (u *Updater) canLock(run *db.Run) bool {
+	if u.now().Before(run.WindowEnd) {
+		return true
+	}
+	return len(run.Locks) > 0 && !u.lockExpired(run)
+}
+
+func (u *Updater) lockExpired(run *db.Run) bool {
+	return !u.now().Before(run.WindowStart.Add(u.conf.LockHold))
 }
 
 func (u *Updater) lockNodes(run *db.Run) bool {
@@ -131,6 +143,16 @@ func (u *Updater) lockNodes(run *db.Run) bool {
 		})
 	}
 
+	if grantedAfter(resp.Operations, run.WindowEnd) {
+		log.Infof("Run %s got its locks after the window closed and gives them back",
+			run.Id)
+		u.release(run, locks)
+		if err = u.runs.SetLocks(run.Id, nil, db.RunPending); err == nil {
+			run.Locks = nil
+		}
+		return false
+	}
+
 	if err = u.runs.SetLocks(run.Id, locks, db.RunLocked); err != nil {
 		log.Errorf("Run %s failed to save its locks: %v", run.Id, err)
 		return false
@@ -155,6 +177,10 @@ func (u *Updater) buildTasks(ctx context.Context, run *db.Run) bool {
 		}
 
 		log.Errorf("Run %s failed to build its task list: %v", run.Id, err)
+		if u.lockExpired(run) {
+			log.Errorf("Run %s has no task list and its locks expired", run.Id)
+			return true
+		}
 		if !u.sleep(ctx, u.conf.StatusPoll) {
 			return false
 		}
@@ -226,6 +252,11 @@ func (u *Updater) updateApps(ctx context.Context, run *db.Run) bool {
 		}
 
 		for !allFinished(tasks) {
+			if u.lockExpired(run) {
+				log.Errorf("Run %s has unfinished tasks and its locks expired", run.Id)
+				u.failUnfinished(run)
+				return true
+			}
 			if !u.sleep(ctx, u.conf.StatusPoll) {
 				return false
 			}
@@ -276,14 +307,26 @@ func (u *Updater) setTask(task *db.Task, status db.TaskStatus) {
 	task.Status = status
 }
 
-func (u *Updater) finish(run *db.Run) {
-	for _, lock := range run.Locks {
+func (u *Updater) failUnfinished(run *db.Run) {
+	for i := range run.Tasks {
+		if !run.Tasks[i].Status.IsFinished() {
+			u.setTask(&run.Tasks[i], db.TaskFailed)
+		}
+	}
+}
+
+func (u *Updater) release(run *db.Run, locks []db.Lock) {
+	for _, lock := range locks {
 		if _, err := u.locks.Complete(lock.OperationId, lock.FencingToken,
 			pkg.ServiceName, releaseReason); err != nil {
 			log.Errorf("Run %s failed to release lock %s of node %s: %v", run.Id,
 				lock.OperationId, lock.NodeId, err)
 		}
 	}
+}
+
+func (u *Updater) finish(run *db.Run) {
+	u.release(run, run.Locks)
 
 	if err := u.runs.SetStatus(run.Id, db.RunDone); err != nil {
 		log.Errorf("Failed to mark run %s done: %v", run.Id, err)
@@ -291,6 +334,15 @@ func (u *Updater) finish(run *db.Run) {
 	}
 	run.Status = db.RunDone
 	log.Infof("Run %s of network %s is done", run.Id, run.NetworkId)
+}
+
+func grantedAfter(ops []*copr.OperationInfo, end time.Time) bool {
+	for _, op := range ops {
+		if !op.CreatedAt.Before(end) {
+			return true
+		}
+	}
+	return false
 }
 
 func allFinished(tasks []*db.Task) bool {

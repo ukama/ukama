@@ -311,12 +311,16 @@ func (r *Router) getReleaseCatalogHandler(c *gin.Context, req *GetReleaseCatalog
 func (r *Router) putUpdateWindowHandler(c *gin.Context, req *SetUpdateWindowRequest) (*umpb.SetWindowResponse, error) {
 	days := make([]umpb.Weekday, 0, len(req.Days))
 	for _, day := range req.Days {
-		days = append(days, umpb.Weekday(umpb.Weekday_value[day]))
+		value, ok := umpb.Weekday_value[day]
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid day %q", day)
+		}
+		days = append(days, umpb.Weekday(value))
 	}
 
 	return r.clients.UpdateManager.SetWindow(&umpb.SetWindowRequest{
 		NetworkId: req.NetworkId,
-		Enabled:   req.Enabled,
+		Enabled:   *req.Enabled,
 		Days:      days,
 		StartTime: req.StartTime,
 		EndTime:   req.EndTime,

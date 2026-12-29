@@ -77,11 +77,14 @@ func TestPutUpdateWindow_InvalidBody(t *testing.T) {
 		name string
 		body string
 	}{
+		{"no enabled", `{"days":["MONDAY"],"start_time":"01:00","end_time":"04:00"}`},
 		{"no days", `{"enabled":true,"days":[],"start_time":"01:00","end_time":"04:00"}`},
-		{"unknown day", `{"days":["FUNDAY"],"start_time":"01:00","end_time":"04:00"}`},
-		{"day in lower case", `{"days":["monday"],"start_time":"01:00","end_time":"04:00"}`},
-		{"no start time", `{"days":["MONDAY"],"end_time":"04:00"}`},
-		{"no end time", `{"days":["MONDAY"],"start_time":"01:00"}`},
+		{"unknown day", `{"enabled":true,"days":["FUNDAY"],"start_time":"01:00",` +
+			`"end_time":"04:00"}`},
+		{"day in lower case", `{"enabled":true,"days":["monday"],"start_time":"01:00",` +
+			`"end_time":"04:00"}`},
+		{"no start time", `{"enabled":true,"days":["MONDAY"],"end_time":"04:00"}`},
+		{"no end time", `{"enabled":true,"days":["MONDAY"],"start_time":"01:00"}`},
 		{"not json", `days=MONDAY`},
 	}
 
@@ -104,10 +107,44 @@ func TestPutUpdateWindow_RejectedByService(t *testing.T) {
 		Once()
 
 	w := serveUpdateRoute(um, "PUT", "/v1/updates/windows/"+updateNetworkId,
-		`{"days":["MONDAY"],"start_time":"01:00","end_time":"01:00"}`)
+		`{"enabled":true,"days":["MONDAY"],"start_time":"01:00","end_time":"01:00"}`)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "must differ")
+}
+
+func TestPutUpdateWindow_Disabled(t *testing.T) {
+	um := &ummocks.UpdateManagerServiceClient{}
+	um.On("SetWindow", mock.Anything, &umpb.SetWindowRequest{
+		NetworkId: updateNetworkId,
+		Enabled:   false,
+		Days:      []umpb.Weekday{umpb.Weekday_SUNDAY},
+		StartTime: "01:00",
+		EndTime:   "04:00",
+	}).Return(&umpb.SetWindowResponse{Window: &umpb.Window{}}, nil).Once()
+
+	w := serveUpdateRoute(um, "PUT", "/v1/updates/windows/"+updateNetworkId,
+		`{"enabled":false,"days":["SUNDAY"],"start_time":"01:00","end_time":"04:00"}`)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	um.AssertExpectations(t)
+}
+
+func TestPutUpdateWindowHandler_UnknownDay(t *testing.T) {
+	um := &ummocks.UpdateManagerServiceClient{}
+	r := &Router{clients: &Clients{UpdateManager: client.NewUpdateManagerFromClient(um)}}
+	enabled := true
+
+	_, err := r.putUpdateWindowHandler(nil, &SetUpdateWindowRequest{
+		NetworkId: updateNetworkId,
+		Enabled:   &enabled,
+		Days:      []string{"MONDAY", "FUNDAY"},
+		StartTime: "01:00",
+		EndTime:   "04:00",
+	})
+
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	um.AssertNotCalled(t, "SetWindow", mock.Anything, mock.Anything)
 }
 
 func TestGetUpdateWindow(t *testing.T) {

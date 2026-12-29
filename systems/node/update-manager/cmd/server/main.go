@@ -54,8 +54,8 @@ func main() {
 
 	initConfig()
 	gormDb := initDb()
-	runGrpcServer(gormDb)
 	log.Infof("Starting %s/%s", pkg.SystemName, pkg.ServiceName)
+	runGrpcServer(gormDb)
 }
 
 func initConfig() {

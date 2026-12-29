@@ -209,6 +209,107 @@ func TestRun_AsksForSavedTargetsAfterWindowClosed(t *testing.T) {
 	f.locks.AssertExpectations(t)
 }
 
+func TestRun_NotStartedWhenSavedTargetsNeverLock(t *testing.T) {
+	network := uuid.NewV4()
+	run := pendingRun(network)
+	run.Locks = []db.Lock{{NodeId: nodeA}}
+	f := newUpdaterFixture(utc(29, 1, 59))
+	now := utc(29, 1, 59)
+	f.updater.now = func() time.Time { return now }
+	f.acceptRunWrites()
+	f.locks.On("Start", lockRequest(run, nodeA)).Run(func(mock.Arguments) {
+		now = utc(29, 2, 0)
+	}).Return(nil, errors.New("operation manager unavailable")).Once()
+
+	f.updater.run(context.TODO(), run)
+
+	f.runs.AssertCalled(t, "SetStatus", run.Id, db.RunNotStarted)
+	f.runs.AssertNotCalled(t, "AddTasks", mock.Anything, mock.Anything)
+	f.locks.AssertNumberOfCalls(t, "Start", 1)
+	f.locks.AssertNotCalled(t, "Complete", mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything)
+}
+
+func TestRun_GivesBackLocksGrantedAfterWindowClosed(t *testing.T) {
+	network := uuid.NewV4()
+	run := pendingRun(network)
+	run.Locks = []db.Lock{{NodeId: nodeA}, {NodeId: nodeB}}
+	f := newUpdaterFixture(utc(28, 6, 0))
+	f.acceptRunWrites()
+	early := operation("op-a", nodeA, copr.StatusRunning, 7)
+	early.CreatedAt = utc(28, 3, 0)
+	late := operation("op-b", nodeB, copr.StatusPending, 8)
+	late.CreatedAt = utc(28, 4, 0)
+	f.locks.On("Start", lockRequest(run, nodeA, nodeB)).Return(&copr.StartResponse{
+		Operations: []*copr.OperationInfo{early, late}}, nil).Once()
+	f.locks.On("MarkRunning", "op-b", uint64(8), pkg.ServiceName).Return(nil, nil).Once()
+	f.locks.On("Complete", "op-a", uint64(7), pkg.ServiceName, releaseReason).
+		Return(nil, nil).Once()
+	f.locks.On("Complete", "op-b", uint64(8), pkg.ServiceName, releaseReason).
+		Return(nil, nil).Once()
+
+	f.updater.run(context.TODO(), run)
+
+	assert.Equal(t, db.RunPending, run.Status)
+	assert.Empty(t, run.Locks)
+	f.runs.AssertCalled(t, "SetLocks", run.Id, []db.Lock(nil), db.RunPending)
+	f.runs.AssertCalled(t, "SetStatus", run.Id, db.RunNotStarted)
+	f.runs.AssertNotCalled(t, "SetLocks", run.Id, mock.Anything, db.RunLocked)
+	f.runs.AssertNotCalled(t, "AddTasks", mock.Anything, mock.Anything)
+	f.locks.AssertNumberOfCalls(t, "Start", 1)
+	f.locks.AssertExpectations(t)
+}
+
+func TestRun_FailsUnfinishedTasksWhenLocksExpire(t *testing.T) {
+	network := uuid.NewV4()
+	run := pendingRun(network)
+	run.Status = db.RunUpdating
+	run.Locks = []db.Lock{{OperationId: "op-a", NodeId: nodeA, FencingToken: 7}}
+	run.Tasks = []db.Task{
+		{Id: uuid.NewV4(), RunId: run.Id, NodeId: nodeA, AppName: "gpsd",
+			Version: "2.0.1", Status: db.TaskDone},
+		{Id: uuid.NewV4(), RunId: run.Id, NodeId: nodeA, AppName: "meshd",
+			Version: "1.2.3", Status: db.TaskInProgress},
+		{Id: uuid.NewV4(), RunId: run.Id, NodeId: nodeA, AppName: "wimc",
+			Version: "0.9.0", Status: db.TaskPending},
+	}
+	f := newUpdaterFixture(utc(29, 2, 0))
+	f.acceptRunWrites()
+	f.software.add(nodeA, "meshd", "1.2.2", "1.2.3", ukama.UpdateInProgress)
+	f.locks.On("Complete", "op-a", uint64(7), pkg.ServiceName, releaseReason).
+		Return(nil, nil).Once()
+
+	f.updater.run(context.TODO(), run)
+
+	assert.Equal(t, db.RunDone, run.Status)
+	assert.Equal(t, map[string]db.TaskStatus{
+		nodeA + "|gpsd":  db.TaskDone,
+		nodeA + "|meshd": db.TaskFailed,
+		nodeA + "|wimc":  db.TaskFailed,
+	}, taskStatuses(run))
+	assert.Empty(t, f.software.sent())
+	f.locks.AssertExpectations(t)
+}
+
+func TestRun_FinishesWithoutTasksWhenLocksExpire(t *testing.T) {
+	network := uuid.NewV4()
+	run := pendingRun(network)
+	run.Status = db.RunLocked
+	run.Locks = []db.Lock{{OperationId: "op-a", NodeId: nodeA, FencingToken: 7}}
+	f := newUpdaterFixture(utc(29, 2, 0))
+	f.acceptRunWrites()
+	f.software.listErr = errors.New("unavailable")
+	f.locks.On("Complete", "op-a", uint64(7), pkg.ServiceName, releaseReason).
+		Return(nil, nil).Once()
+
+	f.updater.run(context.TODO(), run)
+
+	assert.Equal(t, db.RunDone, run.Status)
+	assert.Empty(t, run.Tasks)
+	f.runs.AssertNotCalled(t, "AddTasks", mock.Anything, mock.Anything)
+	f.locks.AssertExpectations(t)
+}
+
 func TestRun_RestartedRunDoesNotSendAgain(t *testing.T) {
 	network := uuid.NewV4()
 	run := pendingRun(network)
