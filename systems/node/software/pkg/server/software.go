@@ -384,6 +384,29 @@ func (s *SoftwareServer) acquireAndRegister(actionType, resourceKey, siteID,
 	return op, nil
 }
 
+func (s *SoftwareServer) heldLock(req *pb.UpdateSoftwareRequest,
+	node string) (*copr.OperationInfo, error) {
+	op, err := s.opManager.Get(req.OperationId)
+	if err != nil {
+		log.Errorf("lock %s lookup for node %s failed: %v", req.OperationId, node, err)
+		return nil, status.Errorf(codes.Unavailable, "check lock: %v", err)
+	}
+	now := time.Now()
+	if op == nil || op.Id != req.OperationId || op.FencingToken != req.FencingToken ||
+		op.ResourceKey != "node:"+node || op.Type != copr.TypeUpdateSoftware ||
+		op.Status != copr.StatusRunning || !op.LeaseExpiresAt.After(now) {
+		return nil, status.Error(codes.FailedPrecondition,
+			"lock does not hold the node for a software update")
+	}
+
+	lock := *op
+	deadline := now.Add(time.Duration(s.opDeadlineSecs) * time.Second)
+	if s.opDeadlineSecs != 0 && deadline.Before(lock.LeaseExpiresAt) {
+		lock.LeaseExpiresAt = deadline
+	}
+	return &lock, nil
+}
+
 func (s *SoftwareServer) markRunning(op *copr.OperationInfo, actionType string) error {
 	if s.opManager == nil || op == nil || op.Id == "" {
 		return nil
@@ -563,9 +586,17 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 		return nil, status.Errorf(codes.InvalidArgument, "invalid node id: %s", err.Error())
 	}
 	id := nId.String()
+	held := req.OperationId != "" || req.FencingToken != 0
+	if held && s.managed == nil {
+		return nil, status.Error(codes.FailedPrecondition, "update backend unavailable")
+	}
 	if s.managed != nil {
 		if !token.MatchString(req.Name) || !exactTag(req.Tag) {
 			return nil, status.Error(codes.InvalidArgument, "invalid app or tag")
+		}
+		if _, err := uuid.FromString(req.OperationId); held &&
+			(err != nil || req.FencingToken == 0) {
+			return nil, status.Error(codes.InvalidArgument, "invalid lock")
 		}
 		if s.opManager == nil || s.opMonitor == nil {
 			return nil, status.Error(codes.Unavailable, "operation services unavailable")
@@ -625,20 +656,35 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 		rule = "update." + req.Name + "=" + req.Tag
 	}
 
-	op, err := s.acquireAndRegister(copr.TypeUpdateSoftware, "node:"+id,
-		node.Site.SiteId, rule)
+	var op *copr.OperationInfo
+	if held {
+		op, err = s.heldLock(req, id)
+	} else {
+		op, err = s.acquireAndRegister(copr.TypeUpdateSoftware, "node:"+id,
+			node.Site.SiteId, rule)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err = s.markRunning(op, copr.TypeUpdateSoftware); err != nil {
-		s.failOperation(op, copr.TypeUpdateSoftware, fmt.Sprintf("mark running failed: %v", err))
-		return nil, status.Errorf(markRunningCode(err), "mark running: %v", err)
+	fail := func(reason string) {
+		if !held {
+			s.failOperation(op, copr.TypeUpdateSoftware, reason)
+		}
+	}
+	if !held {
+		if err = s.markRunning(op, copr.TypeUpdateSoftware); err != nil {
+			fail(fmt.Sprintf("mark running failed: %v", err))
+			return nil, status.Errorf(markRunningCode(err), "mark running: %v", err)
+		}
 	}
 
 	cmd.OperationId = op.Id
+	if held {
+		cmd.OperationId = uuid.NewV4().String()
+	}
 	data, err := json.Marshal(cmd)
 	if err != nil {
-		s.failOperation(op, copr.TypeUpdateSoftware, "cannot marshal update")
+		fail("cannot marshal update")
 		return nil, status.Errorf(codes.Internal, "failed to marshal update request: %v", err)
 	}
 
@@ -646,7 +692,7 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 	if s.managed != nil {
 		job, err = s.recordUpdate(ctx, id, sw, op, cmd, data)
 		if err != nil {
-			s.failOperation(op, copr.TypeUpdateSoftware, "cannot record update")
+			fail("cannot record update")
 			return nil, err
 		}
 	}
@@ -656,11 +702,11 @@ func (s *SoftwareServer) UpdateSoftware(ctx context.Context,
 	if err = s.publishMessage(target, "POST", starterUpdatePath, id, data, job); err != nil {
 		log.Errorf("Failed to publish update message: %v", err)
 		if job != nil {
-			if stopErr := s.stopUpdate(id, op.Id, op.FencingToken, "publish failed", true); stopErr != nil {
-				log.Errorf("Failed to retire update %s: %v", op.Id, stopErr)
+			if stopErr := s.stopUpdate(id, job.OperationId, op.FencingToken, "publish failed", true); stopErr != nil {
+				log.Errorf("Failed to retire update %s: %v", job.OperationId, stopErr)
 			}
 		}
-		s.failOperation(op, copr.TypeUpdateSoftware, fmt.Sprintf("publish failed: %v", err))
+		fail(fmt.Sprintf("publish failed: %v", err))
 		return nil, status.Errorf(codes.Internal, "failed to publish update message: %v", err)
 	}
 

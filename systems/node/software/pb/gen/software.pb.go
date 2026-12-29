@@ -639,6 +639,8 @@ type UpdateSoftwareRequest struct {
 	NodeId        string                 `protobuf:"bytes,1,opt,name=nodeId,proto3" json:"nodeId,omitempty"`
 	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
 	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	OperationId   string                 `protobuf:"bytes,4,opt,name=operationId,json=operation_id,proto3" json:"operationId,omitempty"`
+	FencingToken  uint64                 `protobuf:"varint,5,opt,name=fencingToken,json=fencing_token,proto3" json:"fencingToken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -692,6 +694,20 @@ func (x *UpdateSoftwareRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *UpdateSoftwareRequest) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *UpdateSoftwareRequest) GetFencingToken() uint64 {
+	if x != nil {
+		return x.FencingToken
+	}
+	return 0
 }
 
 type UpdateSoftwareResponse struct {
@@ -1012,11 +1028,13 @@ const file_software_proto_rawDesc = "" +
 	"\x06status\x18\x02 \x01(\x0e2\x1f.ukama.common.v1.SoftwareStatusR\x06status\x12\x18\n" +
 	"\aappName\x18\x03 \x01(\tR\aappName\"W\n" +
 	"\x17GetSoftwareListResponse\x12<\n" +
-	"\bsoftware\x18\x01 \x03(\v2 .ukama.node.software.v1.SoftwareR\bsoftware\"U\n" +
+	"\bsoftware\x18\x01 \x03(\v2 .ukama.node.software.v1.SoftwareR\bsoftware\"\x9d\x01\n" +
 	"\x15UpdateSoftwareRequest\x12\x16\n" +
 	"\x06nodeId\x18\x01 \x01(\tR\x06nodeId\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"\x90\x01\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12!\n" +
+	"\voperationId\x18\x04 \x01(\tR\foperation_id\x12#\n" +
+	"\ffencingToken\x18\x05 \x01(\x04R\rfencing_token\"\x90\x01\n" +
 	"\x16UpdateSoftwareResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12!\n" +
 	"\voperationId\x18\x02 \x01(\tR\foperation_id\x12!\n" +

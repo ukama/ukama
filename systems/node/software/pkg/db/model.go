@@ -84,6 +84,7 @@ type ManagedUpdate struct {
 	NodeId      string    `gorm:"index;not null"`
 	ActiveNode  *string   `gorm:"uniqueIndex"`
 	SoftwareId  uuid.UUID `gorm:"type:uuid;index;not null"`
+	LockId      string
 	Name        string
 	Tag         string
 	Digest      string

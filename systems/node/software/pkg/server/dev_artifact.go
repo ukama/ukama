@@ -47,9 +47,9 @@ func (s *SoftwareServer) artifactDigest(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Hub returned %s", resp.Status)
+		return "", fmt.Errorf("hub returned %s", resp.Status)
 	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(resp.Body, limit+1))
