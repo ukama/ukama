@@ -54,6 +54,7 @@ message Operation {
     google.protobuf.Timestamp createdAt = 13;
     string groupId = 14;
     Window window = 15;
+    string scopeKey = 16;
 }
 
 message StartOperationRequest {
@@ -67,6 +68,7 @@ message StartOperationRequest {
     repeated string resourceKeys = 7;
     repeated string mustBeFree = 8;
     Window window = 9;
+    string scopeKey = 10;
 }
 
 message StartOperationResponse {

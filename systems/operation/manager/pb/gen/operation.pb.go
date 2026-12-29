@@ -157,6 +157,7 @@ type Operation struct {
 	CreatedAt      *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=createdAt,proto3" json:"createdAt,omitempty"`
 	GroupId        string                 `protobuf:"bytes,14,opt,name=groupId,proto3" json:"groupId,omitempty"`
 	Window         *Window                `protobuf:"bytes,15,opt,name=window,proto3" json:"window,omitempty"`
+	ScopeKey       string                 `protobuf:"bytes,16,opt,name=scopeKey,proto3" json:"scopeKey,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -296,6 +297,13 @@ func (x *Operation) GetWindow() *Window {
 	return nil
 }
 
+func (x *Operation) GetScopeKey() string {
+	if x != nil {
+		return x.ScopeKey
+	}
+	return ""
+}
+
 type StartOperationRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Type           string                 `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
@@ -306,6 +314,7 @@ type StartOperationRequest struct {
 	ResourceKeys   []string               `protobuf:"bytes,7,rep,name=resourceKeys,proto3" json:"resourceKeys,omitempty"`
 	MustBeFree     []string               `protobuf:"bytes,8,rep,name=mustBeFree,proto3" json:"mustBeFree,omitempty"`
 	Window         *Window                `protobuf:"bytes,9,opt,name=window,proto3" json:"window,omitempty"`
+	ScopeKey       string                 `protobuf:"bytes,10,opt,name=scopeKey,proto3" json:"scopeKey,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -394,6 +403,13 @@ func (x *StartOperationRequest) GetWindow() *Window {
 		return x.Window
 	}
 	return nil
+}
+
+func (x *StartOperationRequest) GetScopeKey() string {
+	if x != nil {
+		return x.ScopeKey
+	}
+	return ""
 }
 
 type StartOperationResponse struct {
@@ -1143,7 +1159,7 @@ const file_operation_proto_rawDesc = "" +
 	"\x0foperation.proto\x12\x1aukama.operation.manager.v1\x1a\x0fvalidator.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"t\n" +
 	"\x06Window\x126\n" +
 	"\bstartsAt\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\bstartsAt\x122\n" +
-	"\x06endsAt\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x06endsAt\"\xfc\x04\n" +
+	"\x06endsAt\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x06endsAt\"\x98\x05\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x16\n" +
@@ -1162,7 +1178,8 @@ const file_operation_proto_rawDesc = "" +
 	"terminalAt\x128\n" +
 	"\tcreatedAt\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x18\n" +
 	"\agroupId\x18\x0e \x01(\tR\agroupId\x12:\n" +
-	"\x06window\x18\x0f \x01(\v2\".ukama.operation.manager.v1.WindowR\x06window\"\xdc\x02\n" +
+	"\x06window\x18\x0f \x01(\v2\".ukama.operation.manager.v1.WindowR\x06window\x12\x1a\n" +
+	"\bscopeKey\x18\x10 \x01(\tR\bscopeKey\"\xf8\x02\n" +
 	"\x15StartOperationRequest\x12\x1a\n" +
 	"\x04type\x18\x01 \x01(\tB\x06\xe2\xdf\x1f\x02X\x01R\x04type\x12\x1e\n" +
 	"\x06system\x18\x02 \x01(\tB\x06\xe2\xdf\x1f\x02X\x01R\x06system\x12(\n" +
@@ -1173,7 +1190,9 @@ const file_operation_proto_rawDesc = "" +
 	"\n" +
 	"mustBeFree\x18\b \x03(\tR\n" +
 	"mustBeFree\x12:\n" +
-	"\x06window\x18\t \x01(\v2\".ukama.operation.manager.v1.WindowR\x06windowJ\x04\b\x03\x10\x04R\vresourceKey\"\x8c\x01\n" +
+	"\x06window\x18\t \x01(\v2\".ukama.operation.manager.v1.WindowR\x06window\x12\x1a\n" +
+	"\bscopeKey\x18\n" +
+	" \x01(\tR\bscopeKeyJ\x04\b\x03\x10\x04R\vresourceKey\"\x8c\x01\n" +
 	"\x16StartOperationResponse\x12E\n" +
 	"\n" +
 	"operations\x18\x03 \x03(\v2%.ukama.operation.manager.v1.OperationR\n" +

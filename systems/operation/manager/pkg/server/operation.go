@@ -56,6 +56,9 @@ const (
 	maxWindow           = 25 * time.Hour
 	windowOpenTolerance = time.Minute
 
+	networkScopePrefix = "network:"
+	siteScopePrefix    = "site:"
+
 	operationManagerSweeperActor = "operation-manager-sweeper"
 	operationMonitorActor        = "operation-monitor"
 	operationMonitorSweeperActor = "operation-monitor-sweeper"
@@ -75,6 +78,23 @@ func validateResourceKey(key string) error {
 	return nil
 }
 
+func validateScopeKey(key string) error {
+	if key == "" {
+		return nil
+	}
+	if err := validateResourceKey(key); err != nil {
+		return status.Errorf(codes.InvalidArgument, "scopeKey: %s",
+			status.Convert(err).Message())
+	}
+	for _, prefix := range []string{networkScopePrefix, siteScopePrefix} {
+		if id, ok := strings.CutPrefix(key, prefix); ok && id != "" {
+			return nil
+		}
+	}
+	return status.Errorf(codes.InvalidArgument,
+		"scopeKey must be %s<id> or %s<id>", networkScopePrefix, siteScopePrefix)
+}
+
 func (s *OperationServer) StartOperation(ctx context.Context,
 	req *pb.StartOperationRequest) (*pb.StartOperationResponse, error) {
 	targets, err := validateResourceKeys("resourceKeys", req.ResourceKeys)
@@ -90,6 +110,9 @@ func (s *OperationServer) StartOperation(ctx context.Context,
 		return nil, err
 	}
 	if err := requireText("requestedBy", req.RequestedBy); err != nil {
+		return nil, err
+	}
+	if err := validateScopeKey(req.ScopeKey); err != nil {
 		return nil, err
 	}
 
@@ -222,6 +245,7 @@ func newGroup(req *pb.StartOperationRequest, targets []string,
 			Status:         db.OperationPending,
 			RequestedBy:    req.RequestedBy,
 			ResourceKey:    key,
+			ScopeKey:       req.ScopeKey,
 			LeaseExpiresAt: expires,
 			WindowStartsAt: windowStartsAt,
 		})
@@ -255,6 +279,10 @@ func (s *OperationServer) replay(ctx context.Context, req *pb.StartOperationRequ
 		return nil, status.Errorf(codes.InvalidArgument,
 			"idempotency key %q belongs to %s %s operation on %s",
 			req.IdempotencyKey, ops[0].System, ops[0].Type, strings.Join(keys, ","))
+	}
+	if ops[0].ScopeKey != req.ScopeKey {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"idempotency key %q was used with a different scope", req.IdempotencyKey)
 	}
 	if !sameWindow(ops[0], win) {
 		return nil, status.Errorf(codes.InvalidArgument,
@@ -517,6 +545,7 @@ func toPb(o *db.Operation) *pb.Operation {
 		FencingToken:   o.FencingToken,
 		RequestedBy:    o.RequestedBy,
 		ResourceKey:    o.ResourceKey,
+		ScopeKey:       o.ScopeKey,
 		LeaseExpiresAt: timestamppb.New(o.LeaseExpiresAt),
 		Error:          o.Error,
 		CreatedAt:      timestamppb.New(o.CreatedAt),
