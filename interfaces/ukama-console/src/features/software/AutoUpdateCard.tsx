@@ -16,16 +16,107 @@ import KV from '@/components/KV';
 import SectionCard from '@/components/SectionCard';
 import { heldQuery } from '@/lib/heldQuery';
 
-import AutoUpdateDialog from './AutoUpdateDialog';
+import AutoUpdateDialog, {
+  type AutoUpdateDialogWindow,
+} from './AutoUpdateDialog';
 import { formatDays, windowTiming } from './updateWindow';
+
+type CardState = 'loading' | 'failed' | 'empty' | 'ready';
+
+const NOTE_STYLE = {
+  fontSize: 13.5,
+  color: 'var(--uk-ink-2)',
+  margin: 0,
+} as const;
+
+const nextWindowLabel = (updateWindow: AutoUpdateDialogWindow): string => {
+  const timing = windowTiming(updateWindow);
+  if (!timing) return '—';
+  return timing.openNow ? `${timing.nextLabel} · open now` : timing.nextLabel;
+};
+
+function WindowDetails({
+  updateWindow,
+}: Readonly<{ updateWindow: AutoUpdateDialogWindow }>) {
+  const on = updateWindow.enabled;
+  return (
+    <>
+      <KV
+        k="Status"
+        v={on ? 'On' : 'Off'}
+        vColor={on ? 'var(--uk-success)' : 'var(--uk-ink-3)'}
+      />
+      <KV k="Days" v={formatDays(updateWindow.days)} />
+      <KV
+        k="Window"
+        v={`${updateWindow.startTime} to ${updateWindow.endTime} (${updateWindow.timezone})`}
+      />
+      {on && <KV k="Next window" v={nextWindowLabel(updateWindow)} />}
+    </>
+  );
+}
+
+function CardBody({
+  state,
+  updateWindow,
+}: Readonly<{
+  state: CardState;
+  updateWindow: AutoUpdateDialogWindow | null;
+}>) {
+  if (state === 'loading') {
+    return <Skeleton variant="rounded" height={64} />;
+  }
+  if (state === 'failed') {
+    return (
+      <p style={NOTE_STYLE}>Couldn&apos;t load the auto-update settings.</p>
+    );
+  }
+  if (!updateWindow) {
+    return (
+      <p style={NOTE_STYLE}>
+        Auto-update is off. Pick the days and hours when nodes in this network
+        may update on their own.
+      </p>
+    );
+  }
+  return <WindowDetails updateWindow={updateWindow} />;
+}
+
+function CardAction({
+  state,
+  onRetry,
+  onEdit,
+}: Readonly<{
+  state: CardState;
+  onRetry: () => void;
+  onEdit: () => void;
+}>) {
+  if (state === 'loading') return null;
+  if (state === 'failed') {
+    return (
+      <Button size="small" onClick={onRetry}>
+        Try again
+      </Button>
+    );
+  }
+  return (
+    <Button
+      size="small"
+      variant={state === 'ready' ? 'outlined' : 'contained'}
+      onClick={onEdit}
+    >
+      {state === 'ready' ? 'Edit' : 'Set up auto-update'}
+    </Button>
+  );
+}
 
 export default function AutoUpdateCard({
   networkId,
   pending = false,
-}: {
+}: Readonly<{
   networkId: string;
   pending?: boolean;
-}) {
+}>) {
   const [editing, setEditing] = useState(false);
   const result = useUpdateWindowQuery({
     variables: { networkId },
@@ -34,76 +125,27 @@ export default function AutoUpdateCard({
   });
   const { data, loading } = heldQuery(result, pending);
   const updateWindow = data?.getUpdateWindow ?? null;
-  const failed = !data && Boolean(result.error);
-  const on = Boolean(updateWindow?.enabled);
-  const timing = updateWindow && on ? windowTiming(updateWindow) : null;
 
-  let body: React.ReactNode;
+  let state: CardState = updateWindow ? 'ready' : 'empty';
   if (loading) {
-    body = <Skeleton variant="rounded" height={64} />;
-  } else if (failed) {
-    body = (
-      <p style={{ fontSize: 13.5, color: 'var(--uk-ink-2)', margin: 0 }}>
-        Couldn&apos;t load the auto-update settings.
-      </p>
-    );
-  } else if (!updateWindow) {
-    body = (
-      <p style={{ fontSize: 13.5, color: 'var(--uk-ink-2)', margin: 0 }}>
-        Auto-update is off. Pick the days and hours when nodes in this network
-        may update on their own.
-      </p>
-    );
-  } else {
-    body = (
-      <>
-        <KV
-          k="Status"
-          v={on ? 'On' : 'Off'}
-          vColor={on ? 'var(--uk-success)' : 'var(--uk-ink-3)'}
-        />
-        <KV k="Days" v={formatDays(updateWindow.days)} />
-        <KV
-          k="Window"
-          v={`${updateWindow.startTime} to ${updateWindow.endTime} (${updateWindow.timezone})`}
-        />
-        {on && (
-          <KV
-            k="Next window"
-            v={
-              timing
-                ? `${timing.nextLabel}${timing.openNow ? ' · open now' : ''}`
-                : '—'
-            }
-          />
-        )}
-      </>
-    );
-  }
-
-  let action: React.ReactNode = null;
-  if (failed) {
-    action = (
-      <Button size="small" onClick={() => void result.refetch()}>
-        Try again
-      </Button>
-    );
-  } else if (!loading) {
-    action = (
-      <Button
-        size="small"
-        variant={updateWindow ? 'outlined' : 'contained'}
-        onClick={() => setEditing(true)}
-      >
-        {updateWindow ? 'Edit' : 'Set up auto-update'}
-      </Button>
-    );
+    state = 'loading';
+  } else if (!data && result.error) {
+    state = 'failed';
   }
 
   return (
     <>
-      <SectionCard title="Auto-update" right={action}>
-        {body}
+      <SectionCard
+        title="Auto-update"
+        right={
+          <CardAction
+            state={state}
+            onRetry={() => void result.refetch()}
+            onEdit={() => setEditing(true)}
+          />
+        }
+      >
+        <CardBody state={state} updateWindow={updateWindow} />
       </SectionCard>
       {editing && (
         <AutoUpdateDialog

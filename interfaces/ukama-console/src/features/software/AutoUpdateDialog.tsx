@@ -45,13 +45,21 @@ const schema = z
     endTime: z.string().regex(CLOCK_TIME, 'Enter an end time'),
     timezone: z.string().min(1, 'Pick a timezone'),
   })
-  .refine(
-    (v) =>
-      !isClockTime(v.startTime) ||
-      !isClockTime(v.endTime) ||
-      isEndAfterStart(v.startTime, v.endTime),
-    { path: ['endTime'], message: 'End time must be after the start time' },
-  );
+  .superRefine((v, ctx) => {
+    if (!isClockTime(v.startTime) || !isClockTime(v.endTime)) return;
+    // A window that is being turned off keeps whatever hours it already has.
+    const ok = v.enabled
+      ? isEndAfterStart(v.startTime, v.endTime)
+      : v.startTime !== v.endTime;
+    if (ok) return;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['endTime'],
+      message: v.enabled
+        ? 'End time must be after the start time'
+        : 'End time must differ from the start time',
+    });
+  });
 
 type FormValues = z.infer<typeof schema>;
 
@@ -81,11 +89,11 @@ export default function AutoUpdateDialog({
   networkId,
   current,
   onClose,
-}: {
+}: Readonly<{
   networkId: string;
   current: AutoUpdateDialogWindow | null;
   onClose: () => void;
-}) {
+}>) {
   const toast = useToast();
   const [submitError, setSubmitError] = useState<string | null>(null);
 

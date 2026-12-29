@@ -27,10 +27,10 @@ import { formatRunTime, runStatusMeta } from './updateWindow';
 export default function LastRunPanel({
   networkId,
   pending = false,
-}: {
+}: Readonly<{
   networkId: string;
   pending?: boolean;
-}) {
+}>) {
   const result = useLatestUpdateRunQuery({
     variables: { networkId },
     skip: !networkId,

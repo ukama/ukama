@@ -50,7 +50,10 @@ export const timezoneOptions = (current?: string): string[] => {
   const rest = [...(current ? [current] : []), ...supported].filter(
     (tz) => tz !== 'UTC',
   );
-  return ['UTC', ...Array.from(new Set(rest)).sort()];
+  return [
+    'UTC',
+    ...Array.from(new Set(rest)).sort((a, b) => a.localeCompare(b)),
+  ];
 };
 
 export interface WindowSchedule {
