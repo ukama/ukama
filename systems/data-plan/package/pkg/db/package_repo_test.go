@@ -11,15 +11,16 @@ package db
 import (
 	"errors"
 	"log"
+	"regexp"
 	"testing"
 	"time"
-
-	"github.com/ukama/ukama/systems/common/ukama"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+
+	"github.com/ukama/ukama/systems/common/ukama"
 
 	uuid "github.com/ukama/ukama/systems/common/uuid"
 )
@@ -44,12 +45,14 @@ func (u UkamaDbMock) InitDB() error {
 	return nil
 }
 
-func (u UkamaDbMock) ExecuteInTransaction(dbOperation func(tx *gorm.DB) *gorm.DB, nestedFuncs ...func() error) error {
+func (u UkamaDbMock) ExecuteInTransaction(dbOperation func(tx *gorm.DB) *gorm.DB,
+	nestedFuncs ...func() error) error {
 	log.Fatal("implement me")
 	return nil
 }
 
-func (u UkamaDbMock) ExecuteInTransaction2(dbOperation func(tx *gorm.DB) *gorm.DB, nestedFuncs ...func(tx *gorm.DB) error) (err error) {
+func (u UkamaDbMock) ExecuteInTransaction2(dbOperation func(tx *gorm.DB) *gorm.DB,
+	nestedFuncs ...func(tx *gorm.DB) error) (err error) {
 	log.Fatal("implement me")
 	return nil
 }
@@ -202,14 +205,16 @@ func expectPackageRateQuery(mock sqlmock.Sqlmock, packID uuid.UUID, rate *Packag
 		WillReturnRows(rows)
 }
 
-func expectPackageDetailsQuery(mock sqlmock.Sqlmock, packID uuid.UUID, details *PackageDetails) {
+func expectPackageDetailsQuery(mock sqlmock.Sqlmock, packID uuid.UUID,
+	details *PackageDetails) {
 	rows := createPackageDetailsRows(packID, details)
 	mock.ExpectQuery(`^SELECT.*package_details.*`).
 		WithArgs(packID).
 		WillReturnRows(rows)
 }
 
-func expectPackageMarkupQuery(mock sqlmock.Sqlmock, packID uuid.UUID, markup *PackageMarkup) {
+func expectPackageMarkupQuery(mock sqlmock.Sqlmock, packID uuid.UUID,
+	markup *PackageMarkup) {
 	rows := createPackageMarkupRows(packID, markup)
 	mock.ExpectQuery(`^SELECT.*package_markups.*`).
 		WithArgs(packID).
@@ -229,7 +234,7 @@ func Test_Package_Get(t *testing.T) {
 		expectPackageRateQuery(setup.Mock, packID, rate)
 
 		// Act
-		result, err := setup.Repo.Get(packID)
+		result, err := setup.Repo.Get(packID, false)
 
 		// Assert
 		assert.NoError(t, err)
@@ -316,14 +321,16 @@ func Test_Package_GetAll(t *testing.T) {
 			AddRow(packID1, ownerID1, pack1.Name, pack1.SimType, pack1.Active,
 				pack1.Duration, pack1.SmsVolume, pack1.DataVolume, pack1.VoiceVolume,
 				pack1.Type, pack1.DataUnits, pack1.VoiceUnits, pack1.MessageUnits,
-				pack1.Flatrate, pack1.Currency, pack1.From, pack1.To, pack1.Country, pack1.Provider).
+				pack1.Flatrate, pack1.Currency, pack1.From, pack1.To, pack1.Country,
+				pack1.Provider).
 			AddRow(packID2, ownerID2, pack2.Name, pack2.SimType, pack2.Active,
 				pack2.Duration, pack2.SmsVolume, pack2.DataVolume, pack2.VoiceVolume,
 				pack2.Type, pack2.DataUnits, pack2.VoiceUnits, pack2.MessageUnits,
-				pack2.Flatrate, pack2.Currency, pack2.From, pack2.To, pack2.Country, pack2.Provider)
+				pack2.Flatrate, pack2.Currency, pack2.From, pack2.To, pack2.Country,
+				pack2.Provider)
 
-		rrows := sqlmock.NewRows([]string{"package_id", "amount", "sms_mo", "sms_mt", "data"}).
-			AddRow(packID1, rate1.Amount, rate1.SmsMo, rate1.SmsMt, rate1.Data).
+		rrows := sqlmock.NewRows([]string{"package_id", "amount", "sms_mo", "sms_mt",
+			"data"}).AddRow(packID1, rate1.Amount, rate1.SmsMo, rate1.SmsMt, rate1.Data).
 			AddRow(packID2, rate2.Amount, rate2.SmsMo, rate2.SmsMt, rate2.Data)
 
 		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
@@ -365,7 +372,8 @@ func Test_Package_GetAll(t *testing.T) {
 		setup := setupTestDB(t)
 
 		// Mock database error
-		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).WillReturnError(errors.New("connection timeout"))
+		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
+			WillReturnError(errors.New("connection timeout"))
 
 		packages, err := setup.Repo.GetAll()
 		assert.Error(t, err)
@@ -413,7 +421,8 @@ func Test_Package_GetAll(t *testing.T) {
 		pack.OwnerId = ownerID
 
 		rows := createPackageRows(pack)
-		emptyRateRows := sqlmock.NewRows([]string{"package_id", "amount", "sms_mo", "sms_mt", "data"})
+		emptyRateRows := sqlmock.NewRows([]string{"package_id", "amount", "sms_mo",
+			"sms_mt", "data"})
 
 		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
 			WithArgs().
@@ -438,14 +447,64 @@ func Test_Package_GetAll(t *testing.T) {
 	})
 }
 
+func Test_Package_Get_IncludeDeleted(t *testing.T) {
+	tests := []struct {
+		name           string
+		includeDeleted bool
+		packageSql     string
+		rateSql        string
+	}{
+		{
+			name:           "ScopedExcludesDeleted",
+			includeDeleted: false,
+			packageSql: `SELECT * FROM "packages" WHERE uuid = $1 AND ` +
+				`"packages"."deleted_at" IS NULL ORDER BY "packages"."id" LIMIT $2`,
+			rateSql: `SELECT * FROM "package_rates" WHERE ` +
+				`"package_rates"."package_id" = $1 AND ` +
+				`"package_rates"."deleted_at" IS NULL`,
+		},
+		{
+			name:           "IncludeDeletedReadsDeleted",
+			includeDeleted: true,
+			packageSql: `SELECT * FROM "packages" WHERE uuid = $1 ORDER BY ` +
+				`"packages"."id" LIMIT $2`,
+			rateSql: `SELECT * FROM "package_rates" WHERE ` +
+				`"package_rates"."package_id" = $1`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setup := setupTestDB(t)
+			packID, _ := uuid.FromString(TestPackageUUID)
+
+			setup.Mock.ExpectQuery("^"+regexp.QuoteMeta(tc.packageSql)+"$").
+				WithArgs(packID, sqlmock.AnyArg()).
+				WillReturnRows(createPackageRows(createTestPackage(packID,
+					TestPackageName)))
+			setup.Mock.ExpectQuery("^" + regexp.QuoteMeta(tc.rateSql) + "$").
+				WithArgs(packID).
+				WillReturnRows(createPackageRateRows(packID,
+					createTestPackageRate(packID)))
+
+			result, err := setup.Repo.Get(packID, tc.includeDeleted)
+
+			assert.NoError(t, err)
+			assert.NotNil(t, result)
+			assert.NoError(t, setup.Mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func Test_Package_Get_Error(t *testing.T) {
 	t.Run("Get_NotFound", func(t *testing.T) {
 		setup := setupTestDB(t)
 		packID := uuid.NewV4()
 
-		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).WillReturnError(gorm.ErrRecordNotFound)
+		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
+			WillReturnError(gorm.ErrRecordNotFound)
 
-		package_, err := setup.Repo.Get(packID)
+		package_, err := setup.Repo.Get(packID, false)
 		assert.Error(t, err)
 		assert.Nil(t, package_)
 		assert.Equal(t, gorm.ErrRecordNotFound, err)
@@ -455,9 +514,10 @@ func Test_Package_Get_Error(t *testing.T) {
 		setup := setupTestDB(t)
 		packID := uuid.NewV4()
 
-		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).WillReturnError(errors.New("database error"))
+		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
+			WillReturnError(errors.New("database error"))
 
-		package_, err := setup.Repo.Get(packID)
+		package_, err := setup.Repo.Get(packID, false)
 		assert.Error(t, err)
 		assert.Nil(t, package_)
 		assert.Contains(t, err.Error(), "database error")
@@ -469,7 +529,8 @@ func Test_Package_GetDetails_Error(t *testing.T) {
 		setup := setupTestDB(t)
 		packID := uuid.NewV4()
 
-		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).WillReturnError(gorm.ErrRecordNotFound)
+		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
+			WillReturnError(gorm.ErrRecordNotFound)
 
 		package_, err := setup.Repo.GetDetails(packID)
 		assert.Error(t, err)
@@ -481,7 +542,8 @@ func Test_Package_GetDetails_Error(t *testing.T) {
 		setup := setupTestDB(t)
 		packID := uuid.NewV4()
 
-		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).WillReturnError(errors.New("database error"))
+		setup.Mock.ExpectQuery(`^SELECT.*packages.*`).
+			WillReturnError(errors.New("database error"))
 
 		package_, err := setup.Repo.GetDetails(packID)
 		assert.Error(t, err)
@@ -508,8 +570,10 @@ func Test_Package_Add(t *testing.T) {
 		}
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -538,7 +602,8 @@ func Test_Package_Add(t *testing.T) {
 		packageRate := &PackageRate{PackageID: packID, Amount: TestAmount}
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnError(errors.New("package creation error"))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnError(errors.New("package creation error"))
 		setup.Mock.ExpectRollback()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -554,8 +619,10 @@ func Test_Package_Add(t *testing.T) {
 		packageRate := &PackageRate{PackageID: packID, Amount: TestAmount}
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnError(errors.New("package rate creation error"))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnError(errors.New("package rate creation error"))
 		setup.Mock.ExpectRollback()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -571,8 +638,10 @@ func Test_Package_Add(t *testing.T) {
 		packageRate := &PackageRate{PackageID: packID, Amount: TestAmount}
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 		setup.Mock.ExpectCommit().WillReturnError(errors.New("commit error"))
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -591,8 +660,10 @@ func Test_Package_Add(t *testing.T) {
 		packageRate := createTestPackageRate(packID)
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -614,8 +685,10 @@ func Test_Package_Add(t *testing.T) {
 		}
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -639,8 +712,10 @@ func Test_Package_Add(t *testing.T) {
 		packageRate.Data = 0
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -660,8 +735,10 @@ func Test_Package_Add(t *testing.T) {
 		packageRate.Data = -0.05
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "packages"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		setup.Mock.ExpectQuery(`^INSERT INTO "package_rates"`).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Add(package_, packageRate)
@@ -742,10 +819,14 @@ func Test_Package_Delete(t *testing.T) {
 		packID := uuid.NewV4()
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectExec(`^UPDATE "package_rates" SET "deleted_at"`).WillReturnResult(sqlmock.NewResult(1, 1))
-		setup.Mock.ExpectExec(`^UPDATE "package_details" SET "deleted_at"`).WillReturnResult(sqlmock.NewResult(1, 1))
-		setup.Mock.ExpectExec(`^UPDATE "package_markups" SET "deleted_at"`).WillReturnResult(sqlmock.NewResult(1, 1))
-		setup.Mock.ExpectExec(`^UPDATE "packages" SET "deleted_at"`).WillReturnResult(sqlmock.NewResult(1, 1))
+		setup.Mock.ExpectExec(`^UPDATE "package_rates" SET "deleted_at"`).
+			WillReturnResult(sqlmock.NewResult(1, 1))
+		setup.Mock.ExpectExec(`^UPDATE "package_details" SET "deleted_at"`).
+			WillReturnResult(sqlmock.NewResult(1, 1))
+		setup.Mock.ExpectExec(`^UPDATE "package_markups" SET "deleted_at"`).
+			WillReturnResult(sqlmock.NewResult(1, 1))
+		setup.Mock.ExpectExec(`^UPDATE "packages" SET "deleted_at"`).
+			WillReturnResult(sqlmock.NewResult(1, 1))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Delete(packID)
@@ -757,7 +838,8 @@ func Test_Package_Delete(t *testing.T) {
 		packID := uuid.NewV4()
 
 		setup.Mock.ExpectBegin()
-		setup.Mock.ExpectExec(`^UPDATE "package_rates" SET "deleted_at"`).WillReturnError(errors.New("delete failed"))
+		setup.Mock.ExpectExec(`^UPDATE "package_rates" SET "deleted_at"`).
+			WillReturnError(errors.New("delete failed"))
 		setup.Mock.ExpectRollback()
 
 		err := setup.Repo.Delete(packID)
@@ -774,7 +856,8 @@ func Test_Package_Update(t *testing.T) {
 		setup.Mock.ExpectBegin()
 		setup.Mock.ExpectQuery(`^UPDATE "packages" SET.*WHERE.*uuid.*RETURNING`).
 			WithArgs("Updated Name", sqlmock.AnyArg(), packID).
-			WillReturnRows(sqlmock.NewRows([]string{"uuid", "name"}).AddRow(packID, "Updated Name"))
+			WillReturnRows(sqlmock.NewRows([]string{"uuid", "name"}).
+				AddRow(packID, "Updated Name"))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Update(packID, map[string]interface{}{"name": "Updated Name"})
@@ -832,7 +915,8 @@ func Test_Package_Update(t *testing.T) {
 		setup.Mock.ExpectBegin()
 		setup.Mock.ExpectQuery(`^UPDATE "packages" SET.*WHERE.*uuid.*RETURNING`).
 			WithArgs("Updated Name", sqlmock.AnyArg(), packID).
-			WillReturnRows(sqlmock.NewRows([]string{"uuid", "name"}).AddRow(packID, "Updated Name"))
+			WillReturnRows(sqlmock.NewRows([]string{"uuid", "name"}).
+				AddRow(packID, "Updated Name"))
 		setup.Mock.ExpectCommit().WillReturnError(errors.New("commit error"))
 
 		err := setup.Repo.Update(packID, map[string]interface{}{"name": "Updated Name"})
@@ -847,7 +931,8 @@ func Test_Package_Update(t *testing.T) {
 		setup.Mock.ExpectBegin()
 		setup.Mock.ExpectQuery(`^UPDATE "packages" SET.*WHERE.*uuid.*RETURNING`).
 			WithArgs(true, 60, "Premium Plan", sqlmock.AnyArg(), packID).
-			WillReturnRows(sqlmock.NewRows([]string{"uuid", "name", "active", "duration"}).AddRow(packID, "Premium Plan", true, 60))
+			WillReturnRows(sqlmock.NewRows([]string{"uuid", "name", "active",
+				"duration"}).AddRow(packID, "Premium Plan", true, 60))
 		setup.Mock.ExpectCommit()
 
 		err := setup.Repo.Update(packID, map[string]interface{}{

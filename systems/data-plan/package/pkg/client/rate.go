@@ -44,9 +44,11 @@ func (rt *rateClientProvider) GetClient() (pb.RateServiceClient, error) {
 
 		log.Infoln("Connecting to Rate service ", rt.rateHost)
 
-		conn, err := grpc.NewClient(rt.rateHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(rt.rateHost,
+			grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
-			log.Errorf("Failed to connect to Rate service %s. Error: %v", rt.rateHost, err)
+			log.Errorf("Failed to connect to Rate service %s. Error: %v", rt.rateHost,
+				err)
 
 			return nil, fmt.Errorf("failed to connect to remote Rate service: %w", err)
 		}

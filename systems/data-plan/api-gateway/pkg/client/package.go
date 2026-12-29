@@ -27,7 +27,8 @@ type PackageClient struct {
 }
 
 func NewPackageClient(packageHost string, timeout time.Duration) *PackageClient {
-	packageConn, err := grpc.NewClient(packageHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	packageConn, err := grpc.NewClient(packageHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Fatalf("Failed to connect to Package Service: %v", err)
 	}
@@ -58,7 +59,8 @@ func (p *PackageClient) Close() {
 	}
 }
 
-func (p *PackageClient) AddPackage(req *pb.AddPackageRequest) (*pb.AddPackageResponse, error) {
+func (p *PackageClient) AddPackage(
+	req *pb.AddPackageRequest) (*pb.AddPackageResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 
@@ -72,18 +74,21 @@ func (p *PackageClient) DeletePackage(id string) (*pb.DeletePackageResponse, err
 	return p.packageClient.Delete(ctx, &pb.DeletePackageRequest{Uuid: id})
 }
 
-func (p *PackageClient) UpdatePackage(req *pb.UpdatePackageRequest) (*pb.UpdatePackageResponse, error) {
+func (p *PackageClient) UpdatePackage(
+	req *pb.UpdatePackageRequest) (*pb.UpdatePackageResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 
 	return p.packageClient.Update(ctx, req)
 }
 
-func (p *PackageClient) GetPackage(id string) (*pb.GetPackageResponse, error) {
+func (p *PackageClient) GetPackage(id string,
+	includeDeleted bool) (*pb.GetPackageResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 
-	return p.packageClient.Get(ctx, &pb.GetPackageRequest{Uuid: id})
+	return p.packageClient.Get(ctx, &pb.GetPackageRequest{Uuid: id,
+		IncludeDeleted: includeDeleted})
 }
 
 func (p *PackageClient) GetPackageDetails(id string) (*pb.GetPackageResponse, error) {
@@ -100,7 +105,8 @@ func (p *PackageClient) GetPackages() (*pb.GetAllResponse, error) {
 	return p.packageClient.GetAll(ctx, &pb.GetAllRequest{})
 }
 
-func (p *PackageClient) IsPackageNameAvailable(name string) (*pb.IsNameAvailableResponse, error) {
+func (p *PackageClient) IsPackageNameAvailable(
+	name string) (*pb.IsNameAvailableResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 

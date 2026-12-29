@@ -28,7 +28,8 @@ type BaseRateClient struct {
 
 func NewBaseRateClient(baserateHost string, timeout time.Duration) *BaseRateClient {
 
-	conn, err := grpc.NewClient(baserateHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(baserateHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		log.Fatalf("Failed to connect to BaseRate Service: %v", err)
 	}
@@ -59,42 +60,48 @@ func (b *BaseRateClient) Close() {
 	}
 }
 
-func (b *BaseRateClient) GetBaseRatesById(req *pb.GetBaseRatesByIdRequest) (*pb.GetBaseRatesByIdResponse, error) {
+func (b *BaseRateClient) GetBaseRatesById(
+	req *pb.GetBaseRatesByIdRequest) (*pb.GetBaseRatesByIdResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
 
 	return b.client.GetBaseRatesById(ctx, req)
 }
 
-func (b *BaseRateClient) GetBaseRates(req *pb.GetBaseRatesRequest) (*pb.GetBaseRatesResponse, error) {
+func (b *BaseRateClient) GetBaseRates(
+	req *pb.GetBaseRatesRequest) (*pb.GetBaseRatesResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
 
 	return b.client.GetBaseRates(ctx, req)
 }
 
-func (b *BaseRateClient) GetBaseRatesHistoryByCountry(req *pb.GetBaseRatesByCountryRequest) (*pb.GetBaseRatesResponse, error) {
+func (b *BaseRateClient) GetBaseRatesHistoryByCountry(
+	req *pb.GetBaseRatesByCountryRequest) (*pb.GetBaseRatesResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
 
 	return b.client.GetBaseRatesHistoryByCountry(ctx, req)
 }
 
-func (b *BaseRateClient) GetBaseRatesForPeriod(req *pb.GetBaseRatesByPeriodRequest) (*pb.GetBaseRatesResponse, error) {
+func (b *BaseRateClient) GetBaseRatesForPeriod(
+	req *pb.GetBaseRatesByPeriodRequest) (*pb.GetBaseRatesResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
 
 	return b.client.GetBaseRatesForPeriod(ctx, req)
 }
 
-func (b *BaseRateClient) GetBaseRatesForPackage(req *pb.GetBaseRatesByPeriodRequest) (*pb.GetBaseRatesResponse, error) {
+func (b *BaseRateClient) GetBaseRatesForPackage(
+	req *pb.GetBaseRatesByPeriodRequest) (*pb.GetBaseRatesResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
 
 	return b.client.GetBaseRatesForPackage(ctx, req)
 }
 
-func (b *BaseRateClient) UploadBaseRates(req *pb.UploadBaseRatesRequest) (*pb.UploadBaseRatesResponse, error) {
+func (b *BaseRateClient) UploadBaseRates(
+	req *pb.UploadBaseRatesRequest) (*pb.UploadBaseRatesResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
 

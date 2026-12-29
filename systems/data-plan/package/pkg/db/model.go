@@ -12,10 +12,9 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/ukama/ukama/systems/common/ukama"
-
 	"gorm.io/gorm"
 
+	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/common/uuid"
 )
 

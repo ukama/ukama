@@ -46,19 +46,23 @@ type PackageServer struct {
 	orgId string
 }
 
-func NewPackageServer(orgName string, packageRepo db.PackageRepo, rate client.RateClientProvider, msgBus mb.MsgBusServiceClient, orgId string) *PackageServer {
+func NewPackageServer(orgName string, packageRepo db.PackageRepo,
+	rate client.RateClientProvider, msgBus mb.MsgBusServiceClient,
+	orgId string) *PackageServer {
 	return &PackageServer{
-		orgName:        orgName,
-		packageRepo:    packageRepo,
-		msgbus:         msgBus,
-		rate:           rate,
-		baseRoutingKey: msgbus.NewRoutingKeyBuilder().SetCloudSource().SetSystem(pkg.SystemName).SetOrgName(orgName).SetService(pkg.ServiceName),
-		orgId:          orgId,
+		orgName:     orgName,
+		packageRepo: packageRepo,
+		msgbus:      msgBus,
+		rate:        rate,
+		baseRoutingKey: msgbus.NewRoutingKeyBuilder().SetCloudSource().
+			SetSystem(pkg.SystemName).SetOrgName(orgName).SetService(pkg.ServiceName),
+		orgId: orgId,
 	}
 
 }
 
-func (p *PackageServer) Get(ctx context.Context, req *pb.GetPackageRequest) (*pb.GetPackageResponse, error) {
+func (p *PackageServer) Get(ctx context.Context,
+	req *pb.GetPackageRequest) (*pb.GetPackageResponse, error) {
 	packageID, err := uuid.FromString(req.GetUuid())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument,
@@ -66,7 +70,7 @@ func (p *PackageServer) Get(ctx context.Context, req *pb.GetPackageRequest) (*pb
 	}
 
 	log.Infof("GetPackage : %v ", packageID)
-	_package, err := p.packageRepo.Get(packageID)
+	_package, err := p.packageRepo.Get(packageID, req.GetIncludeDeleted())
 
 	if err != nil {
 		log.Error("error getting a package" + err.Error())
@@ -79,7 +83,8 @@ func (p *PackageServer) Get(ctx context.Context, req *pb.GetPackageRequest) (*pb
 	return resp, nil
 }
 
-func (p *PackageServer) GetDetails(ctx context.Context, req *pb.GetPackageRequest) (*pb.GetPackageResponse, error) {
+func (p *PackageServer) GetDetails(ctx context.Context,
+	req *pb.GetPackageRequest) (*pb.GetPackageResponse, error) {
 	packageID, err := uuid.FromString(req.GetUuid())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument,
@@ -100,7 +105,8 @@ func (p *PackageServer) GetDetails(ctx context.Context, req *pb.GetPackageReques
 	return resp, nil
 }
 
-func (p *PackageServer) GetAll(ctx context.Context, req *pb.GetAllRequest) (*pb.GetAllResponse, error) {
+func (p *PackageServer) GetAll(ctx context.Context,
+	req *pb.GetAllRequest) (*pb.GetAllResponse, error) {
 	log.Infof("Get all packages")
 
 	packages, err := p.packageRepo.GetAll()
@@ -116,7 +122,8 @@ func (p *PackageServer) GetAll(ctx context.Context, req *pb.GetAllRequest) (*pb.
 	return packageList, nil
 }
 
-func (p *PackageServer) IsNameAvailable(ctx context.Context, req *pb.IsNameAvailableRequest) (*pb.IsNameAvailableResponse, error) {
+func (p *PackageServer) IsNameAvailable(ctx context.Context,
+	req *pb.IsNameAvailableRequest) (*pb.IsNameAvailableResponse, error) {
 	name := strings.TrimSpace(req.GetName())
 	if name == "" {
 		return nil, status.Error(codes.InvalidArgument, "package name must not be empty")
@@ -149,7 +156,8 @@ func (p *PackageServer) isNameAvailable(name string) (bool, error) {
 	return false, nil
 }
 
-func (p *PackageServer) Add(ctx context.Context, req *pb.AddPackageRequest) (*pb.AddPackageResponse, error) {
+func (p *PackageServer) Add(ctx context.Context,
+	req *pb.AddPackageRequest) (*pb.AddPackageResponse, error) {
 
 	log.Infof("Adding package %v", req)
 
@@ -274,9 +282,11 @@ func (p *PackageServer) Add(ctx context.Context, req *pb.AddPackageRequest) (*pb
 	}
 
 	if !strings.EqualFold(pkg.Country, rate.Rate.Country) {
-		log.Errorf("package country provided: %s & baserate country is not same: %s", pkg.Country, rate.Rate.Country)
+		log.Errorf("package country provided: %s & baserate country is not same: %s",
+			pkg.Country, rate.Rate.Country)
 		return nil, status.Errorf(codes.InvalidArgument,
-			"provided country %s is not same as baserate country  %s", pkg.Country, rate.Rate.Country)
+			"provided country %s is not same as baserate country  %s", pkg.Country,
+			rate.Rate.Country)
 	}
 
 	pkg.Provider = rate.Rate.Provider
@@ -347,14 +357,16 @@ func (p *PackageServer) Add(ctx context.Context, req *pb.AddPackageRequest) (*pb
 		}
 		err = p.msgbus.PublishRequest(route, evt)
 		if err != nil {
-			log.Errorf("Failed to publish message %+v with key %+v. Errors %s", evt, route, err.Error())
+			log.Errorf("Failed to publish message %+v with key %+v. Errors %s", evt,
+				route, err.Error())
 		}
 
 	}
 	return resp, nil
 }
 
-func (p *PackageServer) Delete(ctx context.Context, req *pb.DeletePackageRequest) (*pb.DeletePackageResponse, error) {
+func (p *PackageServer) Delete(ctx context.Context,
+	req *pb.DeletePackageRequest) (*pb.DeletePackageResponse, error) {
 	packageID, err := uuid.FromString(req.GetUuid())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument,
@@ -377,7 +389,8 @@ func (p *PackageServer) Delete(ctx context.Context, req *pb.DeletePackageRequest
 		route := p.baseRoutingKey.SetActionDelete().SetObject("package").MustBuild()
 		err = p.msgbus.PublishRequest(route, evt)
 		if err != nil {
-			log.Errorf("Failed to publish message %+v with key %+v. Errors %s", evt, route, err.Error())
+			log.Errorf("Failed to publish message %+v with key %+v. Errors %s", evt,
+				route, err.Error())
 		}
 	}
 
@@ -386,7 +399,8 @@ func (p *PackageServer) Delete(ctx context.Context, req *pb.DeletePackageRequest
 	}, nil
 }
 
-func (p *PackageServer) Update(ctx context.Context, req *pb.UpdatePackageRequest) (*pb.UpdatePackageResponse, error) {
+func (p *PackageServer) Update(ctx context.Context,
+	req *pb.UpdatePackageRequest) (*pb.UpdatePackageResponse, error) {
 	log.Infof("Update Package Uuid: %v, Name: %v,Active: %v",
 		req.Uuid, req.Name, req.Active)
 
@@ -429,7 +443,7 @@ func (p *PackageServer) Update(ctx context.Context, req *pb.UpdatePackageRequest
 		return nil, grpc.SqlErrorToGrpc(err, "package")
 	}
 
-	updatedPackage, err := p.packageRepo.Get(packageID)
+	updatedPackage, err := p.packageRepo.Get(packageID, false)
 	if err != nil {
 		log.Errorf("error while getting updated package: %v", err)
 		return nil, grpc.SqlErrorToGrpc(err, "package")
@@ -443,7 +457,8 @@ func (p *PackageServer) Update(ctx context.Context, req *pb.UpdatePackageRequest
 		}
 		err = p.msgbus.PublishRequest(route, evt)
 		if err != nil {
-			log.Errorf("Failed to publish message %+v with key %+v. Errors %s", evt, route, err.Error())
+			log.Errorf("Failed to publish message %+v with key %+v. Errors %s", evt,
+				route, err.Error())
 		}
 	}
 
@@ -516,7 +531,8 @@ func networkIdToString(id uuid.UUID) string {
 	return id.String()
 }
 
-func calculateRatePerUnit(pr *db.PackageRate, rate *bpb.Rate, mu ukama.MessageUnitType, du ukama.DataUnitType) {
+func calculateRatePerUnit(pr *db.PackageRate, rate *bpb.Rate, mu ukama.MessageUnitType,
+	du ukama.DataUnitType) {
 
 	pr.SmsMo = (float64)(ukama.ReturnMessageUnits(mu)) * rate.SmsMo
 	pr.SmsMt = (float64)(ukama.ReturnMessageUnits(mu)) * rate.SmsMt

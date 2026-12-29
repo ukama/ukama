@@ -19,9 +19,9 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+
 	"github.com/ukama/ukama/systems/common/rest"
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/data-plan/api-gateway/pkg/client"
@@ -143,7 +143,8 @@ func TestRouter_IsPackageNameAvailable(t *testing.T) {
 	arc := &cmocks.AuthClient{}
 
 	arc.On("AuthenticateUser", mock.Anything, mock.Anything).Return(nil)
-	p.On("IsNameAvailable", mock.Anything, &ppb.IsNameAvailableRequest{Name: "Monthly-Data"}).
+	p.On("IsNameAvailable", mock.Anything,
+		&ppb.IsNameAvailableRequest{Name: "Monthly-Data"}).
 		Return(&ppb.IsNameAvailableResponse{Name: "Monthly-Data", IsAvailable: true}, nil)
 
 	r := NewRouter(&Clients{
@@ -318,7 +319,9 @@ func TestRouter_SetUserMarkup(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	hreq, _ := http.NewRequest("POST", "/v1/markup/"+strconv.FormatFloat(req.Markup, 'f', 'g', 64)+"/users/"+ownerId, nil)
+	hreq, _ := http.NewRequest("POST",
+		"/v1/markup/"+strconv.FormatFloat(req.Markup, 'f', 'g', 64)+"/users/"+ownerId,
+		nil)
 
 	m := &rmocks.RateServiceClient{}
 	p := &pmocks.PackagesServiceClient{}
@@ -406,7 +409,8 @@ func TestRouter_SetDefaultMarkup(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	hreq, _ := http.NewRequest("POST", "/v1/markup/"+strconv.FormatFloat(req.Markup, 'f', 'g', 64)+"/default", nil)
+	hreq, _ := http.NewRequest("POST",
+		"/v1/markup/"+strconv.FormatFloat(req.Markup, 'f', 'g', 64)+"/default", nil)
 
 	m := &rmocks.RateServiceClient{}
 	p := &pmocks.PackagesServiceClient{}
@@ -750,43 +754,53 @@ func TestRouter_GetBaseRates(t *testing.T) {
 }
 
 func TestRouter_Package(t *testing.T) {
-	t.Run("GetPackage", func(t *testing.T) {
-		ureq := PackagesRequest{
-			Uuid: uuid.NewV4().String(),
-		}
+	getPackageTests := []struct {
+		name           string
+		query          string
+		includeDeleted bool
+	}{
+		{name: "GetPackage", query: "", includeDeleted: false},
+		{name: "GetPackageIncludeDeleted", query: "?include_deleted=true",
+			includeDeleted: true},
+	}
 
-		w := httptest.NewRecorder()
-		hreq, _ := http.NewRequest("GET", "/v1/packages/"+ureq.Uuid, nil)
+	for _, tc := range getPackageTests {
+		t.Run(tc.name, func(t *testing.T) {
+			packageId := uuid.NewV4().String()
 
-		m := &rmocks.RateServiceClient{}
-		p := &pmocks.PackagesServiceClient{}
-		b := &bmocks.BaseRatesServiceClient{}
-		arc := &cmocks.AuthClient{}
-		pReq := &ppb.GetPackageRequest{
-			Uuid: ureq.Uuid,
-		}
+			w := httptest.NewRecorder()
+			hreq, _ := http.NewRequest("GET", "/v1/packages/"+packageId+tc.query, nil)
 
-		pResp := &ppb.GetPackageResponse{
-			Package: &ppb.Package{
-				Uuid: ureq.Uuid,
-			},
-		}
+			m := &rmocks.RateServiceClient{}
+			p := &pmocks.PackagesServiceClient{}
+			b := &bmocks.BaseRatesServiceClient{}
+			arc := &cmocks.AuthClient{}
+			pReq := &ppb.GetPackageRequest{
+				Uuid:           packageId,
+				IncludeDeleted: tc.includeDeleted,
+			}
 
-		p.On("Get", mock.Anything, pReq).Return(pResp, nil)
-		arc.On("AuthenticateUser", mock.Anything, mock.Anything).Return(nil)
+			pResp := &ppb.GetPackageResponse{
+				Package: &ppb.Package{
+					Uuid: packageId,
+				},
+			}
 
-		r := NewRouter(&Clients{
-			r: client.NewRateClientFromClient(m),
-			b: client.NewBaseRateClientFromClient(b),
-			p: client.NewPackageFromClient(p),
-		}, routerConfig, arc.AuthenticateUser).f.Engine()
-		// act
-		r.ServeHTTP(w, hreq)
+			p.On("Get", mock.Anything, pReq).Return(pResp, nil).Once()
+			arc.On("AuthenticateUser", mock.Anything, mock.Anything).Return(nil)
 
-		// assert
-		assert.Equal(t, http.StatusOK, w.Code)
-		m.AssertExpectations(t)
-	})
+			r := NewRouter(&Clients{
+				r: client.NewRateClientFromClient(m),
+				b: client.NewBaseRateClientFromClient(b),
+				p: client.NewPackageFromClient(p),
+			}, routerConfig, arc.AuthenticateUser).f.Engine()
+
+			r.ServeHTTP(w, hreq)
+
+			assert.Equal(t, http.StatusOK, w.Code)
+			p.AssertExpectations(t)
+		})
+	}
 
 	t.Run("GetPackageDetails", func(t *testing.T) {
 		ureq := PackagesRequest{
@@ -996,7 +1010,8 @@ func TestRouter_Package(t *testing.T) {
 		assert.NoError(t, err)
 
 		w := httptest.NewRecorder()
-		hreq, _ := http.NewRequest("PATCH", "/v1/packages/"+packageUuid, bytes.NewReader(jreq))
+		hreq, _ := http.NewRequest("PATCH", "/v1/packages/"+packageUuid,
+			bytes.NewReader(jreq))
 		hreq.Header.Set("Content-Type", "application/json")
 
 		m := &rmocks.RateServiceClient{}

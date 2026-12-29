@@ -11,17 +11,17 @@ package main
 import (
 	"os"
 
-	"github.com/ukama/ukama/systems/common/sql"
-	"github.com/ukama/ukama/systems/common/uuid"
-	"github.com/ukama/ukama/systems/data-plan/package/pkg/client"
-	"github.com/ukama/ukama/systems/data-plan/package/pkg/server"
-
 	"github.com/num30/config"
-	"github.com/ukama/ukama/systems/data-plan/package/cmd/version"
-	"github.com/ukama/ukama/systems/data-plan/package/pkg"
-	"github.com/ukama/ukama/systems/data-plan/package/pkg/db"
 	"google.golang.org/grpc"
 	"gopkg.in/yaml.v3"
+
+	"github.com/ukama/ukama/systems/common/sql"
+	"github.com/ukama/ukama/systems/common/uuid"
+	"github.com/ukama/ukama/systems/data-plan/package/cmd/version"
+	"github.com/ukama/ukama/systems/data-plan/package/pkg"
+	"github.com/ukama/ukama/systems/data-plan/package/pkg/client"
+	"github.com/ukama/ukama/systems/data-plan/package/pkg/db"
+	"github.com/ukama/ukama/systems/data-plan/package/pkg/server"
 
 	log "github.com/sirupsen/logrus"
 	ccmd "github.com/ukama/ukama/systems/common/cmd"
@@ -59,7 +59,8 @@ func initConfig() {
 func initDb() sql.Db {
 	log.Infof("Initializing Database")
 	d := sql.NewDb(serviceConfig.DB, serviceConfig.DebugMode)
-	err := d.Init(&db.Package{}, &db.PackageRate{}, &db.PackageMarkup{}, &db.PackageDetails{})
+	err := d.Init(&db.Package{}, &db.PackageRate{}, &db.PackageMarkup{},
+		&db.PackageDetails{})
 	if err != nil {
 		log.Fatalf("Database initialization failed. Error: %v", err)
 	}
@@ -73,11 +74,11 @@ func runGrpcServer(gormdb sql.Db) {
 		instanceId = inst.String()
 	}
 
-	mbClient := mb.NewMsgBusClient(serviceConfig.MsgClient.Timeout, serviceConfig.OrgName, pkg.SystemName,
-		pkg.ServiceName, instanceId, serviceConfig.Queue.Uri,
-		serviceConfig.Service.Uri, serviceConfig.MsgClient.Host, serviceConfig.MsgClient.Exchange,
-		serviceConfig.MsgClient.ListenQueue, serviceConfig.MsgClient.PublishQueue,
-		serviceConfig.MsgClient.RetryCount,
+	mbClient := mb.NewMsgBusClient(serviceConfig.MsgClient.Timeout, serviceConfig.OrgName,
+		pkg.SystemName, pkg.ServiceName, instanceId, serviceConfig.Queue.Uri,
+		serviceConfig.Service.Uri, serviceConfig.MsgClient.Host,
+		serviceConfig.MsgClient.Exchange, serviceConfig.MsgClient.ListenQueue,
+		serviceConfig.MsgClient.PublishQueue, serviceConfig.MsgClient.RetryCount,
 		serviceConfig.MsgClient.ListenerRoutes)
 
 	log.Debugf("MessageBus Client is %+v", mbClient)
@@ -91,7 +92,8 @@ func runGrpcServer(gormdb sql.Db) {
 	})
 
 	grpcServer.RegisterDependency("db", true, ugrpc.DBCheck(gormdb))
-	grpcServer.RegisterDependency("msgclient", true, ugrpc.MsgClientCheck(serviceConfig.MsgClient.Host))
+	grpcServer.RegisterDependency("msgclient", true,
+		ugrpc.MsgClientCheck(serviceConfig.MsgClient.Host))
 
 	go msgBusListener(mbClient)
 
@@ -103,6 +105,7 @@ func msgBusListener(m mb.MsgBusServiceClient) {
 		log.Fatalf("Failed to register to Message Client Service. Error %s", err.Error())
 	}
 	if err := m.Start(); err != nil {
-		log.Fatalf("Failed to start to Message Client Service routine for service %s. Error %s", pkg.ServiceName, err.Error())
+		log.Fatalf("Failed to start to Message Client Service routine for service "+
+			"%s. Error %s", pkg.ServiceName, err.Error())
 	}
 }

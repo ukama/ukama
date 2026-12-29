@@ -35,6 +35,7 @@ message IsNameAvailableResponse{
 
 message GetPackageRequest{
     string uuid = 1 [(validator.field) = {uuid_ver: 4, string_not_empty: true}];
+    bool includeDeleted = 2 [json_name = "include_deleted"];
 }
 
 message GetAllRequest{

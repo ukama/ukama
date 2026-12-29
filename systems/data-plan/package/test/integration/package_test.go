@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ukama/ukama/systems/common/config"
-
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/ukama/ukama/systems/common/config"
 
 	rconf "github.com/num30/config"
 	log "github.com/sirupsen/logrus"
@@ -115,7 +115,8 @@ func CreatePackageClient() (*grpc.ClientConn, pb.PackagesServiceClient, error) {
 	log.Infoln("Connecting to Sim Manager ", tConfig.ServiceHost)
 	context, cancel := context.WithTimeout(context.Background(), time.Second*3)
 	defer cancel()
-	conn, err := grpc.DialContext(context, tConfig.ServiceHost, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.DialContext(context, tConfig.ServiceHost,
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, err
 	}

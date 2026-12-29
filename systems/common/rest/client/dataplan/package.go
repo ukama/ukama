@@ -13,12 +13,16 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/go-resty/resty/v2"
+
 	"github.com/ukama/ukama/systems/common/rest/client"
 
 	log "github.com/sirupsen/logrus"
 )
 
 const PackageEndpoint = "/v1/packages"
+
+const includeDeletedQuery = "include_deleted=true"
 
 type PackageMarkup struct {
 	PackageID  string  `json:"package_id"`
@@ -98,6 +102,7 @@ type Packages struct {
 
 type PackageClient interface {
 	Get(Id string) (*PackageInfo, error)
+	GetIncludingDeleted(Id string) (*PackageInfo, error)
 	GetAll() (Packages, error)
 	Add(req AddPackageRequest) (*PackageInfo, error)
 }
@@ -140,7 +145,8 @@ func (p *packageClient) Add(req AddPackageRequest) (*PackageInfo, error) {
 
 	err = json.Unmarshal(resp.Body(), &pkg)
 	if err != nil {
-		log.Tracef("Failed to deserialize package info. Error message is: %s", err.Error())
+		log.Tracef("Failed to deserialize package info. Error message is: %s",
+			err.Error())
 
 		return nil, fmt.Errorf("package info deserialization failure: %w", err)
 	}
@@ -153,13 +159,23 @@ func (p *packageClient) Add(req AddPackageRequest) (*PackageInfo, error) {
 func (p *packageClient) Get(id string) (*PackageInfo, error) {
 	log.Debugf("Getting package: %v", id)
 
-	pkg := Package{}
+	return decodePackage(p.R.Get(p.u.String() + PackageEndpoint + "/" + id))
+}
 
-	resp, err := p.R.Get(p.u.String() + PackageEndpoint + "/" + id)
+func (p *packageClient) GetIncludingDeleted(id string) (*PackageInfo, error) {
+	log.Debugf("Getting package including deleted: %v", id)
+
+	return decodePackage(p.R.GetWithQuery(p.u.String()+PackageEndpoint+"/"+id,
+		includeDeletedQuery))
+}
+
+func decodePackage(resp *resty.Response, err error) (*PackageInfo, error) {
 	if err != nil {
 		log.Errorf("GetPackage failure. error %s", err.Error())
 		return nil, fmt.Errorf("GetPackage failure: %w", err)
 	}
+
+	pkg := Package{}
 
 	err = json.Unmarshal(resp.Body(), &pkg)
 	if err != nil {

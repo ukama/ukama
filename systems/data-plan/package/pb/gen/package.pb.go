@@ -126,10 +126,11 @@ func (x *IsNameAvailableResponse) GetName() string {
 }
 
 type GetPackageRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Uuid          string                 `protobuf:"bytes,1,opt,name=uuid,proto3" json:"uuid,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Uuid           string                 `protobuf:"bytes,1,opt,name=uuid,proto3" json:"uuid,omitempty"`
+	IncludeDeleted bool                   `protobuf:"varint,2,opt,name=includeDeleted,json=include_deleted,proto3" json:"includeDeleted,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetPackageRequest) Reset() {
@@ -167,6 +168,13 @@ func (x *GetPackageRequest) GetUuid() string {
 		return x.Uuid
 	}
 	return ""
+}
+
+func (x *GetPackageRequest) GetIncludeDeleted() bool {
+	if x != nil {
+		return x.IncludeDeleted
+	}
+	return false
 }
 
 type GetAllRequest struct {
@@ -1242,9 +1250,10 @@ const file_package_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tB\x06\xe2\xdf\x1f\x02X\x01R\x04name\"P\n" +
 	"\x17IsNameAvailableResponse\x12!\n" +
 	"\visAvailable\x18\x01 \x01(\bR\fis_available\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"2\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"[\n" +
 	"\x11GetPackageRequest\x12\x1d\n" +
-	"\x04uuid\x18\x01 \x01(\tB\t\xe2\xdf\x1f\x05X\x01\x90\x01\x04R\x04uuid\"\x0f\n" +
+	"\x04uuid\x18\x01 \x01(\tB\t\xe2\xdf\x1f\x05X\x01\x90\x01\x04R\x04uuid\x12'\n" +
+	"\x0eincludeDeleted\x18\x02 \x01(\bR\x0finclude_deleted\"\x0f\n" +
 	"\rGetAllRequest\"Q\n" +
 	"\x0eGetAllResponse\x12?\n" +
 	"\bpackages\x18\x01 \x03(\v2#.ukama.data_plan.package.v1.PackageR\bpackages\"S\n" +
