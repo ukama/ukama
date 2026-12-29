@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -76,7 +77,22 @@ func initDb() sql.Db {
 	if err := d.Init(&db.Window{}, &db.Run{}, &db.Task{}); err != nil {
 		log.Fatalf("Database initialization failed: %v", err)
 	}
+	if err := dropWindowEndTime(d); err != nil {
+		log.Fatalf("Database initialization failed: %v", err)
+	}
 	return d
+}
+
+// A window used to have an end time. Its column is NOT NULL and would refuse new rows.
+func dropWindowEndTime(d sql.Db) error {
+	migrator := d.GetGormDb().Migrator()
+	if !migrator.HasColumn("windows", "end_time") {
+		return nil
+	}
+	if err := migrator.DropColumn("windows", "end_time"); err != nil {
+		return fmt.Errorf("drop windows.end_time: %w", err)
+	}
+	return nil
 }
 
 func runGrpcServer(gormDb sql.Db) {

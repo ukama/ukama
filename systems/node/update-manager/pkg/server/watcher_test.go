@@ -153,7 +153,7 @@ func (f *updaterFixture) networkHas(network uuid.UUID, connectivity string, node
 
 func mondayWindow(network uuid.UUID) db.Window {
 	return db.Window{NetworkId: network, Enabled: true, Days: []int32{1},
-		StartTime: "01:00", EndTime: "04:00", Timezone: "UTC"}
+		StartTime: "01:00", DurationMinutes: 180, Timezone: "UTC"}
 }
 
 func TestCheck_StartsRunWhenWindowIsOpen(t *testing.T) {

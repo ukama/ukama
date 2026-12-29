@@ -32,12 +32,12 @@ const testOrg = "test-org"
 
 func windowRequest() *pb.SetWindowRequest {
 	return &pb.SetWindowRequest{
-		NetworkId: uuid.NewV4().String(),
-		Enabled:   true,
-		Days:      []pb.Weekday{pb.Weekday_WEDNESDAY, pb.Weekday_MONDAY, pb.Weekday_MONDAY},
-		StartTime: "01:00",
-		EndTime:   "04:00",
-		Timezone:  "Asia/Karachi",
+		NetworkId:       uuid.NewV4().String(),
+		Enabled:         true,
+		Days:            []pb.Weekday{pb.Weekday_WEDNESDAY, pb.Weekday_MONDAY, pb.Weekday_MONDAY},
+		StartTime:       "01:00",
+		DurationMinutes: 180,
+		Timezone:        "Asia/Karachi",
 	}
 }
 
@@ -49,7 +49,7 @@ func TestSetWindow_Success(t *testing.T) {
 	repo.On("Set", mock.MatchedBy(func(w *db.Window) bool {
 		return w.NetworkId.String() == req.NetworkId && w.Enabled &&
 			assert.ObjectsAreEqual([]int32{1, 3}, w.Days) &&
-			w.StartTime == "01:00" && w.EndTime == "04:00" &&
+			w.StartTime == "01:00" && w.DurationMinutes == 180 &&
 			w.Timezone == "Asia/Karachi"
 	})).Run(func(args mock.Arguments) {
 		args.Get(0).(*db.Window).UpdatedAt = saved
@@ -62,7 +62,7 @@ func TestSetWindow_Success(t *testing.T) {
 	assert.True(t, resp.Window.Enabled)
 	assert.Equal(t, []pb.Weekday{pb.Weekday_MONDAY, pb.Weekday_WEDNESDAY}, resp.Window.Days)
 	assert.Equal(t, "01:00", resp.Window.StartTime)
-	assert.Equal(t, "04:00", resp.Window.EndTime)
+	assert.Equal(t, uint32(180), resp.Window.DurationMinutes)
 	assert.Equal(t, "Asia/Karachi", resp.Window.Timezone)
 	assert.True(t, saved.Equal(resp.Window.UpdatedAt.AsTime()))
 	repo.AssertExpectations(t)
@@ -84,18 +84,21 @@ func TestSetWindow_DefaultsToUTC(t *testing.T) {
 	repo.AssertExpectations(t)
 }
 
-func TestSetWindow_AcceptsWindowOverMidnight(t *testing.T) {
-	repo := &mocks.WindowRepo{}
-	req := windowRequest()
-	req.StartTime = "23:00"
-	req.EndTime = "02:00"
+func TestSetWindow_AcceptsEveryDuration(t *testing.T) {
+	for _, minutes := range []uint32{60, 90, 120, 150, 180} {
+		repo := &mocks.WindowRepo{}
+		req := windowRequest()
+		req.DurationMinutes = minutes
 
-	repo.On("Set", mock.Anything).Return(nil).Once()
+		repo.On("Set", mock.MatchedBy(func(w *db.Window) bool {
+			return w.DurationMinutes == minutes
+		})).Return(nil).Once()
 
-	_, err := NewUpdateManagerServer(testOrg, repo, nil).SetWindow(context.TODO(), req)
+		_, err := NewUpdateManagerServer(testOrg, repo, nil).SetWindow(context.TODO(), req)
 
-	assert.NoError(t, err)
-	repo.AssertExpectations(t)
+		assert.NoError(t, err)
+		repo.AssertExpectations(t)
+	}
 }
 
 func TestSetWindow_DisabledWithoutDays(t *testing.T) {
@@ -125,9 +128,12 @@ func TestSetWindow_InvalidRequest(t *testing.T) {
 		{"enabled without days", func(req *pb.SetWindowRequest) { req.Days = nil }},
 		{"unknown day", func(req *pb.SetWindowRequest) { req.Days = []pb.Weekday{7} }},
 		{"start format", func(req *pb.SetWindowRequest) { req.StartTime = "1:00" }},
-		{"end out of range", func(req *pb.SetWindowRequest) { req.EndTime = "24:00" }},
+		{"start out of range", func(req *pb.SetWindowRequest) { req.StartTime = "24:00" }},
 		{"empty start", func(req *pb.SetWindowRequest) { req.StartTime = "" }},
-		{"same start and end", func(req *pb.SetWindowRequest) { req.EndTime = req.StartTime }},
+		{"no duration", func(req *pb.SetWindowRequest) { req.DurationMinutes = 0 }},
+		{"duration too short", func(req *pb.SetWindowRequest) { req.DurationMinutes = 30 }},
+		{"duration too long", func(req *pb.SetWindowRequest) { req.DurationMinutes = 210 }},
+		{"duration off the step", func(req *pb.SetWindowRequest) { req.DurationMinutes = 100 }},
 		{"timezone", func(req *pb.SetWindowRequest) { req.Timezone = "Mars/Olympus" }},
 	}
 
@@ -160,13 +166,13 @@ func TestGetWindow_Success(t *testing.T) {
 	repo := &mocks.WindowRepo{}
 	networkId := uuid.NewV4()
 	window := &db.Window{
-		NetworkId: networkId,
-		Enabled:   false,
-		Days:      []int32{0, 6},
-		StartTime: "22:30",
-		EndTime:   "23:30",
-		Timezone:  "UTC",
-		UpdatedAt: time.Now(),
+		NetworkId:       networkId,
+		Enabled:         false,
+		Days:            []int32{0, 6},
+		StartTime:       "22:30",
+		DurationMinutes: 90,
+		Timezone:        "UTC",
+		UpdatedAt:       time.Now(),
 	}
 	repo.On("Get", networkId).Return(window, nil).Once()
 
@@ -178,7 +184,7 @@ func TestGetWindow_Success(t *testing.T) {
 	assert.False(t, resp.Window.Enabled)
 	assert.Equal(t, []pb.Weekday{pb.Weekday_SUNDAY, pb.Weekday_SATURDAY}, resp.Window.Days)
 	assert.Equal(t, "22:30", resp.Window.StartTime)
-	assert.Equal(t, "23:30", resp.Window.EndTime)
+	assert.Equal(t, uint32(90), resp.Window.DurationMinutes)
 	repo.AssertExpectations(t)
 }
 

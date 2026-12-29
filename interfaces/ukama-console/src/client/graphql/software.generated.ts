@@ -29,14 +29,14 @@ export type UpdateWindowQueryVariables = Types.Exact<{
 }>;
 
 
-export type UpdateWindowQuery = { __typename?: 'Query', getUpdateWindow?: { __typename?: 'UpdateWindow', networkId: string, enabled: boolean, days: Array<Types.UpdateWeekdayEnum>, startTime: string, endTime: string, timezone: string, updatedAt: string } | null };
+export type UpdateWindowQuery = { __typename?: 'Query', getUpdateWindow?: { __typename?: 'UpdateWindow', networkId: string, enabled: boolean, days: Array<Types.UpdateWeekdayEnum>, startTime: string, durationMinutes: number, timezone: string, updatedAt: string } | null };
 
 export type SetUpdateWindowMutationVariables = Types.Exact<{
   data: Types.SetUpdateWindowInput;
 }>;
 
 
-export type SetUpdateWindowMutation = { __typename?: 'Mutation', setUpdateWindow: { __typename?: 'UpdateWindow', networkId: string, enabled: boolean, days: Array<Types.UpdateWeekdayEnum>, startTime: string, endTime: string, timezone: string, updatedAt: string } };
+export type SetUpdateWindowMutation = { __typename?: 'Mutation', setUpdateWindow: { __typename?: 'UpdateWindow', networkId: string, enabled: boolean, days: Array<Types.UpdateWeekdayEnum>, startTime: string, durationMinutes: number, timezone: string, updatedAt: string } };
 
 export type LatestUpdateRunQueryVariables = Types.Exact<{
   networkId: Types.Scalars['String']['input'];
@@ -197,7 +197,7 @@ export const UpdateWindowDocument = gql`
     enabled
     days
     startTime
-    endTime
+    durationMinutes
     timezone
     updatedAt
   }
@@ -246,7 +246,7 @@ export const SetUpdateWindowDocument = gql`
     enabled
     days
     startTime
-    endTime
+    durationMinutes
     timezone
     updatedAt
   }

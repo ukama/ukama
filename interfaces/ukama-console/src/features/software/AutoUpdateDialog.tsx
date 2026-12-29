@@ -28,19 +28,21 @@ import { useToast } from '@/components/ToastProvider';
 
 import {
   CLOCK_TIME,
+  DURATIONS,
   WEEKDAYS,
   browserTimezone,
-  isClockTime,
-  isEndAfterStart,
   timezoneOptions,
 } from './updateWindow';
+
+const isDuration = (minutes: number): boolean =>
+  DURATIONS.some((d) => d.minutes === minutes);
 
 const schema = z
   .object({
     enabled: z.boolean(),
     days: z.array(z.nativeEnum(UpdateWeekdayEnum)),
     startTime: z.string().regex(CLOCK_TIME, 'Enter a start time'),
-    endTime: z.string().regex(CLOCK_TIME, 'Enter an end time'),
+    durationMinutes: z.number().refine(isDuration, 'Pick a duration'),
     timezone: z.string().min(1, 'Pick a timezone'),
   })
   .superRefine((v, ctx) => {
@@ -51,19 +53,6 @@ const schema = z
         message: 'Pick at least one day',
       });
     }
-    if (!isClockTime(v.startTime) || !isClockTime(v.endTime)) return;
-    // A window that is being turned off keeps whatever hours it already has.
-    const ok = v.enabled
-      ? isEndAfterStart(v.startTime, v.endTime)
-      : v.startTime !== v.endTime;
-    if (ok) return;
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['endTime'],
-      message: v.enabled
-        ? 'End time must be after the start time'
-        : 'End time must differ from the start time',
-    });
   });
 
 type FormValues = z.infer<typeof schema>;
@@ -72,7 +61,7 @@ export interface AutoUpdateDialogWindow {
   enabled: boolean;
   days: UpdateWeekdayEnum[];
   startTime: string;
-  endTime: string;
+  durationMinutes: number;
   timezone: string;
 }
 
@@ -83,11 +72,13 @@ const ACTIVE_DAY_SX = {
   '&:hover': { background: 'var(--uk-ac-soft)' },
 } as const;
 
+const DEFAULT_DURATION = 60;
+
 const RULES = [
-  'An update run starts only inside the window, on the days you pick.',
-  'Every online node in the network is reserved before the run starts.',
-  'Apps update one at a time, on all nodes.',
-  'A run that has started finishes, even if the window closes first.',
+  'A run starts at the start time, on the days you pick.',
+  'Every online node in the network is reserved before any app updates.',
+  'If the nodes cannot be reserved within the duration, the run is skipped.',
+  'The duration is tentative. A run that has started finishes, even if it takes longer.',
 ];
 
 export default function AutoUpdateDialog({
@@ -121,12 +112,16 @@ export default function AutoUpdateDialog({
       enabled: current?.enabled ?? true,
       days: current?.days ?? [],
       startTime: current?.startTime || '01:00',
-      endTime: current?.endTime || '04:00',
+      durationMinutes:
+        current && isDuration(current.durationMinutes)
+          ? current.durationMinutes
+          : DEFAULT_DURATION,
       timezone: defaultTimezone,
     },
   });
   const enabled = useWatch({ control, name: 'enabled' });
   const days = useWatch({ control, name: 'days' });
+  const duration = useWatch({ control, name: 'durationMinutes' });
 
   const [setWindow, { loading }] = useSetUpdateWindowMutation({
     refetchQueries: [{ query: UpdateWindowDocument, variables: { networkId } }],
@@ -160,7 +155,7 @@ export default function AutoUpdateDialog({
             (d) => d.value,
           ),
           startTime: values.startTime,
-          endTime: values.endTime,
+          durationMinutes: values.durationMinutes,
           timezone: values.timezone,
         },
       },
@@ -212,7 +207,7 @@ export default function AutoUpdateDialog({
               Update nodes automatically
             </div>
             <div style={{ fontSize: 13, color: 'var(--uk-ink-2)' }}>
-              New app versions install during the window below.
+              New app versions install on the days and at the time below.
             </div>
           </div>
           <Switch
@@ -245,7 +240,7 @@ export default function AutoUpdateDialog({
         </Field>
 
         <div
-          style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}
+          style={{ display: 'grid', gridTemplateColumns: '150px 1fr', gap: 14 }}
         >
           <Field label="Start time" required error={errors.startTime?.message}>
             <TextInput
@@ -254,21 +249,45 @@ export default function AutoUpdateDialog({
               {...register('startTime')}
             />
           </Field>
-          <Field label="End time" required error={errors.endTime?.message}>
-            <TextInput
-              type="time"
-              invalid={Boolean(errors.endTime)}
-              {...register('endTime')}
+          <Field label="Timezone" required error={errors.timezone?.message}>
+            <SelectInput
+              invalid={Boolean(errors.timezone)}
+              options={timezones.map((tz) => ({ value: tz, label: tz }))}
+              {...register('timezone')}
             />
           </Field>
         </div>
 
-        <Field label="Timezone" required error={errors.timezone?.message}>
-          <SelectInput
-            invalid={Boolean(errors.timezone)}
-            options={timezones.map((tz) => ({ value: tz, label: tz }))}
-            {...register('timezone')}
-          />
+        <Field
+          label="Tentative duration"
+          required
+          error={errors.durationMinutes?.message}
+        >
+          <Stack
+            direction="row"
+            gap={1}
+            flexWrap="wrap"
+            role="radiogroup"
+            aria-label="Tentative duration"
+          >
+            {DURATIONS.map((d) => (
+              <Chip
+                key={d.minutes}
+                variant="chipFilter"
+                clickable
+                role="radio"
+                label={d.label}
+                aria-checked={duration === d.minutes}
+                onClick={() =>
+                  setValue('durationMinutes', d.minutes, {
+                    shouldValidate: true,
+                    shouldDirty: true,
+                  })
+                }
+                sx={duration === d.minutes ? ACTIVE_DAY_SX : undefined}
+              />
+            ))}
+          </Stack>
         </Field>
 
         <div

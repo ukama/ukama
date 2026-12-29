@@ -157,7 +157,8 @@ class SoftwareAPI extends BaseRESTDataSource {
     baseURL: string,
     data: SetUpdateWindowInput
   ): Promise<UpdateWindow> => {
-    const { networkId, enabled, days, startTime, endTime, timezone } = data;
+    const { networkId, enabled, days, startTime, durationMinutes, timezone } =
+      data;
     this.logger.debug(
       `SetUpdateWindow [PUT]: ${baseURL}/${VERSION}/${UPDATES}/windows/${networkId}`
     );
@@ -167,7 +168,7 @@ class SoftwareAPI extends BaseRESTDataSource {
         enabled,
         days,
         start_time: startTime,
-        end_time: endTime,
+        duration_minutes: durationMinutes,
         timezone: timezone ?? "",
       },
     })

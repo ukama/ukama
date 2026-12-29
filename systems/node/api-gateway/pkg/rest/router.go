@@ -327,12 +327,12 @@ func (r *Router) putUpdateWindowHandler(c *gin.Context, req *SetUpdateWindowRequ
 	}
 
 	return r.clients.UpdateManager.SetWindow(&umpb.SetWindowRequest{
-		NetworkId: req.NetworkId,
-		Enabled:   *req.Enabled,
-		Days:      days,
-		StartTime: req.StartTime,
-		EndTime:   req.EndTime,
-		Timezone:  req.Timezone,
+		NetworkId:       req.NetworkId,
+		Enabled:         *req.Enabled,
+		Days:            days,
+		StartTime:       req.StartTime,
+		DurationMinutes: req.DurationMinutes,
+		Timezone:        req.Timezone,
 	})
 }
 

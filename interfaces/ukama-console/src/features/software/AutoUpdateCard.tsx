@@ -19,7 +19,7 @@ import { heldQuery } from '@/lib/heldQuery';
 import AutoUpdateDialog, {
   type AutoUpdateDialogWindow,
 } from './AutoUpdateDialog';
-import { formatDays, windowTiming } from './updateWindow';
+import { formatDays, formatDuration, nextStart } from './updateWindow';
 
 type CardState = 'loading' | 'failed' | 'empty' | 'ready';
 
@@ -28,12 +28,6 @@ const NOTE_STYLE = {
   color: 'var(--uk-ink-2)',
   margin: 0,
 } as const;
-
-const nextWindowLabel = (updateWindow: AutoUpdateDialogWindow): string => {
-  const timing = windowTiming(updateWindow);
-  if (!timing) return '—';
-  return timing.openNow ? `${timing.nextLabel} · open now` : timing.nextLabel;
-};
 
 function WindowDetails({
   updateWindow,
@@ -48,10 +42,14 @@ function WindowDetails({
       />
       <KV k="Days" v={formatDays(updateWindow.days)} />
       <KV
-        k="Window"
-        v={`${updateWindow.startTime} to ${updateWindow.endTime} (${updateWindow.timezone})`}
+        k="Start time"
+        v={`${updateWindow.startTime} (${updateWindow.timezone})`}
       />
-      {on && <KV k="Next window" v={nextWindowLabel(updateWindow)} />}
+      <KV
+        k="Tentative duration"
+        v={formatDuration(updateWindow.durationMinutes)}
+      />
+      {on && <KV k="Next run" v={nextStart(updateWindow) ?? '—'} />}
     </>
   );
 }
@@ -74,8 +72,8 @@ function CardBody({
   if (!updateWindow) {
     return (
       <p style={NOTE_STYLE}>
-        Auto-update is off. Pick the days and hours when nodes in this network
-        may update on their own.
+        Auto-update is off. Pick the days and the time when nodes in this
+        network update on their own.
       </p>
     );
   }

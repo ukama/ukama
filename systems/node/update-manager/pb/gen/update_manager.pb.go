@@ -92,16 +92,16 @@ func (Weekday) EnumDescriptor() ([]byte, []int) {
 }
 
 type Window struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NetworkId     string                 `protobuf:"bytes,1,opt,name=networkId,proto3" json:"networkId,omitempty"`
-	Enabled       bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Days          []Weekday              `protobuf:"varint,3,rep,packed,name=days,proto3,enum=ukama.node.updatemanager.v1.Weekday" json:"days,omitempty"`
-	StartTime     string                 `protobuf:"bytes,4,opt,name=startTime,proto3" json:"startTime,omitempty"`
-	EndTime       string                 `protobuf:"bytes,5,opt,name=endTime,proto3" json:"endTime,omitempty"`
-	Timezone      string                 `protobuf:"bytes,6,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updatedAt,proto3" json:"updatedAt,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId       string                 `protobuf:"bytes,1,opt,name=networkId,proto3" json:"networkId,omitempty"`
+	Enabled         bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Days            []Weekday              `protobuf:"varint,3,rep,packed,name=days,proto3,enum=ukama.node.updatemanager.v1.Weekday" json:"days,omitempty"`
+	StartTime       string                 `protobuf:"bytes,4,opt,name=startTime,proto3" json:"startTime,omitempty"`
+	Timezone        string                 `protobuf:"bytes,6,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updatedAt,proto3" json:"updatedAt,omitempty"`
+	DurationMinutes uint32                 `protobuf:"varint,8,opt,name=durationMinutes,proto3" json:"durationMinutes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Window) Reset() {
@@ -162,13 +162,6 @@ func (x *Window) GetStartTime() string {
 	return ""
 }
 
-func (x *Window) GetEndTime() string {
-	if x != nil {
-		return x.EndTime
-	}
-	return ""
-}
-
 func (x *Window) GetTimezone() string {
 	if x != nil {
 		return x.Timezone
@@ -183,16 +176,23 @@ func (x *Window) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Window) GetDurationMinutes() uint32 {
+	if x != nil {
+		return x.DurationMinutes
+	}
+	return 0
+}
+
 type SetWindowRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	NetworkId     string                 `protobuf:"bytes,1,opt,name=networkId,proto3" json:"networkId,omitempty"`
-	Enabled       bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Days          []Weekday              `protobuf:"varint,3,rep,packed,name=days,proto3,enum=ukama.node.updatemanager.v1.Weekday" json:"days,omitempty"`
-	StartTime     string                 `protobuf:"bytes,4,opt,name=startTime,proto3" json:"startTime,omitempty"`
-	EndTime       string                 `protobuf:"bytes,5,opt,name=endTime,proto3" json:"endTime,omitempty"`
-	Timezone      string                 `protobuf:"bytes,6,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId       string                 `protobuf:"bytes,1,opt,name=networkId,proto3" json:"networkId,omitempty"`
+	Enabled         bool                   `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Days            []Weekday              `protobuf:"varint,3,rep,packed,name=days,proto3,enum=ukama.node.updatemanager.v1.Weekday" json:"days,omitempty"`
+	StartTime       string                 `protobuf:"bytes,4,opt,name=startTime,proto3" json:"startTime,omitempty"`
+	Timezone        string                 `protobuf:"bytes,6,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	DurationMinutes uint32                 `protobuf:"varint,7,opt,name=durationMinutes,proto3" json:"durationMinutes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SetWindowRequest) Reset() {
@@ -253,18 +253,18 @@ func (x *SetWindowRequest) GetStartTime() string {
 	return ""
 }
 
-func (x *SetWindowRequest) GetEndTime() string {
-	if x != nil {
-		return x.EndTime
-	}
-	return ""
-}
-
 func (x *SetWindowRequest) GetTimezone() string {
 	if x != nil {
 		return x.Timezone
 	}
 	return ""
+}
+
+func (x *SetWindowRequest) GetDurationMinutes() uint32 {
+	if x != nil {
+		return x.DurationMinutes
+	}
+	return 0
 }
 
 type SetWindowResponse struct {
@@ -675,22 +675,22 @@ var File_update_manager_proto protoreflect.FileDescriptor
 
 const file_update_manager_proto_rawDesc = "" +
 	"\n" +
-	"\x14update_manager.proto\x12\x1bukama.node.updatemanager.v1\x1a\x0fvalidator.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x88\x02\n" +
+	"\x14update_manager.proto\x12\x1bukama.node.updatemanager.v1\x1a\x0fvalidator.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9e\x02\n" +
 	"\x06Window\x12\x1c\n" +
 	"\tnetworkId\x18\x01 \x01(\tR\tnetworkId\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x128\n" +
 	"\x04days\x18\x03 \x03(\x0e2$.ukama.node.updatemanager.v1.WeekdayR\x04days\x12\x1c\n" +
-	"\tstartTime\x18\x04 \x01(\tR\tstartTime\x12\x18\n" +
-	"\aendTime\x18\x05 \x01(\tR\aendTime\x12\x1a\n" +
+	"\tstartTime\x18\x04 \x01(\tR\tstartTime\x12\x1a\n" +
 	"\btimezone\x18\x06 \x01(\tR\btimezone\x128\n" +
-	"\tupdatedAt\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xe3\x01\n" +
+	"\tupdatedAt\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12(\n" +
+	"\x0fdurationMinutes\x18\b \x01(\rR\x0fdurationMinutesJ\x04\b\x05\x10\x06\"\xf9\x01\n" +
 	"\x10SetWindowRequest\x12'\n" +
 	"\tnetworkId\x18\x01 \x01(\tB\t\xe2\xdf\x1f\x05X\x01\x90\x01\x04R\tnetworkId\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x128\n" +
 	"\x04days\x18\x03 \x03(\x0e2$.ukama.node.updatemanager.v1.WeekdayR\x04days\x12\x1c\n" +
-	"\tstartTime\x18\x04 \x01(\tR\tstartTime\x12\x18\n" +
-	"\aendTime\x18\x05 \x01(\tR\aendTime\x12\x1a\n" +
-	"\btimezone\x18\x06 \x01(\tR\btimezone\"P\n" +
+	"\tstartTime\x18\x04 \x01(\tR\tstartTime\x12\x1a\n" +
+	"\btimezone\x18\x06 \x01(\tR\btimezone\x12(\n" +
+	"\x0fdurationMinutes\x18\a \x01(\rR\x0fdurationMinutesJ\x04\b\x05\x10\x06\"P\n" +
 	"\x11SetWindowResponse\x12;\n" +
 	"\x06window\x18\x01 \x01(\v2#.ukama.node.updatemanager.v1.WindowR\x06window\";\n" +
 	"\x10GetWindowRequest\x12'\n" +

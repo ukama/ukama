@@ -22,11 +22,11 @@ func utc(day, hour, minute int) time.Time {
 }
 
 func TestOpenPeriod(t *testing.T) {
-	night := &db.Window{Days: []int32{1}, StartTime: "01:00", EndTime: "04:00",
+	night := &db.Window{Days: []int32{1}, StartTime: "01:00", DurationMinutes: 180,
 		Timezone: "UTC"}
-	overMidnight := &db.Window{Days: []int32{1}, StartTime: "23:00", EndTime: "02:00",
+	overMidnight := &db.Window{Days: []int32{1}, StartTime: "23:00", DurationMinutes: 180,
 		Timezone: "UTC"}
-	karachi := &db.Window{Days: []int32{1}, StartTime: "01:00", EndTime: "04:00",
+	karachi := &db.Window{Days: []int32{1}, StartTime: "01:00", DurationMinutes: 180,
 		Timezone: "Asia/Karachi"}
 
 	tests := []struct {
@@ -67,9 +67,9 @@ func TestOpenPeriod(t *testing.T) {
 
 func TestOpenPeriod_InvalidWindow(t *testing.T) {
 	tests := []*db.Window{
-		{Days: []int32{1}, StartTime: "01:00", EndTime: "04:00", Timezone: "Mars/Olympus"},
-		{Days: []int32{1}, StartTime: "soon", EndTime: "04:00", Timezone: "UTC"},
-		{Days: []int32{1}, StartTime: "01:00", EndTime: "later", Timezone: "UTC"},
+		{Days: []int32{1}, StartTime: "01:00", DurationMinutes: 180, Timezone: "Mars/Olympus"},
+		{Days: []int32{1}, StartTime: "soon", DurationMinutes: 180, Timezone: "UTC"},
+		{Days: []int32{1}, StartTime: "01:00", Timezone: "UTC"},
 	}
 
 	for _, window := range tests {

@@ -16,14 +16,14 @@ import (
 )
 
 type Window struct {
-	NetworkId uuid.UUID `gorm:"primaryKey;type:uuid"`
-	Enabled   bool      `gorm:"not null;default:false"`
-	Days      []int32   `gorm:"serializer:json;not null"`
-	StartTime string    `gorm:"not null;size:5"`
-	EndTime   string    `gorm:"not null;size:5"`
-	Timezone  string    `gorm:"not null;default:'UTC'"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	NetworkId       uuid.UUID `gorm:"primaryKey;type:uuid"`
+	Enabled         bool      `gorm:"not null;default:false"`
+	Days            []int32   `gorm:"serializer:json;not null"`
+	StartTime       string    `gorm:"not null;size:5"`
+	DurationMinutes uint32    `gorm:"not null;default:60"`
+	Timezone        string    `gorm:"not null;default:'UTC'"`
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type RunStatus uint8

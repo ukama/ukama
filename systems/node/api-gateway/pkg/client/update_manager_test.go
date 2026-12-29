@@ -28,7 +28,7 @@ const updateNetwork = "8f2c1d0e-5b7a-4c3d-9e1f-6a4b2c8d0e17"
 func TestUpdateManager_SetWindow(t *testing.T) {
 	svc := &mocks.UpdateManagerServiceClient{}
 	req := &pb.SetWindowRequest{NetworkId: updateNetwork, Enabled: true,
-		Days: []pb.Weekday{pb.Weekday_MONDAY}, StartTime: "01:00", EndTime: "04:00"}
+		Days: []pb.Weekday{pb.Weekday_MONDAY}, StartTime: "01:00", DurationMinutes: 180}
 	want := &pb.SetWindowResponse{Window: &pb.Window{NetworkId: updateNetwork}}
 	svc.On("SetWindow", mock.Anything, req).Return(want, nil).Once()
 

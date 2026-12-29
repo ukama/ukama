@@ -96,7 +96,7 @@ interface RawUpdateWindow {
   enabled?: boolean;
   days?: string[];
   startTime?: string;
-  endTime?: string;
+  durationMinutes?: number;
   timezone?: string;
   updatedAt?: string;
 }
@@ -138,7 +138,7 @@ export const mapUpdateWindow = (res: {
     enabled: Boolean(w.enabled),
     days: (w.days ?? []).filter((d): d is UPDATE_WEEKDAY => WEEKDAYS.has(d)),
     startTime: w.startTime ?? "",
-    endTime: w.endTime ?? "",
+    durationMinutes: w.durationMinutes ?? 0,
     timezone: w.timezone ?? "",
     updatedAt: w.updatedAt ?? "",
   };

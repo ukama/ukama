@@ -23,8 +23,17 @@ export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const isClockTime = (value: string): boolean => CLOCK_TIME.test(value);
 
-export const isEndAfterStart = (start: string, end: string): boolean =>
-  isClockTime(start) && isClockTime(end) && end > start;
+export const DURATIONS: { minutes: number; label: string }[] = [
+  { minutes: 60, label: '1 hr' },
+  { minutes: 90, label: '1.5 hr' },
+  { minutes: 120, label: '2 hr' },
+  { minutes: 150, label: '2.5 hr' },
+  { minutes: 180, label: '3 hr' },
+];
+
+export const formatDuration = (minutes: number): string =>
+  DURATIONS.find((d) => d.minutes === minutes)?.label ??
+  (minutes > 0 ? `${minutes} min` : '—');
 
 export const formatDays = (days: readonly UpdateWeekdayEnum[]): string => {
   if (days.length === 0) return '—';
@@ -59,13 +68,7 @@ export const timezoneOptions = (current?: string): string[] => {
 export interface WindowSchedule {
   days: readonly UpdateWeekdayEnum[];
   startTime: string;
-  endTime: string;
   timezone: string;
-}
-
-export interface WindowTiming {
-  openNow: boolean;
-  nextLabel: string;
 }
 
 const DAY_LABEL = new Intl.DateTimeFormat('en-US', {
@@ -75,14 +78,12 @@ const DAY_LABEL = new Intl.DateTimeFormat('en-US', {
   day: 'numeric',
 });
 
-export const windowTiming = (
+export const nextStart = (
   schedule: WindowSchedule,
   now: Date = new Date(),
-): WindowTiming | null => {
-  const { days, startTime, endTime, timezone } = schedule;
-  if (days.length === 0 || !isClockTime(startTime) || !isClockTime(endTime)) {
-    return null;
-  }
+): string | null => {
+  const { days, startTime, timezone } = schedule;
+  if (days.length === 0 || !isClockTime(startTime)) return null;
 
   let parts: Intl.DateTimeFormatPart[];
   try {
@@ -105,26 +106,12 @@ export const windowTiming = (
   const day = Number(part('day'));
   const time = `${part('hour')}:${part('minute')}`;
 
-  const dateAt = (offset: number) =>
-    new Date(Date.UTC(year, month - 1, day + offset));
-  const allowed = (date: Date) => {
-    const weekday = WEEKDAYS[date.getUTCDay()];
-    return weekday ? days.includes(weekday.value) : false;
-  };
-
-  const overnight = endTime <= startTime;
-  const openNow = overnight
-    ? (allowed(dateAt(0)) && time >= startTime) ||
-      (allowed(dateAt(-1)) && time < endTime)
-    : allowed(dateAt(0)) && time >= startTime && time < endTime;
-
   for (let offset = 0; offset <= 7; offset += 1) {
-    const date = dateAt(offset);
-    if (allowed(date) && (offset > 0 || time < startTime)) {
-      return {
-        openNow,
-        nextLabel: `${DAY_LABEL.format(date)}, ${startTime}`,
-      };
+    const date = new Date(Date.UTC(year, month - 1, day + offset));
+    const weekday = WEEKDAYS[date.getUTCDay()];
+    const allowed = weekday ? days.includes(weekday.value) : false;
+    if (allowed && (offset > 0 || time < startTime)) {
+      return `${DAY_LABEL.format(date)}, ${startTime}`;
     }
   }
   return null;
@@ -177,7 +164,7 @@ const RUN_STATUS_META: Record<
   [UpdateRunStatusEnum.NotStarted]: {
     label: 'Not started',
     color: 'var(--uk-ink-3)',
-    note: 'The window closed before every online node could be reserved. Nothing was updated.',
+    note: 'Not every online node could be reserved within the tentative duration. Nothing was updated.',
   },
   [UpdateRunStatusEnum.Unknown]: {
     label: 'Status unknown',

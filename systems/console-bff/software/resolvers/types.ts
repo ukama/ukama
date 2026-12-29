@@ -168,8 +168,8 @@ export class UpdateWindow {
   @Field()
   startTime: string;
 
-  @Field()
-  endTime: string;
+  @Field(() => Int)
+  durationMinutes: number;
 
   @Field()
   timezone: string;
@@ -192,8 +192,8 @@ export class SetUpdateWindowInput {
   @Field()
   startTime: string;
 
-  @Field()
-  endTime: string;
+  @Field(() => Int)
+  durationMinutes: number;
 
   @Field({ nullable: true })
   timezone?: string;

@@ -2110,8 +2110,8 @@ export type SetSiteInputDto = {
 
 export type SetUpdateWindowInput = {
   days: Array<UpdateWeekdayEnum>;
+  durationMinutes: Scalars['Int']['input'];
   enabled: Scalars['Boolean']['input'];
-  endTime: Scalars['String']['input'];
   networkId: Scalars['String']['input'];
   startTime: Scalars['String']['input'];
   timezone?: InputMaybe<Scalars['String']['input']>;
@@ -2770,8 +2770,8 @@ export enum UpdateWeekdayEnum {
 export type UpdateWindow = {
   __typename?: 'UpdateWindow';
   days: Array<UpdateWeekdayEnum>;
+  durationMinutes: Scalars['Int']['output'];
   enabled: Scalars['Boolean']['output'];
-  endTime: Scalars['String']['output'];
   networkId: Scalars['String']['output'];
   startTime: Scalars['String']['output'];
   timezone: Scalars['String']['output'];

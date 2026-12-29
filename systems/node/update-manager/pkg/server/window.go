@@ -24,10 +24,7 @@ func openPeriod(window *db.Window, now time.Time) (time.Time, time.Time, bool) {
 	if err != nil {
 		return time.Time{}, time.Time{}, false
 	}
-	to, err := time.Parse(clockLayout, window.EndTime)
-	if err != nil {
-		return time.Time{}, time.Time{}, false
-	}
+	duration := time.Duration(window.DurationMinutes) * time.Minute
 
 	local := now.In(loc)
 	for _, back := range []int{0, 1} {
@@ -38,11 +35,7 @@ func openPeriod(window *db.Window, now time.Time) (time.Time, time.Time, bool) {
 
 		start := time.Date(day.Year(), day.Month(), day.Day(), from.Hour(),
 			from.Minute(), 0, 0, loc)
-		end := time.Date(day.Year(), day.Month(), day.Day(), to.Hour(),
-			to.Minute(), 0, 0, loc)
-		if !end.After(start) {
-			end = end.AddDate(0, 0, 1)
-		}
+		end := start.Add(duration)
 		if !now.Before(start) && now.Before(end) {
 			return start.UTC(), end.UTC(), true
 		}
