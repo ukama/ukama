@@ -59,6 +59,13 @@ func packageTag(tag string) string {
 	return tag
 }
 
+func lockOf(job *db.ManagedUpdate) string {
+	if job.LockId != "" {
+		return job.LockId
+	}
+	return job.OperationId
+}
+
 func dispatched(id, resource string) *pb.UpdateSoftwareResponse {
 	return &pb.UpdateSoftwareResponse{
 		Message:     "Software update dispatched",
@@ -92,7 +99,7 @@ func (s *SoftwareServer) activeUpdate(ctx context.Context, node string,
 		return nil, nil
 	}
 	if job.Name == req.Name && job.Tag == req.Tag {
-		return dispatched(job.OperationId, "node:"+node), nil
+		return dispatched(lockOf(&job), "node:"+node), nil
 	}
 	return nil, status.Error(codes.AlreadyExists, "node update pending")
 }
@@ -103,7 +110,7 @@ func (s *SoftwareServer) recordUpdate(ctx context.Context, node string,
 	sw *db.Software, op *copr.OperationInfo, cmd starterCommand,
 	data []byte) (*db.ManagedUpdate, error) {
 	job := &db.ManagedUpdate{
-		OperationId: op.Id,
+		OperationId: cmd.OperationId,
 		NodeId:      node,
 		ActiveNode:  &node,
 		SoftwareId:  sw.Id,
@@ -113,6 +120,9 @@ func (s *SoftwareServer) recordUpdate(ctx context.Context, node string,
 		Fence:       op.FencingToken,
 		ExpiresAt:   op.LeaseExpiresAt,
 		Command:     data,
+	}
+	if cmd.OperationId != op.Id {
+		job.LockId = op.Id
 	}
 
 	err := s.managed.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -127,8 +137,8 @@ func (s *SoftwareServer) recordUpdate(ctx context.Context, node string,
 	}
 
 	// Retire a reservation even if the database committed but lost the reply.
-	if stopErr := s.stopUpdate(node, op.Id, op.FencingToken, "record failed", true); stopErr != nil {
-		log.Errorf("Cannot retire update %s: %v", op.Id, stopErr)
+	if stopErr := s.stopUpdate(node, job.OperationId, op.FencingToken, "record failed", true); stopErr != nil {
+		log.Errorf("Cannot retire update %s: %v", job.OperationId, stopErr)
 	}
 	return nil, status.Error(codes.Unavailable, "cannot record update")
 }
@@ -186,11 +196,12 @@ func (s *SoftwareServer) operationStatus(job *db.ManagedUpdate) (string, error) 
 	if !time.Now().Before(job.ExpiresAt) {
 		return copr.StatusTimeout, nil
 	}
-	op, err := s.opManager.Get(job.OperationId)
+	lock := lockOf(job)
+	op, err := s.opManager.Get(lock)
 	if err != nil {
 		return "", err
 	}
-	if op == nil || op.Id != job.OperationId || op.FencingToken != job.Fence ||
+	if op == nil || op.Id != lock || op.FencingToken != job.Fence ||
 		op.ResourceKey != "node:"+job.NodeId ||
 		op.Type != copr.TypeUpdateSoftware {
 		return "", errors.New("operation owner mismatch")
@@ -398,6 +409,9 @@ func (s *SoftwareServer) notifyResult(job *db.ManagedUpdate) error {
 	} else if err := json.Unmarshal(job.Result, &result); err != nil {
 		return err
 	}
+	if job.LockId != "" {
+		return s.notifyHeld(job, result.Phase)
+	}
 	state, err := s.operationStatus(job)
 	if err != nil {
 		return err
@@ -429,6 +443,19 @@ func (s *SoftwareServer) notifyResult(job *db.ManagedUpdate) error {
 		Version:      job.Tag,
 		OperationId:  job.OperationId,
 		FencingToken: job.Fence,
+	})
+}
+
+func (s *SoftwareServer) notifyHeld(job *db.ManagedUpdate, phase string) error {
+	action := "failed"
+	if phase == "completed" {
+		action = "completed"
+	}
+	route := s.nodeFeederRoutingKey.SetObject("update").SetAction(action).MustBuild()
+	return s.msgbus.PublishRequest(route, &epb.SoftwareUpdateResultEvent{
+		NodeId:  job.NodeId,
+		Name:    job.Name,
+		Version: job.Tag,
 	})
 }
 

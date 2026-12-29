@@ -79,6 +79,8 @@ message UpdateSoftwareRequest {
     string nodeId = 1;
     string tag = 2;
     string name = 3;
+    string operationId = 4 [json_name = "operation_id"];
+    uint64 fencingToken = 5 [json_name = "fencing_token"];
 }
 message UpdateSoftwareResponse {
     string message = 1;
