@@ -29,7 +29,8 @@ func TestPackageClient_Get(t *testing.T) {
 			assert.Equal(tt, req.URL.String(), dataplan.PackageEndpoint+"/"+testUuid)
 
 			// fake package info
-			pkg := `{"package":{"uuid": "03cb753f-5e03-4c97-8e47-625115476c72", "active": true, "currency": "USD"}}`
+			pkg := `{"package":{"uuid": "03cb753f-5e03-4c97-8e47-625115476c72", ` +
+				`"active": true, "currency": "USD"}}`
 
 			// Send mock response
 			return &http.Response{
@@ -119,6 +120,67 @@ func TestPackageClient_Get(t *testing.T) {
 	})
 }
 
+func TestPackageClient_GetIncludingDeleted(t *testing.T) {
+	t.Run("PackageFound", func(tt *testing.T) {
+		mockTransport := func(req *http.Request) *http.Response {
+			assert.Equal(tt, dataplan.PackageEndpoint+"/"+testUuid, req.URL.Path)
+			assert.Equal(tt, "true", req.URL.Query().Get("include_deleted"))
+
+			pkg := `{"package":{"uuid": "03cb753f-5e03-4c97-8e47-625115476c72", ` +
+				`"active": false, "currency": "USD"}}`
+
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(bytes.NewBufferString(pkg)),
+				Header:     make(http.Header),
+			}
+		}
+
+		testPackageClient := dataplan.NewPackageClient("")
+		testPackageClient.R.C.SetTransport(RoundTripFunc(mockTransport))
+
+		p, err := testPackageClient.GetIncludingDeleted(testUuid)
+
+		assert.NoError(tt, err)
+		assert.Equal(tt, testUuid, p.Id)
+		assert.False(tt, p.IsActive)
+	})
+
+	t.Run("PackageNotFound", func(tt *testing.T) {
+		mockTransport := func(req *http.Request) *http.Response {
+			assert.Equal(tt, "true", req.URL.Query().Get("include_deleted"))
+
+			return &http.Response{
+				StatusCode: 404,
+				Body:       io.NopCloser(bytes.NewBufferString(`{"error":"not found"}`)),
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+			}
+		}
+
+		testPackageClient := dataplan.NewPackageClient("")
+		testPackageClient.R.C.SetTransport(RoundTripFunc(mockTransport))
+
+		p, err := testPackageClient.GetIncludingDeleted(testUuid)
+
+		assert.Error(tt, err)
+		assert.Nil(tt, p)
+	})
+
+	t.Run("RequestFailure", func(tt *testing.T) {
+		mockTransport := func(req *http.Request) *http.Response {
+			return nil
+		}
+
+		testPackageClient := dataplan.NewPackageClient("")
+		testPackageClient.R.C.SetTransport(RoundTripFunc(mockTransport))
+
+		p, err := testPackageClient.GetIncludingDeleted(testUuid)
+
+		assert.Error(tt, err)
+		assert.Nil(tt, p)
+	})
+}
+
 func TestPackageClient_Add(t *testing.T) {
 	t.Run("PackageAdded", func(tt *testing.T) {
 		mockTransport := func(req *http.Request) *http.Response {
@@ -126,7 +188,8 @@ func TestPackageClient_Add(t *testing.T) {
 			assert.Equal(tt, req.URL.String(), dataplan.PackageEndpoint)
 
 			// fake package info
-			pkg := `{"package":{"uuid": "03cb753f-5e03-4c97-8e47-625115476c72", "active": true}}`
+			pkg := `{"package":{"uuid": "03cb753f-5e03-4c97-8e47-625115476c72", ` +
+				`"active": true}}`
 
 			// Send mock response
 			return &http.Response{
