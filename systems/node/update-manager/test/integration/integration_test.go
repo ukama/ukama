@@ -112,3 +112,14 @@ func TestWindow(t *testing.T) {
 	})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
+
+func TestLatestRun(t *testing.T) {
+	c := newClient(t)
+	ctx := newContext(t)
+
+	_, err := c.GetLatestRun(ctx, &pb.GetLatestRunRequest{NetworkId: uuid.NewV4().String()})
+	assert.Equal(t, codes.NotFound, status.Code(err))
+
+	_, err = c.GetLatestRun(ctx, &pb.GetLatestRunRequest{NetworkId: "not-a-uuid"})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}

@@ -192,6 +192,11 @@ func (u *Updater) updateApps(ctx context.Context, run *db.Run) bool {
 	}
 	slices.Sort(apps)
 
+	locks := make(map[string]db.Lock, len(run.Locks))
+	for _, lock := range run.Locks {
+		locks[lock.NodeId] = lock
+	}
+
 	for _, app := range apps {
 		var tasks []*db.Task
 		for i := range run.Tasks {
@@ -205,9 +210,15 @@ func (u *Updater) updateApps(ctx context.Context, run *db.Run) bool {
 			if task.Status != db.TaskPending && task.Status != db.TaskSent {
 				continue
 			}
+			lock, ok := locks[task.NodeId]
+			if !ok {
+				log.Errorf("Run %s has no lock for node %s", run.Id, task.NodeId)
+				u.setTask(task, db.TaskFailed)
+				continue
+			}
 			u.setTask(task, db.TaskSent)
-			if err := u.software.Update(task.NodeId, task.AppName,
-				task.Version); err != nil {
+			if err := u.software.Update(task.NodeId, task.AppName, task.Version,
+				lock.OperationId, lock.FencingToken); err != nil {
 				log.Errorf("Run %s update of %s to %s refused for node %s: %v", run.Id,
 					task.AppName, task.Version, task.NodeId, err)
 				u.setTask(task, db.TaskFailed)

@@ -80,6 +80,36 @@ func (_m *RunRepo) Exists(networkId uuid.UUID, windowStart time.Time) (bool, err
 	return r0, r1
 }
 
+// GetLatest provides a mock function with given fields: networkId
+func (_m *RunRepo) GetLatest(networkId uuid.UUID) (*db.Run, error) {
+	ret := _m.Called(networkId)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetLatest")
+	}
+
+	var r0 *db.Run
+	var r1 error
+	if rf, ok := ret.Get(0).(func(uuid.UUID) (*db.Run, error)); ok {
+		return rf(networkId)
+	}
+	if rf, ok := ret.Get(0).(func(uuid.UUID) *db.Run); ok {
+		r0 = rf(networkId)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.Run)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(uuid.UUID) error); ok {
+		r1 = rf(networkId)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetUnfinished provides a mock function with given fields: networkId
 func (_m *RunRepo) GetUnfinished(networkId uuid.UUID) (*db.Run, error) {
 	ret := _m.Called(networkId)

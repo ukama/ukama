@@ -81,7 +81,7 @@ func initDb() sql.Db {
 
 func runGrpcServer(gormDb sql.Db) {
 	updateManager := server.NewUpdateManagerServer(svcConf.OrgName,
-		db.NewWindowRepo(gormDb))
+		db.NewWindowRepo(gormDb), db.NewRunRepo(gormDb))
 
 	grpcSrv := ugrpc.NewGrpcServer(*svcConf.Grpc, func(s *grpc.Server) {
 		pb.RegisterUpdateManagerServiceServer(s, updateManager)

@@ -115,6 +115,11 @@ func TestRun_UpdatesAppsOneAtATime(t *testing.T) {
 		{OperationId: "op-a", NodeId: nodeA, FencingToken: 7},
 		{OperationId: "op-b", NodeId: nodeB, FencingToken: 8},
 	}
+	assert.Equal(t, map[string]db.Lock{
+		nodeB + "|gpsd|1.0.0":   locks[1],
+		nodeA + "|meshd|1.2.3":  locks[0],
+		nodeB + "|meshd|v1.2.3": locks[1],
+	}, f.software.locks)
 	f.runs.AssertCalled(t, "SetLocks", run.Id, locks, db.RunLocked)
 	f.runs.AssertCalled(t, "SetStatus", run.Id, db.RunDone)
 	f.locks.AssertExpectations(t)
@@ -238,6 +243,33 @@ func TestRun_RestartedRunDoesNotSendAgain(t *testing.T) {
 	f.locks.AssertNotCalled(t, "Start", mock.Anything)
 	f.runs.AssertNotCalled(t, "AddTasks", mock.Anything, mock.Anything)
 	f.locks.AssertExpectations(t)
+}
+
+func TestRun_TaskWithoutLockFails(t *testing.T) {
+	network := uuid.NewV4()
+	run := pendingRun(network)
+	run.Status = db.RunUpdating
+	run.Locks = []db.Lock{{OperationId: "op-a", NodeId: nodeA, FencingToken: 7}}
+	run.Tasks = []db.Task{
+		{Id: uuid.NewV4(), RunId: run.Id, NodeId: nodeA, AppName: "meshd",
+			Version: "1.2.3", Status: db.TaskPending},
+		{Id: uuid.NewV4(), RunId: run.Id, NodeId: nodeB, AppName: "meshd",
+			Version: "1.2.3", Status: db.TaskPending},
+	}
+	f := newUpdaterFixture(utc(28, 2, 0))
+	f.acceptRunWrites()
+	f.software.add(nodeA, "meshd", "1.2.2", "1.2.3", ukama.UpdateAvailable)
+	f.software.add(nodeB, "meshd", "1.2.2", "1.2.3", ukama.UpdateAvailable)
+	f.locks.On("Complete", "op-a", uint64(7), pkg.ServiceName, releaseReason).
+		Return(nil, nil).Once()
+
+	f.updater.run(context.TODO(), run)
+
+	assert.Equal(t, []string{nodeA + "|meshd|1.2.3"}, f.software.sent())
+	assert.Equal(t, map[string]db.TaskStatus{
+		nodeA + "|meshd": db.TaskDone,
+		nodeB + "|meshd": db.TaskFailed,
+	}, taskStatuses(run))
 }
 
 func TestRun_FailedTaskDoesNotStopTheRun(t *testing.T) {

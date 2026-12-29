@@ -26,8 +26,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	UpdateManagerService_SetWindow_FullMethodName = "/ukama.node.updatemanager.v1.UpdateManagerService/SetWindow"
-	UpdateManagerService_GetWindow_FullMethodName = "/ukama.node.updatemanager.v1.UpdateManagerService/GetWindow"
+	UpdateManagerService_SetWindow_FullMethodName    = "/ukama.node.updatemanager.v1.UpdateManagerService/SetWindow"
+	UpdateManagerService_GetWindow_FullMethodName    = "/ukama.node.updatemanager.v1.UpdateManagerService/GetWindow"
+	UpdateManagerService_GetLatestRun_FullMethodName = "/ukama.node.updatemanager.v1.UpdateManagerService/GetLatestRun"
 )
 
 // UpdateManagerServiceClient is the client API for UpdateManagerService service.
@@ -36,6 +37,7 @@ const (
 type UpdateManagerServiceClient interface {
 	SetWindow(ctx context.Context, in *SetWindowRequest, opts ...grpc.CallOption) (*SetWindowResponse, error)
 	GetWindow(ctx context.Context, in *GetWindowRequest, opts ...grpc.CallOption) (*GetWindowResponse, error)
+	GetLatestRun(ctx context.Context, in *GetLatestRunRequest, opts ...grpc.CallOption) (*GetLatestRunResponse, error)
 }
 
 type updateManagerServiceClient struct {
@@ -66,12 +68,23 @@ func (c *updateManagerServiceClient) GetWindow(ctx context.Context, in *GetWindo
 	return out, nil
 }
 
+func (c *updateManagerServiceClient) GetLatestRun(ctx context.Context, in *GetLatestRunRequest, opts ...grpc.CallOption) (*GetLatestRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLatestRunResponse)
+	err := c.cc.Invoke(ctx, UpdateManagerService_GetLatestRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // UpdateManagerServiceServer is the server API for UpdateManagerService service.
 // All implementations must embed UnimplementedUpdateManagerServiceServer
 // for forward compatibility.
 type UpdateManagerServiceServer interface {
 	SetWindow(context.Context, *SetWindowRequest) (*SetWindowResponse, error)
 	GetWindow(context.Context, *GetWindowRequest) (*GetWindowResponse, error)
+	GetLatestRun(context.Context, *GetLatestRunRequest) (*GetLatestRunResponse, error)
 	mustEmbedUnimplementedUpdateManagerServiceServer()
 }
 
@@ -87,6 +100,9 @@ func (UnimplementedUpdateManagerServiceServer) SetWindow(context.Context, *SetWi
 }
 func (UnimplementedUpdateManagerServiceServer) GetWindow(context.Context, *GetWindowRequest) (*GetWindowResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetWindow not implemented")
+}
+func (UnimplementedUpdateManagerServiceServer) GetLatestRun(context.Context, *GetLatestRunRequest) (*GetLatestRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLatestRun not implemented")
 }
 func (UnimplementedUpdateManagerServiceServer) mustEmbedUnimplementedUpdateManagerServiceServer() {}
 func (UnimplementedUpdateManagerServiceServer) testEmbeddedByValue()                              {}
@@ -145,6 +161,24 @@ func _UpdateManagerService_GetWindow_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _UpdateManagerService_GetLatestRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLatestRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UpdateManagerServiceServer).GetLatestRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: UpdateManagerService_GetLatestRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UpdateManagerServiceServer).GetLatestRun(ctx, req.(*GetLatestRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // UpdateManagerService_ServiceDesc is the grpc.ServiceDesc for UpdateManagerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -159,6 +193,10 @@ var UpdateManagerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetWindow",
 			Handler:    _UpdateManagerService_GetWindow_Handler,
+		},
+		{
+			MethodName: "GetLatestRun",
+			Handler:    _UpdateManagerService_GetLatestRun_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

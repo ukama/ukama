@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -34,12 +35,15 @@ type UpdateManagerServer struct {
 	pb.UnimplementedUpdateManagerServiceServer
 	orgName string
 	windows db.WindowRepo
+	runs    db.RunRepo
 }
 
-func NewUpdateManagerServer(orgName string, windows db.WindowRepo) *UpdateManagerServer {
+func NewUpdateManagerServer(orgName string, windows db.WindowRepo,
+	runs db.RunRepo) *UpdateManagerServer {
 	return &UpdateManagerServer{
 		orgName: orgName,
 		windows: windows,
+		runs:    runs,
 	}
 }
 
@@ -107,6 +111,22 @@ func (s *UpdateManagerServer) GetWindow(ctx context.Context,
 	return &pb.GetWindowResponse{Window: dbWindowToPb(window)}, nil
 }
 
+func (s *UpdateManagerServer) GetLatestRun(ctx context.Context,
+	req *pb.GetLatestRunRequest) (*pb.GetLatestRunResponse, error) {
+	networkId, err := uuid.FromString(req.NetworkId)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"invalid format of network uuid. Error %s", err.Error())
+	}
+
+	run, err := s.runs.GetLatest(networkId)
+	if err != nil {
+		return nil, grpc.StoreErrorToGrpc(err, "run")
+	}
+
+	return &pb.GetLatestRunResponse{Run: dbRunToPb(run)}, nil
+}
+
 func windowDays(in []pb.Weekday) ([]int32, error) {
 	if len(in) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "at least one day is required")
@@ -145,5 +165,44 @@ func dbWindowToPb(window *db.Window) *pb.Window {
 		EndTime:   window.EndTime,
 		Timezone:  window.Timezone,
 		UpdatedAt: timestamppb.New(window.UpdatedAt),
+	}
+}
+
+func dbRunToPb(run *db.Run) *pb.Run {
+	byApp := map[string]*pb.AppTasks{}
+	apps := []*pb.AppTasks{}
+	for _, task := range run.Tasks {
+		app, ok := byApp[task.AppName]
+		if !ok {
+			app = &pb.AppTasks{Name: task.AppName}
+			byApp[task.AppName] = app
+			apps = append(apps, app)
+		}
+		switch task.Status {
+		case db.TaskPending:
+			app.Pending++
+		case db.TaskSent:
+			app.Sent++
+		case db.TaskInProgress:
+			app.InProgress++
+		case db.TaskDone:
+			app.Done++
+		case db.TaskFailed:
+			app.Failed++
+		}
+	}
+	slices.SortFunc(apps, func(a, b *pb.AppTasks) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+
+	return &pb.Run{
+		Id:          run.Id.String(),
+		NetworkId:   run.NetworkId.String(),
+		Status:      run.Status.String(),
+		WindowStart: timestamppb.New(run.WindowStart),
+		WindowEnd:   timestamppb.New(run.WindowEnd),
+		CreatedAt:   timestamppb.New(run.CreatedAt),
+		UpdatedAt:   timestamppb.New(run.UpdatedAt),
+		Apps:        apps,
 	}
 }

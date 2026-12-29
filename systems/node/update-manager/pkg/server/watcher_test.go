@@ -43,6 +43,7 @@ type fakeSoftware struct {
 	mu      sync.Mutex
 	rows    []*spb.Software
 	updates []string
+	locks   map[string]db.Lock
 	refuse  map[string]error
 	listErr error
 }
@@ -83,12 +84,13 @@ func (f *fakeSoftware) List(nodeId string, status upb.SoftwareStatus,
 	return out, nil
 }
 
-func (f *fakeSoftware) Update(nodeId, app, version string) error {
+func (f *fakeSoftware) Update(nodeId, app, version, lockId string, lockToken uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	key := strings.Join([]string{nodeId, app, version}, "|")
 	f.updates = append(f.updates, key)
+	f.locks[key] = db.Lock{OperationId: lockId, NodeId: nodeId, FencingToken: lockToken}
 	if err := f.refuse[key]; err != nil {
 		return err
 	}
@@ -124,7 +126,7 @@ func newUpdaterFixture(now time.Time) *updaterFixture {
 		runs:     &mocks.RunRepo{},
 		nodes:    &cmocks.NodeClient{},
 		locks:    &cmocks.ManagerClient{},
-		software: &fakeSoftware{refuse: map[string]error{}},
+		software: &fakeSoftware{refuse: map[string]error{}, locks: map[string]db.Lock{}},
 	}
 	f.updater = NewUpdater(f.windows, f.runs, f.nodes, f.locks, f.software,
 		UpdaterConfig{

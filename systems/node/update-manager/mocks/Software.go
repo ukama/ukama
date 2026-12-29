@@ -49,17 +49,17 @@ func (_m *Software) List(nodeId string, status ukama.SoftwareStatus, app string)
 	return r0, r1
 }
 
-// Update provides a mock function with given fields: nodeId, app, version
-func (_m *Software) Update(nodeId string, app string, version string) error {
-	ret := _m.Called(nodeId, app, version)
+// Update provides a mock function with given fields: nodeId, app, version, lockId, lockToken
+func (_m *Software) Update(nodeId string, app string, version string, lockId string, lockToken uint64) error {
+	ret := _m.Called(nodeId, app, version, lockId, lockToken)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Update")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(string, string, string) error); ok {
-		r0 = rf(nodeId, app, version)
+	if rf, ok := ret.Get(0).(func(string, string, string, string, uint64) error); ok {
+		r0 = rf(nodeId, app, version, lockId, lockToken)
 	} else {
 		r0 = ret.Error(0)
 	}

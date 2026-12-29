@@ -114,6 +114,44 @@ func TestRunRepoGetUnfinished_NotFound(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestRunRepoGetLatest(t *testing.T) {
+	mock, repo := setupRunRepo(t)
+	run := testRun()
+	taskId := uuid.NewV4()
+	now := time.Now()
+
+	mock.ExpectQuery(`SELECT \* FROM "runs" WHERE network_id = \$1 `+
+		`ORDER BY created_at DESC,"runs"."id" LIMIT \$2`).
+		WithArgs(run.NetworkId, 1).
+		WillReturnRows(sqlmock.NewRows(runColumns).AddRow(run.Id, run.NetworkId,
+			run.WindowStart, run.WindowEnd, int64(RunDone), "null", now, now))
+	mock.ExpectQuery(`SELECT \* FROM "tasks" WHERE "tasks"."run_id" = \$1`).
+		WithArgs(run.Id).
+		WillReturnRows(sqlmock.NewRows(taskColumns).AddRow(taskId, run.Id, testNode,
+			"meshd", "1.2.3", int64(TaskDone), now, now))
+
+	got, err := repo.GetLatest(run.NetworkId)
+
+	require.NoError(t, err)
+	assert.Equal(t, run.Id, got.Id)
+	assert.Equal(t, RunDone, got.Status)
+	require.Len(t, got.Tasks, 1)
+	assert.Equal(t, TaskDone, got.Tasks[0].Status)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunRepoGetLatest_NotFound(t *testing.T) {
+	mock, repo := setupRunRepo(t)
+
+	mock.ExpectQuery(`SELECT \* FROM "runs"`).WillReturnError(gorm.ErrRecordNotFound)
+
+	got, err := repo.GetLatest(uuid.NewV4())
+
+	assert.Nil(t, got)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestRunRepoExists(t *testing.T) {
 	for _, count := range []int64{0, 1} {
 		mock, repo := setupRunRepo(t)

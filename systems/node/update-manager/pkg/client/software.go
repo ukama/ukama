@@ -22,7 +22,7 @@ import (
 
 type Software interface {
 	List(nodeId string, status upb.SoftwareStatus, app string) ([]*pb.Software, error)
-	Update(nodeId, app, version string) error
+	Update(nodeId, app, version, lockId string, lockToken uint64) error
 	Close()
 }
 
@@ -65,14 +65,16 @@ func (s *software) List(nodeId string, status upb.SoftwareStatus,
 	return resp.Software, nil
 }
 
-func (s *software) Update(nodeId, app, version string) error {
+func (s *software) Update(nodeId, app, version, lockId string, lockToken uint64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 
 	_, err := s.client.UpdateSoftware(ctx, &pb.UpdateSoftwareRequest{
-		NodeId: nodeId,
-		Name:   app,
-		Tag:    version,
+		NodeId:       nodeId,
+		Name:         app,
+		Tag:          version,
+		OperationId:  lockId,
+		FencingToken: lockToken,
 	})
 	return err
 }

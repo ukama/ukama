@@ -399,6 +399,278 @@ func (x *GetWindowResponse) GetWindow() *Window {
 	return nil
 }
 
+type AppTasks struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Pending       uint32                 `protobuf:"varint,2,opt,name=pending,proto3" json:"pending,omitempty"`
+	Sent          uint32                 `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
+	InProgress    uint32                 `protobuf:"varint,4,opt,name=inProgress,proto3" json:"inProgress,omitempty"`
+	Done          uint32                 `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
+	Failed        uint32                 `protobuf:"varint,6,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppTasks) Reset() {
+	*x = AppTasks{}
+	mi := &file_update_manager_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppTasks) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppTasks) ProtoMessage() {}
+
+func (x *AppTasks) ProtoReflect() protoreflect.Message {
+	mi := &file_update_manager_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppTasks.ProtoReflect.Descriptor instead.
+func (*AppTasks) Descriptor() ([]byte, []int) {
+	return file_update_manager_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AppTasks) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AppTasks) GetPending() uint32 {
+	if x != nil {
+		return x.Pending
+	}
+	return 0
+}
+
+func (x *AppTasks) GetSent() uint32 {
+	if x != nil {
+		return x.Sent
+	}
+	return 0
+}
+
+func (x *AppTasks) GetInProgress() uint32 {
+	if x != nil {
+		return x.InProgress
+	}
+	return 0
+}
+
+func (x *AppTasks) GetDone() uint32 {
+	if x != nil {
+		return x.Done
+	}
+	return 0
+}
+
+func (x *AppTasks) GetFailed() uint32 {
+	if x != nil {
+		return x.Failed
+	}
+	return 0
+}
+
+type Run struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	NetworkId     string                 `protobuf:"bytes,2,opt,name=networkId,proto3" json:"networkId,omitempty"`
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	WindowStart   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=windowStart,proto3" json:"windowStart,omitempty"`
+	WindowEnd     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=windowEnd,proto3" json:"windowEnd,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=createdAt,proto3" json:"createdAt,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updatedAt,proto3" json:"updatedAt,omitempty"`
+	Apps          []*AppTasks            `protobuf:"bytes,8,rep,name=apps,proto3" json:"apps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Run) Reset() {
+	*x = Run{}
+	mi := &file_update_manager_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Run) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Run) ProtoMessage() {}
+
+func (x *Run) ProtoReflect() protoreflect.Message {
+	mi := &file_update_manager_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Run.ProtoReflect.Descriptor instead.
+func (*Run) Descriptor() ([]byte, []int) {
+	return file_update_manager_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Run) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Run) GetNetworkId() string {
+	if x != nil {
+		return x.NetworkId
+	}
+	return ""
+}
+
+func (x *Run) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Run) GetWindowStart() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowStart
+	}
+	return nil
+}
+
+func (x *Run) GetWindowEnd() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowEnd
+	}
+	return nil
+}
+
+func (x *Run) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *Run) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *Run) GetApps() []*AppTasks {
+	if x != nil {
+		return x.Apps
+	}
+	return nil
+}
+
+type GetLatestRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId     string                 `protobuf:"bytes,1,opt,name=networkId,proto3" json:"networkId,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLatestRunRequest) Reset() {
+	*x = GetLatestRunRequest{}
+	mi := &file_update_manager_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLatestRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLatestRunRequest) ProtoMessage() {}
+
+func (x *GetLatestRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_update_manager_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLatestRunRequest.ProtoReflect.Descriptor instead.
+func (*GetLatestRunRequest) Descriptor() ([]byte, []int) {
+	return file_update_manager_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GetLatestRunRequest) GetNetworkId() string {
+	if x != nil {
+		return x.NetworkId
+	}
+	return ""
+}
+
+type GetLatestRunResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Run           *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLatestRunResponse) Reset() {
+	*x = GetLatestRunResponse{}
+	mi := &file_update_manager_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLatestRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLatestRunResponse) ProtoMessage() {}
+
+func (x *GetLatestRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_update_manager_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLatestRunResponse.ProtoReflect.Descriptor instead.
+func (*GetLatestRunResponse) Descriptor() ([]byte, []int) {
+	return file_update_manager_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetLatestRunResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
 var File_update_manager_proto protoreflect.FileDescriptor
 
 const file_update_manager_proto_rawDesc = "" +
@@ -424,7 +696,29 @@ const file_update_manager_proto_rawDesc = "" +
 	"\x10GetWindowRequest\x12'\n" +
 	"\tnetworkId\x18\x01 \x01(\tB\t\xe2\xdf\x1f\x05X\x01\x90\x01\x04R\tnetworkId\"P\n" +
 	"\x11GetWindowResponse\x12;\n" +
-	"\x06window\x18\x01 \x01(\v2#.ukama.node.updatemanager.v1.WindowR\x06window*e\n" +
+	"\x06window\x18\x01 \x01(\v2#.ukama.node.updatemanager.v1.WindowR\x06window\"\x98\x01\n" +
+	"\bAppTasks\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\apending\x18\x02 \x01(\rR\apending\x12\x12\n" +
+	"\x04sent\x18\x03 \x01(\rR\x04sent\x12\x1e\n" +
+	"\n" +
+	"inProgress\x18\x04 \x01(\rR\n" +
+	"inProgress\x12\x12\n" +
+	"\x04done\x18\x05 \x01(\rR\x04done\x12\x16\n" +
+	"\x06failed\x18\x06 \x01(\rR\x06failed\"\xf2\x02\n" +
+	"\x03Run\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
+	"\tnetworkId\x18\x02 \x01(\tR\tnetworkId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12<\n" +
+	"\vwindowStart\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x128\n" +
+	"\twindowEnd\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\twindowEnd\x128\n" +
+	"\tcreatedAt\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x128\n" +
+	"\tupdatedAt\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x129\n" +
+	"\x04apps\x18\b \x03(\v2%.ukama.node.updatemanager.v1.AppTasksR\x04apps\">\n" +
+	"\x13GetLatestRunRequest\x12'\n" +
+	"\tnetworkId\x18\x01 \x01(\tB\t\xe2\xdf\x1f\x05X\x01\x90\x01\x04R\tnetworkId\"J\n" +
+	"\x14GetLatestRunResponse\x122\n" +
+	"\x03run\x18\x01 \x01(\v2 .ukama.node.updatemanager.v1.RunR\x03run*e\n" +
 	"\aWeekday\x12\n" +
 	"\n" +
 	"\x06SUNDAY\x10\x00\x12\n" +
@@ -435,10 +729,11 @@ const file_update_manager_proto_rawDesc = "" +
 	"\bTHURSDAY\x10\x04\x12\n" +
 	"\n" +
 	"\x06FRIDAY\x10\x05\x12\f\n" +
-	"\bSATURDAY\x10\x062\xee\x01\n" +
+	"\bSATURDAY\x10\x062\xe3\x02\n" +
 	"\x14UpdateManagerService\x12j\n" +
 	"\tSetWindow\x12-.ukama.node.updatemanager.v1.SetWindowRequest\x1a..ukama.node.updatemanager.v1.SetWindowResponse\x12j\n" +
-	"\tGetWindow\x12-.ukama.node.updatemanager.v1.GetWindowRequest\x1a..ukama.node.updatemanager.v1.GetWindowResponseB;Z9github.com/ukama/ukama/systems/node/update-manager/pb/genb\x06proto3"
+	"\tGetWindow\x12-.ukama.node.updatemanager.v1.GetWindowRequest\x1a..ukama.node.updatemanager.v1.GetWindowResponse\x12s\n" +
+	"\fGetLatestRun\x120.ukama.node.updatemanager.v1.GetLatestRunRequest\x1a1.ukama.node.updatemanager.v1.GetLatestRunResponseB;Z9github.com/ukama/ukama/systems/node/update-manager/pb/genb\x06proto3"
 
 var (
 	file_update_manager_proto_rawDescOnce sync.Once
@@ -453,7 +748,7 @@ func file_update_manager_proto_rawDescGZIP() []byte {
 }
 
 var file_update_manager_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_update_manager_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_update_manager_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_update_manager_proto_goTypes = []any{
 	(Weekday)(0),                  // 0: ukama.node.updatemanager.v1.Weekday
 	(*Window)(nil),                // 1: ukama.node.updatemanager.v1.Window
@@ -461,23 +756,35 @@ var file_update_manager_proto_goTypes = []any{
 	(*SetWindowResponse)(nil),     // 3: ukama.node.updatemanager.v1.SetWindowResponse
 	(*GetWindowRequest)(nil),      // 4: ukama.node.updatemanager.v1.GetWindowRequest
 	(*GetWindowResponse)(nil),     // 5: ukama.node.updatemanager.v1.GetWindowResponse
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
+	(*AppTasks)(nil),              // 6: ukama.node.updatemanager.v1.AppTasks
+	(*Run)(nil),                   // 7: ukama.node.updatemanager.v1.Run
+	(*GetLatestRunRequest)(nil),   // 8: ukama.node.updatemanager.v1.GetLatestRunRequest
+	(*GetLatestRunResponse)(nil),  // 9: ukama.node.updatemanager.v1.GetLatestRunResponse
+	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
 }
 var file_update_manager_proto_depIdxs = []int32{
-	0, // 0: ukama.node.updatemanager.v1.Window.days:type_name -> ukama.node.updatemanager.v1.Weekday
-	6, // 1: ukama.node.updatemanager.v1.Window.updatedAt:type_name -> google.protobuf.Timestamp
-	0, // 2: ukama.node.updatemanager.v1.SetWindowRequest.days:type_name -> ukama.node.updatemanager.v1.Weekday
-	1, // 3: ukama.node.updatemanager.v1.SetWindowResponse.window:type_name -> ukama.node.updatemanager.v1.Window
-	1, // 4: ukama.node.updatemanager.v1.GetWindowResponse.window:type_name -> ukama.node.updatemanager.v1.Window
-	2, // 5: ukama.node.updatemanager.v1.UpdateManagerService.SetWindow:input_type -> ukama.node.updatemanager.v1.SetWindowRequest
-	4, // 6: ukama.node.updatemanager.v1.UpdateManagerService.GetWindow:input_type -> ukama.node.updatemanager.v1.GetWindowRequest
-	3, // 7: ukama.node.updatemanager.v1.UpdateManagerService.SetWindow:output_type -> ukama.node.updatemanager.v1.SetWindowResponse
-	5, // 8: ukama.node.updatemanager.v1.UpdateManagerService.GetWindow:output_type -> ukama.node.updatemanager.v1.GetWindowResponse
-	7, // [7:9] is the sub-list for method output_type
-	5, // [5:7] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	0,  // 0: ukama.node.updatemanager.v1.Window.days:type_name -> ukama.node.updatemanager.v1.Weekday
+	10, // 1: ukama.node.updatemanager.v1.Window.updatedAt:type_name -> google.protobuf.Timestamp
+	0,  // 2: ukama.node.updatemanager.v1.SetWindowRequest.days:type_name -> ukama.node.updatemanager.v1.Weekday
+	1,  // 3: ukama.node.updatemanager.v1.SetWindowResponse.window:type_name -> ukama.node.updatemanager.v1.Window
+	1,  // 4: ukama.node.updatemanager.v1.GetWindowResponse.window:type_name -> ukama.node.updatemanager.v1.Window
+	10, // 5: ukama.node.updatemanager.v1.Run.windowStart:type_name -> google.protobuf.Timestamp
+	10, // 6: ukama.node.updatemanager.v1.Run.windowEnd:type_name -> google.protobuf.Timestamp
+	10, // 7: ukama.node.updatemanager.v1.Run.createdAt:type_name -> google.protobuf.Timestamp
+	10, // 8: ukama.node.updatemanager.v1.Run.updatedAt:type_name -> google.protobuf.Timestamp
+	6,  // 9: ukama.node.updatemanager.v1.Run.apps:type_name -> ukama.node.updatemanager.v1.AppTasks
+	7,  // 10: ukama.node.updatemanager.v1.GetLatestRunResponse.run:type_name -> ukama.node.updatemanager.v1.Run
+	2,  // 11: ukama.node.updatemanager.v1.UpdateManagerService.SetWindow:input_type -> ukama.node.updatemanager.v1.SetWindowRequest
+	4,  // 12: ukama.node.updatemanager.v1.UpdateManagerService.GetWindow:input_type -> ukama.node.updatemanager.v1.GetWindowRequest
+	8,  // 13: ukama.node.updatemanager.v1.UpdateManagerService.GetLatestRun:input_type -> ukama.node.updatemanager.v1.GetLatestRunRequest
+	3,  // 14: ukama.node.updatemanager.v1.UpdateManagerService.SetWindow:output_type -> ukama.node.updatemanager.v1.SetWindowResponse
+	5,  // 15: ukama.node.updatemanager.v1.UpdateManagerService.GetWindow:output_type -> ukama.node.updatemanager.v1.GetWindowResponse
+	9,  // 16: ukama.node.updatemanager.v1.UpdateManagerService.GetLatestRun:output_type -> ukama.node.updatemanager.v1.GetLatestRunResponse
+	14, // [14:17] is the sub-list for method output_type
+	11, // [11:14] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_update_manager_proto_init() }
@@ -491,7 +798,7 @@ func file_update_manager_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_update_manager_proto_rawDesc), len(file_update_manager_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

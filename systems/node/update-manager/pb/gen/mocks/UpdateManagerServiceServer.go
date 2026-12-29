@@ -14,6 +14,36 @@ type UpdateManagerServiceServer struct {
 	mock.Mock
 }
 
+// GetLatestRun provides a mock function with given fields: _a0, _a1
+func (_m *UpdateManagerServiceServer) GetLatestRun(_a0 context.Context, _a1 *gen.GetLatestRunRequest) (*gen.GetLatestRunResponse, error) {
+	ret := _m.Called(_a0, _a1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetLatestRun")
+	}
+
+	var r0 *gen.GetLatestRunResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, *gen.GetLatestRunRequest) (*gen.GetLatestRunResponse, error)); ok {
+		return rf(_a0, _a1)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, *gen.GetLatestRunRequest) *gen.GetLatestRunResponse); ok {
+		r0 = rf(_a0, _a1)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*gen.GetLatestRunResponse)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, *gen.GetLatestRunRequest) error); ok {
+		r1 = rf(_a0, _a1)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetWindow provides a mock function with given fields: _a0, _a1
 func (_m *UpdateManagerServiceServer) GetWindow(_a0 context.Context, _a1 *gen.GetWindowRequest) (*gen.GetWindowResponse, error) {
 	ret := _m.Called(_a0, _a1)

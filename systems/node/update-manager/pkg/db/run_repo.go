@@ -20,6 +20,7 @@ import (
 type RunRepo interface {
 	Add(run *Run) error
 	GetUnfinished(networkId uuid.UUID) (*Run, error)
+	GetLatest(networkId uuid.UUID) (*Run, error)
 	Exists(networkId uuid.UUID, windowStart time.Time) (bool, error)
 	SetLocks(id uuid.UUID, locks []Lock, status RunStatus) error
 	AddTasks(id uuid.UUID, tasks []Task) error
@@ -45,6 +46,16 @@ func (r *runRepo) GetUnfinished(networkId uuid.UUID) (*Run, error) {
 		Where("network_id = ? AND status NOT IN ?", networkId,
 			[]RunStatus{RunDone, RunNotStarted}).
 		Order("created_at").First(&run).Error
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (r *runRepo) GetLatest(networkId uuid.UUID) (*Run, error) {
+	var run Run
+	err := r.db.GetGormDb().Preload("Tasks").Where("network_id = ?", networkId).
+		Order("created_at DESC").First(&run).Error
 	if err != nil {
 		return nil, err
 	}

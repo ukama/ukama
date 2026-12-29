@@ -56,16 +56,18 @@ func TestSoftwareList_Error(t *testing.T) {
 func TestSoftwareUpdate(t *testing.T) {
 	svc := &mocks.SoftwareServiceClient{}
 	svc.On("UpdateSoftware", mock.Anything, &pb.UpdateSoftwareRequest{
-		NodeId: testNode,
-		Name:   "meshd",
-		Tag:    "1.2.3",
+		NodeId:       testNode,
+		Name:         "meshd",
+		Tag:          "1.2.3",
+		OperationId:  "op-a",
+		FencingToken: 7,
 	}).Return(&pb.UpdateSoftwareResponse{}, nil).Once()
 	svc.On("UpdateSoftware", mock.Anything, mock.Anything).
 		Return(nil, errors.New("node update pending")).Once()
 	software := NewSoftwareFromClient(svc, time.Second)
 
-	assert.NoError(t, software.Update(testNode, "meshd", "1.2.3"))
-	assert.Error(t, software.Update(testNode, "gpsd", "1.0.0"))
+	assert.NoError(t, software.Update(testNode, "meshd", "1.2.3", "op-a", 7))
+	assert.Error(t, software.Update(testNode, "gpsd", "1.0.0", "op-a", 7))
 	svc.AssertExpectations(t)
 }
 
