@@ -38,14 +38,19 @@ import {
 const schema = z
   .object({
     enabled: z.boolean(),
-    days: z
-      .array(z.nativeEnum(UpdateWeekdayEnum))
-      .min(1, 'Pick at least one day'),
+    days: z.array(z.nativeEnum(UpdateWeekdayEnum)),
     startTime: z.string().regex(CLOCK_TIME, 'Enter a start time'),
     endTime: z.string().regex(CLOCK_TIME, 'Enter an end time'),
     timezone: z.string().min(1, 'Pick a timezone'),
   })
   .superRefine((v, ctx) => {
+    if (v.enabled && v.days.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['days'],
+        message: 'Pick at least one day',
+      });
+    }
     if (!isClockTime(v.startTime) || !isClockTime(v.endTime)) return;
     // A window that is being turned off keeps whatever hours it already has.
     const ok = v.enabled
@@ -108,7 +113,8 @@ export default function AutoUpdateDialog({
     register,
     handleSubmit,
     setValue,
-    formState: { errors },
+    trigger,
+    formState: { errors, isSubmitted },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -212,16 +218,17 @@ export default function AutoUpdateDialog({
           <Switch
             edge="end"
             checked={enabled}
-            onChange={(e) =>
-              setValue('enabled', e.target.checked, { shouldDirty: true })
-            }
+            onChange={(e) => {
+              setValue('enabled', e.target.checked, { shouldDirty: true });
+              if (isSubmitted) void trigger();
+            }}
             slotProps={{
               input: { 'aria-label': 'Update nodes automatically' },
             }}
           />
         </div>
 
-        <Field label="Days" required error={errors.days?.message}>
+        <Field label="Days" required={enabled} error={errors.days?.message}>
           <Stack direction="row" gap={1} flexWrap="wrap">
             {WEEKDAYS.map((d) => (
               <Chip
