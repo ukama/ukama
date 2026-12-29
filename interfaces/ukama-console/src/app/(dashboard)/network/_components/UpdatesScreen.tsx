@@ -8,7 +8,7 @@
 'use client';
 
 /** Updates — every pending software update on the selected network's nodes. */
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -18,18 +18,24 @@ import TableRow from '@mui/material/TableRow';
 
 import { useNodesListQuery } from '@/client/graphql/nodes-list.generated';
 import { useSitesListQuery } from '@/client/graphql/sites-list.generated';
+import AppTabs from '@/components/AppTabs';
 import { EmptyState } from '@/components/EmptyState';
 import SkeletonTable from '@/components/data-table/SkeletonTable';
 import TableFooter from '@/components/data-table/TableFooter';
 import PageHeader from '@/components/PageHeader';
+import AutoUpdateCard from '@/features/software/AutoUpdateCard';
+import LastRunPanel from '@/features/software/LastRunPanel';
 import { softwareStatusMeta } from '@/features/software/softwareStatus';
 import { usePendingUpdates } from '@/features/software/usePendingUpdates';
 import { heldQuery } from '@/lib/heldQuery';
 import { POLL_OVERVIEW_MS, visiblePoll } from '@/lib/polling';
 import { useNetworkId, useNetworkQueryPending } from '@/lib/useNetworkId';
 
+const TABS = ['Pending', 'History'] as const;
+
 export default function UpdatesScreen() {
   const router = useRouter();
+  const [tab, setTab] = useState<string>(TABS[0]);
   const networkId = useNetworkId();
   const networkPending = useNetworkQueryPending();
 
@@ -170,12 +176,22 @@ export default function UpdatesScreen() {
         count={rows.length}
         sub="Software updates waiting on nodes in this network."
       />
-      <div className="card card-pad">
-        <div className="tbl-wrap">{content}</div>
-        {!loading && !errorMessage && (
-          <TableFooter count={rows.length} noun="pending updates" />
-        )}
-      </div>
+      <AutoUpdateCard networkId={networkId} pending={networkPending} />
+      <AppTabs tabs={TABS} value={tab} onChange={setTab} />
+      {tab === 'History' ? (
+        <div className="card card-pad">
+          <div className="tbl-wrap">
+            <LastRunPanel networkId={networkId} pending={networkPending} />
+          </div>
+        </div>
+      ) : (
+        <div className="card card-pad">
+          <div className="tbl-wrap">{content}</div>
+          {!loading && !errorMessage && (
+            <TableFooter count={rows.length} noun="pending updates" />
+          )}
+        </div>
+      )}
     </div>
   );
 }

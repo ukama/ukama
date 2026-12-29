@@ -742,6 +742,7 @@ export type Mutation = {
   restartSite: CBooleanResponse;
   setDefaultNetwork: CBooleanResponse;
   setSite: CBooleanResponse;
+  setUpdateWindow: UpdateWindow;
   toggleInternetSwitch: CBooleanResponse;
   toggleRFStatus: CBooleanResponse;
   toggleService: CBooleanResponse;
@@ -918,6 +919,11 @@ export type MutationSetDefaultNetworkArgs = {
 
 export type MutationSetSiteArgs = {
   data: SetSiteInputDto;
+};
+
+
+export type MutationSetUpdateWindowArgs = {
+  data: SetUpdateWindowInput;
 };
 
 
@@ -1526,6 +1532,7 @@ export type Query = {
   getInvitationsByEmail: InvitationsResDto;
   getKpiTimeSeries: GetKpiTimeSeriesDto;
   getKpiValues: GetKpiValuesDto;
+  getLatestUpdateRun?: Maybe<UpdateRun>;
   getMember: MemberDto;
   getMemberByUserId: MemberDto;
   getMembers: MembersResDto;
@@ -1575,6 +1582,7 @@ export type Query = {
   getSubscribersByNetwork: SubscribersResDto;
   getTimezones: TimezoneRes;
   getToken: TokenResDto;
+  getUpdateWindow?: Maybe<UpdateWindow>;
   getUser: UserResDto;
   inventoryView: InventoryView;
   isPackageNameAvailable: PackageNameAvailabilityResDto;
@@ -1656,6 +1664,11 @@ export type QueryGetKpiTimeSeriesArgs = {
 
 export type QueryGetKpiValuesArgs = {
   data: KpiValuesInput;
+};
+
+
+export type QueryGetLatestUpdateRunArgs = {
+  networkId: Scalars['String']['input'];
 };
 
 
@@ -1861,6 +1874,11 @@ export type QueryGetSubscribersByNetworkArgs = {
 
 export type QueryGetTokenArgs = {
   paymentId: Scalars['String']['input'];
+};
+
+
+export type QueryGetUpdateWindowArgs = {
+  networkId: Scalars['String']['input'];
 };
 
 
@@ -2088,6 +2106,15 @@ export type SetDefaultNetworkInputDto = {
 export type SetSiteInputDto = {
   siteId: Scalars['String']['input'];
   status: Scalars['Boolean']['input'];
+};
+
+export type SetUpdateWindowInput = {
+  days: Array<UpdateWeekdayEnum>;
+  enabled: Scalars['Boolean']['input'];
+  endTime: Scalars['String']['input'];
+  networkId: Scalars['String']['input'];
+  startTime: Scalars['String']['input'];
+  timezone?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SimAllocatePackageDto = {
@@ -2678,6 +2705,38 @@ export type UpdatePaymentInputDto = {
   paymentMethod?: InputMaybe<Scalars['String']['input']>;
 };
 
+export type UpdateRun = {
+  __typename?: 'UpdateRun';
+  apps: Array<UpdateRunApp>;
+  createdAt: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  networkId: Scalars['String']['output'];
+  status: UpdateRunStatusEnum;
+  updatedAt: Scalars['String']['output'];
+  windowEnd: Scalars['String']['output'];
+  windowStart: Scalars['String']['output'];
+};
+
+export type UpdateRunApp = {
+  __typename?: 'UpdateRunApp';
+  done: Scalars['Int']['output'];
+  failed: Scalars['Int']['output'];
+  inProgress: Scalars['Int']['output'];
+  name: Scalars['String']['output'];
+  pending: Scalars['Int']['output'];
+  sent: Scalars['Int']['output'];
+};
+
+/** Status of a scheduled update run */
+export enum UpdateRunStatusEnum {
+  Done = 'done',
+  Locked = 'locked',
+  NotStarted = 'not_started',
+  Pending = 'pending',
+  Unknown = 'unknown',
+  Updating = 'updating'
+}
+
 export type UpdateSiteInputDto = {
   name: Scalars['String']['input'];
 };
@@ -2695,6 +2754,28 @@ export type UpdateSubscriberInputDto = {
   name?: InputMaybe<Scalars['String']['input']>;
   phone?: InputMaybe<Scalars['String']['input']>;
   proof_of_identification?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** Days an update window can open on */
+export enum UpdateWeekdayEnum {
+  Friday = 'FRIDAY',
+  Monday = 'MONDAY',
+  Saturday = 'SATURDAY',
+  Sunday = 'SUNDAY',
+  Thursday = 'THURSDAY',
+  Tuesday = 'TUESDAY',
+  Wednesday = 'WEDNESDAY'
+}
+
+export type UpdateWindow = {
+  __typename?: 'UpdateWindow';
+  days: Array<UpdateWeekdayEnum>;
+  enabled: Scalars['Boolean']['output'];
+  endTime: Scalars['String']['output'];
+  networkId: Scalars['String']['output'];
+  startTime: Scalars['String']['output'];
+  timezone: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
 };
 
 export type UploadSimsInputDto = {

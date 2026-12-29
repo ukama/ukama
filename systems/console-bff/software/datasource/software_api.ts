@@ -13,18 +13,25 @@ import {
   PromoteReleaseInputDto,
   PromoteReleaseResponse,
   ReleaseCatalog,
+  SetUpdateWindowInput,
   Softwares,
   StringResponse,
+  UpdateRun,
   UpdateSoftwareInputDto,
+  UpdateWindow,
 } from "../resolvers/types";
 import {
+  isNotFound,
   mapPromoteRelease,
   mapReleaseCatalog,
   mapSoftwares,
+  mapUpdateRun,
   mapUpdateSoftware,
+  mapUpdateWindow,
 } from "./mapper";
 
 const SOFTWARE = "software";
+const UPDATES = "updates";
 
 class SoftwareAPI extends BaseRESTDataSource {
   getSoftwares = async (
@@ -121,6 +128,75 @@ class SoftwareAPI extends BaseRESTDataSource {
       })
       .catch(error => {
         this.logger.error(`Error getting release catalog: ${error}`);
+        throw error;
+      });
+  };
+
+  getUpdateWindow = async (
+    baseURL: string,
+    networkId: string
+  ): Promise<UpdateWindow | null> => {
+    this.logger.debug(
+      `GetUpdateWindow [GET]: ${baseURL}/${VERSION}/${UPDATES}/windows/${networkId}`
+    );
+    this.baseURL = baseURL;
+    return this.get(`/${VERSION}/${UPDATES}/windows/${networkId}`)
+      .then(res => {
+        return mapUpdateWindow(res);
+      })
+      .catch(error => {
+        if (isNotFound(error)) {
+          return null;
+        }
+        this.logger.error(`Error getting update window: ${error}`);
+        throw error;
+      });
+  };
+
+  setUpdateWindow = async (
+    baseURL: string,
+    data: SetUpdateWindowInput
+  ): Promise<UpdateWindow> => {
+    const { networkId, enabled, days, startTime, endTime, timezone } = data;
+    this.logger.debug(
+      `SetUpdateWindow [PUT]: ${baseURL}/${VERSION}/${UPDATES}/windows/${networkId}`
+    );
+    this.baseURL = baseURL;
+    return this.put(`/${VERSION}/${UPDATES}/windows/${networkId}`, {
+      body: {
+        enabled,
+        days,
+        start_time: startTime,
+        end_time: endTime,
+        timezone: timezone ?? "",
+      },
+    })
+      .then(res => {
+        return mapUpdateWindow(res);
+      })
+      .catch(error => {
+        this.logger.error(`Error setting update window: ${error}`);
+        throw error;
+      });
+  };
+
+  getLatestUpdateRun = async (
+    baseURL: string,
+    networkId: string
+  ): Promise<UpdateRun | null> => {
+    this.logger.debug(
+      `GetLatestUpdateRun [GET]: ${baseURL}/${VERSION}/${UPDATES}/runs/${networkId}`
+    );
+    this.baseURL = baseURL;
+    return this.get(`/${VERSION}/${UPDATES}/runs/${networkId}`)
+      .then(res => {
+        return mapUpdateRun(res);
+      })
+      .catch(error => {
+        if (isNotFound(error)) {
+          return null;
+        }
+        this.logger.error(`Error getting latest update run: ${error}`);
         throw error;
       });
   };

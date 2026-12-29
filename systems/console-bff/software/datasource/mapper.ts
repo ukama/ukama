@@ -5,11 +5,14 @@
  *
  * Copyright (c) 2023-present, Ukama Inc.
  */
+import { UPDATE_RUN_STATUS, UPDATE_WEEKDAY } from "../../common/enums";
 import {
   PromoteReleaseResponse,
   ReleaseCatalog,
   Softwares,
   StringResponse,
+  UpdateRun,
+  UpdateWindow,
 } from "../resolvers/types";
 
 export const mapSoftwares = (softwares: Softwares): Softwares => {
@@ -84,6 +87,83 @@ export const mapReleaseCatalog = (res: RawReleaseCatalog): ReleaseCatalog => {
       chunked: Boolean(r?.chunked),
       desired: Boolean(r?.desired),
       uploadedAt: r?.uploaded_at ?? r?.uploadedAt ?? "",
+    })),
+  };
+};
+
+interface RawUpdateWindow {
+  networkId?: string;
+  enabled?: boolean;
+  days?: string[];
+  startTime?: string;
+  endTime?: string;
+  timezone?: string;
+  updatedAt?: string;
+}
+
+interface RawUpdateRunApp {
+  name?: string;
+  pending?: number;
+  sent?: number;
+  inProgress?: number;
+  done?: number;
+  failed?: number;
+}
+
+interface RawUpdateRun {
+  id?: string;
+  networkId?: string;
+  status?: string;
+  windowStart?: string;
+  windowEnd?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  apps?: RawUpdateRunApp[];
+}
+
+const WEEKDAYS = new Set<string>(Object.values(UPDATE_WEEKDAY));
+const RUN_STATUSES = new Set<string>(Object.values(UPDATE_RUN_STATUS));
+
+export const isNotFound = (error: unknown): boolean => {
+  const err = error as { extensions?: { response?: { status?: number } } };
+  return err?.extensions?.response?.status === 404;
+};
+
+export const mapUpdateWindow = (res: {
+  window?: RawUpdateWindow;
+}): UpdateWindow => {
+  const w = res?.window ?? {};
+  return {
+    networkId: w.networkId ?? "",
+    enabled: Boolean(w.enabled),
+    days: (w.days ?? []).filter((d): d is UPDATE_WEEKDAY => WEEKDAYS.has(d)),
+    startTime: w.startTime ?? "",
+    endTime: w.endTime ?? "",
+    timezone: w.timezone ?? "",
+    updatedAt: w.updatedAt ?? "",
+  };
+};
+
+export const mapUpdateRun = (res: { run?: RawUpdateRun }): UpdateRun => {
+  const r = res?.run ?? {};
+  const status = r.status ?? "";
+  return {
+    id: r.id ?? "",
+    networkId: r.networkId ?? "",
+    status: RUN_STATUSES.has(status)
+      ? (status as UPDATE_RUN_STATUS)
+      : UPDATE_RUN_STATUS.unknown,
+    windowStart: r.windowStart ?? "",
+    windowEnd: r.windowEnd ?? "",
+    createdAt: r.createdAt ?? "",
+    updatedAt: r.updatedAt ?? "",
+    apps: (r.apps ?? []).map(a => ({
+      name: a?.name ?? "",
+      pending: a?.pending ?? 0,
+      sent: a?.sent ?? 0,
+      inProgress: a?.inProgress ?? 0,
+      done: a?.done ?? 0,
+      failed: a?.failed ?? 0,
     })),
   };
 };
