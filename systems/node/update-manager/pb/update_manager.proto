@@ -1,0 +1,60 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026-present, Ukama Inc.
+ */
+
+syntax = "proto3";
+option go_package = "github.com/ukama/ukama/systems/node/update-manager/pb/gen";
+package ukama.node.updatemanager.v1;
+
+import "validator.proto";
+import "google/protobuf/timestamp.proto";
+
+service UpdateManagerService {
+    rpc SetWindow(SetWindowRequest) returns (SetWindowResponse);
+    rpc GetWindow(GetWindowRequest) returns (GetWindowResponse);
+}
+
+enum Weekday {
+    SUNDAY    = 0;
+    MONDAY    = 1;
+    TUESDAY   = 2;
+    WEDNESDAY = 3;
+    THURSDAY  = 4;
+    FRIDAY    = 5;
+    SATURDAY  = 6;
+}
+
+message Window {
+    string networkId = 1;
+    bool enabled = 2;
+    repeated Weekday days = 3;
+    string startTime = 4;
+    string endTime = 5;
+    string timezone = 6;
+    google.protobuf.Timestamp updatedAt = 7;
+}
+
+message SetWindowRequest {
+    string networkId = 1 [(validator.field) = {uuid_ver: 4, string_not_empty: true}];
+    bool enabled = 2;
+    repeated Weekday days = 3;
+    string startTime = 4;
+    string endTime = 5;
+    string timezone = 6;
+}
+
+message SetWindowResponse {
+    Window window = 1;
+}
+
+message GetWindowRequest {
+    string networkId = 1 [(validator.field) = {uuid_ver: 4, string_not_empty: true}];
+}
+
+message GetWindowResponse {
+    Window window = 1;
+}

@@ -1,0 +1,149 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026-present, Ukama Inc.
+ */
+
+package server
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ukama/ukama/systems/common/grpc"
+	"github.com/ukama/ukama/systems/common/uuid"
+	"github.com/ukama/ukama/systems/node/update-manager/pkg/db"
+
+	log "github.com/sirupsen/logrus"
+	pb "github.com/ukama/ukama/systems/node/update-manager/pb/gen"
+)
+
+const (
+	clockLayout     = "15:04"
+	defaultTimezone = "UTC"
+)
+
+type UpdateManagerServer struct {
+	pb.UnimplementedUpdateManagerServiceServer
+	orgName string
+	windows db.WindowRepo
+}
+
+func NewUpdateManagerServer(orgName string, windows db.WindowRepo) *UpdateManagerServer {
+	return &UpdateManagerServer{
+		orgName: orgName,
+		windows: windows,
+	}
+}
+
+func (s *UpdateManagerServer) SetWindow(ctx context.Context,
+	req *pb.SetWindowRequest) (*pb.SetWindowResponse, error) {
+	log.Infof("Setting update window for network %s: enabled %t, days %v, %s to %s %s",
+		req.NetworkId, req.Enabled, req.Days, req.StartTime, req.EndTime, req.Timezone)
+
+	networkId, err := uuid.FromString(req.NetworkId)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"invalid format of network uuid. Error %s", err.Error())
+	}
+
+	days, err := windowDays(req.Days)
+	if err != nil {
+		return nil, err
+	}
+	if !validClock(req.StartTime) || !validClock(req.EndTime) {
+		return nil, status.Error(codes.InvalidArgument,
+			"start time and end time must be in HH:MM format")
+	}
+	if req.StartTime == req.EndTime {
+		return nil, status.Error(codes.InvalidArgument,
+			"start time and end time must differ")
+	}
+
+	timezone := req.Timezone
+	if timezone == "" {
+		timezone = defaultTimezone
+	}
+	if _, err = time.LoadLocation(timezone); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "unknown timezone %q", timezone)
+	}
+
+	window := &db.Window{
+		NetworkId: networkId,
+		Enabled:   req.Enabled,
+		Days:      days,
+		StartTime: req.StartTime,
+		EndTime:   req.EndTime,
+		Timezone:  timezone,
+	}
+	if err = s.windows.Set(window); err != nil {
+		log.Errorf("Failed to save update window for network %s: %v", req.NetworkId, err)
+		return nil, grpc.StoreErrorToGrpc(err, "window")
+	}
+
+	return &pb.SetWindowResponse{Window: dbWindowToPb(window)}, nil
+}
+
+func (s *UpdateManagerServer) GetWindow(ctx context.Context,
+	req *pb.GetWindowRequest) (*pb.GetWindowResponse, error) {
+	networkId, err := uuid.FromString(req.NetworkId)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"invalid format of network uuid. Error %s", err.Error())
+	}
+
+	window, err := s.windows.Get(networkId)
+	if err != nil {
+		return nil, grpc.StoreErrorToGrpc(err, "window")
+	}
+
+	return &pb.GetWindowResponse{Window: dbWindowToPb(window)}, nil
+}
+
+func windowDays(in []pb.Weekday) ([]int32, error) {
+	if len(in) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "at least one day is required")
+	}
+
+	days := make([]int32, 0, len(in))
+	for _, d := range in {
+		if d < pb.Weekday_SUNDAY || d > pb.Weekday_SATURDAY {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid day %d", d)
+		}
+		if !slices.Contains(days, int32(d)) {
+			days = append(days, int32(d))
+		}
+	}
+	slices.Sort(days)
+
+	return days, nil
+}
+
+func validClock(value string) bool {
+	_, err := time.Parse(clockLayout, value)
+	return err == nil && len(value) == len(clockLayout)
+}
+
+func dbWindowToPb(window *db.Window) *pb.Window {
+	days := make([]pb.Weekday, 0, len(window.Days))
+	for _, d := range window.Days {
+		days = append(days, pb.Weekday(d))
+	}
+
+	return &pb.Window{
+		NetworkId: window.NetworkId.String(),
+		Enabled:   window.Enabled,
+		Days:      days,
+		StartTime: window.StartTime,
+		EndTime:   window.EndTime,
+		Timezone:  window.Timezone,
+		UpdatedAt: timestamppb.New(window.UpdatedAt),
+	}
+}
