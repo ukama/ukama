@@ -41,9 +41,14 @@ func Test_LockAcquire(t *testing.T) {
 		}
 	}
 	expectHeld := func(mock sqlmock.Sqlmock, rows ...heldLock) {
-		out := sqlmock.NewRows([]string{"resource_key", "operation_id", "type", "status"})
+		out := sqlmock.NewRows([]string{"resource_key", "operation_id", "type", "status",
+			"scope_key"})
 		for _, r := range rows {
-			out.AddRow(r.ResourceKey, r.OperationId, r.Type, r.Status)
+			var scope any
+			if r.ScopeKey != "" {
+				scope = r.ScopeKey
+			}
+			out.AddRow(r.ResourceKey, r.OperationId, r.Type, r.Status, scope)
 		}
 		mock.ExpectQuery(`SELECT resource_locks.resource_key.* FROM "resource_locks"`).
 			WillReturnRows(out)
@@ -121,6 +126,26 @@ func Test_LockAcquire(t *testing.T) {
 			assert.Equal(t, held.ResourceKey, conflict.ResourceKey)
 			assert.Equal(t, held.OperationId, conflict.HolderId)
 			assert.Contains(t, err.Error(), "UpdateSoftware")
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+
+	for name, tc := range map[string]struct{ scope, suffix string }{
+		"UnscopedHolder": {"", ""},
+		"NetworkHolder":  {"network:n1", " for network:n1"},
+	} {
+		t.Run(name+"IsNamedInConflict", func(t *testing.T) {
+			mock, repo, tx := setupLockRepo(t)
+			held := heldLock{ResourceKey: tower, OperationId: uuid.NewV4(),
+				Type: "UpdateSoftware", Status: OperationRunning, ScopeKey: tc.scope}
+
+			expectGuards(mock, tower)
+			expectHeld(mock, held)
+
+			err := repo.Acquire(tx, []*Operation{newOp(tower)}, nil)
+
+			assert.EqualError(t, err, tower+" is busy with UpdateSoftware operation "+
+				held.OperationId.String()+tc.suffix)
 			assert.NoError(t, mock.ExpectationsWereMet())
 		})
 	}

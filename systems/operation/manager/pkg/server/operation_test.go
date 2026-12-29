@@ -970,6 +970,72 @@ func TestStartOperationWindowReplay(t *testing.T) {
 	}
 }
 
+func TestStartOperationScope(t *testing.T) {
+	request := func(scope string) *pb.StartOperationRequest {
+		req := startRequest("node:t", "node:a")
+		req.ScopeKey = scope
+		return req
+	}
+
+	for _, scope := range []string{"", "network:n1", "site:s1"} {
+		t.Run(fmt.Sprintf("%qIsStoredOnEveryOperation", scope), func(t *testing.T) {
+			r := newTestRepos()
+			r.adds(mock.Anything)
+
+			resp, err := r.server().StartOperation(context.Background(), request(scope))
+
+			assert.NoError(t, err)
+			ops := r.calls("Add")[0].Arguments.Get(1).([]*db.Operation)
+			assert.Len(t, ops, 2)
+			for i, op := range ops {
+				assert.Equal(t, scope, op.ScopeKey)
+				assert.Equal(t, scope, resp.Operations[i].ScopeKey)
+			}
+			r.assertExpectations(t)
+		})
+	}
+
+	for _, scope := range []string{" ", "n1", "node:a", "network:", "site:", "Network:n1",
+		"network:n 1", "network:" + strings.Repeat("n", maxResourceKeyLen)} {
+		t.Run(fmt.Sprintf("%.12qIsInvalidArgument", scope), func(t *testing.T) {
+			r := newTestRepos()
+
+			_, err := r.server().StartOperation(context.Background(), request(scope))
+
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "scopeKey")
+			r.assertUntouched(t)
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		stored, sent string
+		code         codes.Code
+	}{
+		"SameScope":    {"network:n1", "network:n1", codes.OK},
+		"AnotherScope": {"network:n1", "network:n2", codes.InvalidArgument},
+		"ScopeDropped": {"network:n1", "", codes.InvalidArgument},
+		"ScopeAdded":   {"", "network:n1", codes.InvalidArgument},
+	} {
+		t.Run("Replay"+name, func(t *testing.T) {
+			r := newTestRepos()
+			r.findsGroup([]*db.Operation{{Id: uuid.NewV4(), Type: "RestartNode",
+				System: "node", ResourceKey: "node:a", ScopeKey: tc.stored}})
+			req := startRequest("node:a")
+			req.ScopeKey, req.IdempotencyKey = tc.sent, "key"
+
+			_, err := r.server().StartOperation(context.Background(), req)
+
+			assert.Equal(t, tc.code, status.Code(err))
+			if tc.code != codes.OK {
+				assert.Contains(t, err.Error(), "different scope")
+			}
+			assert.Empty(t, r.calls("Add"))
+			r.assertExpectations(t)
+		})
+	}
+}
+
 func TestBlankActorsAreRejected(t *testing.T) {
 	id := uuid.NewV4().String()
 
