@@ -78,7 +78,11 @@ func TestPutUpdateWindow_InvalidBody(t *testing.T) {
 		body string
 	}{
 		{"no enabled", `{"days":["MONDAY"],"start_time":"01:00","end_time":"04:00"}`},
-		{"no days", `{"enabled":true,"days":[],"start_time":"01:00","end_time":"04:00"}`},
+		{"enabled with empty days", `{"enabled":true,"days":[],"start_time":"01:00",` +
+			`"end_time":"04:00"}`},
+		{"enabled without days", `{"enabled":true,"start_time":"01:00","end_time":"04:00"}`},
+		{"disabled with unknown day", `{"enabled":false,"days":["FUNDAY"],` +
+			`"start_time":"01:00","end_time":"04:00"}`},
 		{"unknown day", `{"enabled":true,"days":["FUNDAY"],"start_time":"01:00",` +
 			`"end_time":"04:00"}`},
 		{"day in lower case", `{"enabled":true,"days":["monday"],"start_time":"01:00",` +
@@ -128,6 +132,25 @@ func TestPutUpdateWindow_Disabled(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	um.AssertExpectations(t)
+}
+
+func TestPutUpdateWindow_DisabledWithoutDays(t *testing.T) {
+	bodies := []string{
+		`{"enabled":false,"days":[],"start_time":"01:00","end_time":"04:00"}`,
+		`{"enabled":false,"start_time":"01:00","end_time":"04:00"}`,
+	}
+
+	for _, body := range bodies {
+		um := &ummocks.UpdateManagerServiceClient{}
+		um.On("SetWindow", mock.Anything, mock.MatchedBy(func(req *umpb.SetWindowRequest) bool {
+			return !req.Enabled && len(req.Days) == 0
+		})).Return(&umpb.SetWindowResponse{Window: &umpb.Window{}}, nil).Once()
+
+		w := serveUpdateRoute(um, "PUT", "/v1/updates/windows/"+updateNetworkId, body)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		um.AssertExpectations(t)
+	}
 }
 
 func TestPutUpdateWindowHandler_UnknownDay(t *testing.T) {

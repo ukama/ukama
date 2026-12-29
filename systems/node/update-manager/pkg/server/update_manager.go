@@ -62,6 +62,10 @@ func (s *UpdateManagerServer) SetWindow(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
+	if req.Enabled && len(days) == 0 {
+		return nil, status.Error(codes.InvalidArgument,
+			"at least one day is required to turn updates on")
+	}
 	if !validClock(req.StartTime) || !validClock(req.EndTime) {
 		return nil, status.Error(codes.InvalidArgument,
 			"start time and end time must be in HH:MM format")
@@ -128,10 +132,6 @@ func (s *UpdateManagerServer) GetLatestRun(ctx context.Context,
 }
 
 func windowDays(in []pb.Weekday) ([]int32, error) {
-	if len(in) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "at least one day is required")
-	}
-
 	days := make([]int32, 0, len(in))
 	for _, d := range in {
 		if d < pb.Weekday_SUNDAY || d > pb.Weekday_SATURDAY {

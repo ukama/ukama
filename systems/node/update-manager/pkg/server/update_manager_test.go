@@ -98,13 +98,31 @@ func TestSetWindow_AcceptsWindowOverMidnight(t *testing.T) {
 	repo.AssertExpectations(t)
 }
 
+func TestSetWindow_DisabledWithoutDays(t *testing.T) {
+	repo := &mocks.WindowRepo{}
+	req := windowRequest()
+	req.Enabled = false
+	req.Days = nil
+
+	repo.On("Set", mock.MatchedBy(func(w *db.Window) bool {
+		return !w.Enabled && w.Days != nil && len(w.Days) == 0
+	})).Return(nil).Once()
+
+	resp, err := NewUpdateManagerServer(testOrg, repo, nil).SetWindow(context.TODO(), req)
+
+	require.NoError(t, err)
+	assert.False(t, resp.Window.Enabled)
+	assert.Empty(t, resp.Window.Days)
+	repo.AssertExpectations(t)
+}
+
 func TestSetWindow_InvalidRequest(t *testing.T) {
 	tests := []struct {
 		name   string
 		change func(req *pb.SetWindowRequest)
 	}{
 		{"network id", func(req *pb.SetWindowRequest) { req.NetworkId = "not-a-uuid" }},
-		{"no days", func(req *pb.SetWindowRequest) { req.Days = nil }},
+		{"enabled without days", func(req *pb.SetWindowRequest) { req.Days = nil }},
 		{"unknown day", func(req *pb.SetWindowRequest) { req.Days = []pb.Weekday{7} }},
 		{"start format", func(req *pb.SetWindowRequest) { req.StartTime = "1:00" }},
 		{"end out of range", func(req *pb.SetWindowRequest) { req.EndTime = "24:00" }},

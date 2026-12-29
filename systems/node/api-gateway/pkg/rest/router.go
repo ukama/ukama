@@ -312,6 +312,10 @@ func (r *Router) putUpdateWindowHandler(c *gin.Context, req *SetUpdateWindowRequ
 	if req.Enabled == nil {
 		return nil, status.Errorf(codes.InvalidArgument, "enabled is required")
 	}
+	if *req.Enabled && len(req.Days) == 0 {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"at least one day is required to turn updates on")
+	}
 
 	days := make([]umpb.Weekday, 0, len(req.Days))
 	for _, day := range req.Days {
