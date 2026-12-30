@@ -35,7 +35,7 @@ type OperationServices struct {
 }
 
 type UpdateSettings struct {
-	WatchInterval time.Duration `default:"1h"`
+	WatchInterval time.Duration `default:"5m"`
 	LockRetry     time.Duration `default:"1m"`
 	StatusPoll    time.Duration `default:"30s"`
 	LockHold      time.Duration `default:"25h"`

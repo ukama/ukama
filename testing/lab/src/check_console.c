@@ -402,6 +402,75 @@ static int check_software_status(check_ctx_t *ctx,
     return ULAB_OK;
 }
 
+static int update_run_finished(const bff_update_run_t *run) {
+    return ulab_streq(run->status, "done") ||
+        ulab_streq(run->status, "not_started");
+}
+
+static int check_update_run_status(check_ctx_t *ctx,
+                                   const check_spec_t *check,
+                                   check_result_t *res,
+                                   ulab_error_t *err) {
+    selector_result_t networks;
+    time_t deadline;
+    unsigned int poll;
+    size_t matched;
+    size_t finished;
+    size_t i;
+    bff_update_run_t last;
+    int last_found;
+
+    if (check->status[0] == '\0') {
+        snprintf(err->msg, sizeof(err->msg),
+                 "update_run_status_equals requires status");
+        return ULAB_ERR;
+    }
+    if (selector_resolve_networks(ctx->world, &check->networks, &networks,
+                                  err)) {
+        return ULAB_ERR;
+    }
+    deadline = time(NULL) + (time_t)check->timeout_seconds;
+    poll = check->poll_seconds ? check->poll_seconds : 30u;
+    memset(&last, 0, sizeof(last));
+    last_found = 0;
+    do {
+        matched = 0;
+        finished = 0;
+        for (i = 0; i < networks.count; i++) {
+            bff_update_run_t run;
+            int found;
+
+            found = 0;
+            if (bff_get_latest_update_run(ctx->bff,
+                    &ctx->world->networks[networks.idx[i]], &run, &found,
+                    err)) {
+                selector_result_free(&networks);
+                return ULAB_ERR;
+            }
+            last = run;
+            last_found = found;
+            if (found && ulab_streq(run.status, check->status)) matched++;
+            if (found && update_run_finished(&run)) finished++;
+        }
+        /* A finished run never changes status, so waiting longer is useless. */
+        if (matched == networks.count || finished == networks.count ||
+            time(NULL) >= deadline) {
+            break;
+        }
+        sleep(poll > 60u ? 60u : poll);
+    } while (1);
+
+    res->passed = networks.count > 0 && matched == networks.count;
+    snprintf(res->detail, sizeof(res->detail),
+             "expected=%.32s matched=%zu/%zu found=%s status=%.32s "
+             "window=%.40s apps=%zu done=%zu failed=%zu unfinished=%zu",
+             check->status, matched, networks.count,
+             last_found ? "true" : "false", last.status, last.window_start,
+             last.apps, last.done, last.failed, last.unfinished);
+    selector_result_free(&networks);
+    return ULAB_OK;
+}
+
 static int check_software_count(check_ctx_t *ctx,
                                 const check_spec_t *check,
                                 check_result_t *res,
@@ -1409,6 +1478,8 @@ int check_console(check_ctx_t *ctx, const check_spec_t *check,
         return check_software_status(ctx, check, res, err);
     case CHECK_SOFTWARE_COUNT_EQUALS:
         return check_software_count(ctx, check, res, err);
+    case CHECK_UPDATE_RUN_STATUS_EQUALS:
+        return check_update_run_status(ctx, check, res, err);
     case CHECK_NODE_OPERATION_STATUS_EQUALS:
         return check_node_operation(ctx, check, res, err);
     case CHECK_SITE_OPERATION_STATUS_EQUALS:

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "event.h"
@@ -360,6 +361,57 @@ static int event_promote_release(event_ctx_t *ctx,
     return ULAB_OK;
 }
 
+static int event_set_update_window(event_ctx_t *ctx,
+                                   const event_spec_t *event,
+                                   ulab_error_t *err) {
+    selector_result_t sel;
+    struct tm utc;
+    time_t now;
+    char start[8];
+    int enabled;
+    size_t i;
+
+    memset(&sel, 0, sizeof(sel));
+    if (selector_resolve_networks(ctx->world, &event->networks, &sel, err)) {
+        return ULAB_ERR;
+    }
+    if (sel.count == 0) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "set_update_window selected no networks");
+        selector_result_free(&sel);
+        return ULAB_ERR;
+    }
+
+    /* The current minute has already begun, so the window is open at once. */
+    now = time(NULL);
+    if (gmtime_r(&now, &utc) == NULL ||
+        strftime(start, sizeof(start), "%H:%M", &utc) == 0) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "set_update_window could not read the current time");
+        selector_result_free(&sel);
+        return ULAB_ERR;
+    }
+    enabled = event->has_active ? event->active : 1;
+
+    for (i = 0; i < sel.count; i++) {
+        const network_t *network;
+
+        network = &ctx->world->networks[sel.idx[i]];
+        ulab_status("UPDATE", "window network=%s enabled=%s start=%s UTC "
+                    "duration=%um", network->ref,
+                    enabled ? "true" : "false", start,
+                    event->duration_minutes);
+        if (bff_set_update_window(ctx->bff, network, enabled, start,
+                                  event->duration_minutes, err)) {
+            selector_result_free(&sel);
+            return ULAB_ERR;
+        }
+    }
+
+    selector_result_free(&sel);
+    return ULAB_OK;
+}
+
 int event_bff(event_ctx_t *ctx, const event_spec_t *event,
               ulab_error_t *err) {
     switch (event->type) {
@@ -386,6 +438,9 @@ int event_bff(event_ctx_t *ctx, const event_spec_t *event,
 
     case EVT_PROMOTE_RELEASE:
         return event_promote_release(ctx, event, err);
+
+    case EVT_SET_UPDATE_WINDOW:
+        return event_set_update_window(ctx, event, err);
 
     default:
         snprintf(err->msg, sizeof(err->msg), "not a BFF event");

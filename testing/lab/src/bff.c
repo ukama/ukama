@@ -57,6 +57,8 @@ extern const char *BFF_PROMOTE_RELEASE;
 extern const char *BFF_UPDATE_SOFTWARE;
 extern const char *BFF_GET_APPS;
 extern const char *BFF_GET_SOFTWARES;
+extern const char *BFF_SET_UPDATE_WINDOW;
+extern const char *BFF_GET_LATEST_UPDATE_RUN;
 extern const char *BFF_GET_NODE_OPERATION_STATUS;
 extern const char *BFF_GET_SITE_OPERATION_STATUS;
 extern const char *BFF_GET_KPI_TIMESERIES;
@@ -3716,6 +3718,165 @@ int bff_update_software(bff_client_t *c,
         return ULAB_ERR;
     }
 
+    json_decref(root);
+    return ULAB_OK;
+}
+
+int bff_set_update_window(bff_client_t *c,
+                          const network_t *network,
+                          int enabled,
+                          const char *start_time,
+                          uint32_t duration_minutes,
+                          ulab_error_t *err) {
+    char vars[ULAB_MAX_QUERY];
+    char network_esc[ULAB_MAX_ID * 2];
+    char start_esc[ULAB_MAX_REF * 2];
+    char saved_start[ULAB_MAX_REF];
+    json_t *root;
+    json_t *obj;
+    json_t *saved_enabled;
+    json_t *saved_duration;
+    int n;
+
+    if (network == NULL || network->bff_id[0] == '\0') {
+        snprintf(err->msg, sizeof(err->msg),
+                 "setUpdateWindow missing network id");
+        return ULAB_ERR;
+    }
+    if (start_time == NULL || start_time[0] == '\0') {
+        snprintf(err->msg, sizeof(err->msg),
+                 "setUpdateWindow requires a start time");
+        return ULAB_ERR;
+    }
+
+    ulab_json_escape(network->bff_id, network_esc, sizeof(network_esc));
+    ulab_json_escape(start_time, start_esc, sizeof(start_esc));
+
+    n = snprintf(vars, sizeof(vars),
+                 "{\"data\":{\"networkId\":\"%s\",\"enabled\":%s,"
+                 "\"days\":[\"SUNDAY\",\"MONDAY\",\"TUESDAY\","
+                 "\"WEDNESDAY\",\"THURSDAY\",\"FRIDAY\",\"SATURDAY\"],"
+                 "\"startTime\":\"%s\",\"durationMinutes\":%u,"
+                 "\"timezone\":\"UTC\"}}",
+                 network_esc, enabled ? "true" : "false", start_esc,
+                 duration_minutes);
+    if (n < 0 || (size_t)n >= sizeof(vars)) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "setUpdateWindow variables too long");
+        return ULAB_ERR;
+    }
+
+    root = NULL;
+    if (bff_call(c, "setUpdateWindow", BFF_SET_UPDATE_WINDOW, vars,
+                 &root, err)) {
+        return ULAB_ERR;
+    }
+
+    obj = dig(root, "data", "setUpdateWindow");
+    saved_enabled = obj ? json_object_get(obj, "enabled") : NULL;
+    saved_duration = obj ? json_object_get(obj, "durationMinutes") : NULL;
+    if (obj == NULL || !json_is_boolean(saved_enabled) ||
+        !json_is_integer(saved_duration) ||
+        json_get_str(obj, "startTime", saved_start, sizeof(saved_start))) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "setUpdateWindow returned an incomplete window");
+        json_decref(root);
+        return ULAB_ERR;
+    }
+
+    if (json_is_true(saved_enabled) != (enabled ? 1 : 0) ||
+        json_integer_value(saved_duration) != (json_int_t)duration_minutes ||
+        !ulab_streq(saved_start, start_time)) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "setUpdateWindow saved enabled=%s start=%.16s duration=%lld",
+                 json_is_true(saved_enabled) ? "true" : "false", saved_start,
+                 (long long)json_integer_value(saved_duration));
+        json_decref(root);
+        return ULAB_ERR;
+    }
+
+    json_decref(root);
+    return ULAB_OK;
+}
+
+static size_t update_run_count(json_t *app, const char *key) {
+    json_t *value;
+
+    value = json_object_get(app, key);
+    if (!json_is_integer(value) || json_integer_value(value) < 0) {
+        return 0;
+    }
+    return (size_t)json_integer_value(value);
+}
+
+int bff_get_latest_update_run(bff_client_t *c,
+                              const network_t *network,
+                              bff_update_run_t *run,
+                              int *found,
+                              ulab_error_t *err) {
+    char vars[ULAB_MAX_QUERY];
+    char network_esc[ULAB_MAX_ID * 2];
+    json_t *root;
+    json_t *obj;
+    json_t *apps;
+    size_t i;
+    int n;
+
+    if (network == NULL || network->bff_id[0] == '\0' ||
+        run == NULL || found == NULL) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "getLatestUpdateRun requires network and output storage");
+        return ULAB_ERR;
+    }
+    memset(run, 0, sizeof(*run));
+    *found = 0;
+
+    ulab_json_escape(network->bff_id, network_esc, sizeof(network_esc));
+    n = snprintf(vars, sizeof(vars), "{\"networkId\":\"%s\"}",
+                 network_esc);
+    if (n < 0 || (size_t)n >= sizeof(vars)) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "getLatestUpdateRun variables too long");
+        return ULAB_ERR;
+    }
+
+    root = NULL;
+    if (bff_call(c, "getLatestUpdateRun", BFF_GET_LATEST_UPDATE_RUN, vars,
+                 &root, err)) {
+        return ULAB_ERR;
+    }
+
+    obj = dig(root, "data", "getLatestUpdateRun");
+    if (obj == NULL || json_is_null(obj)) {
+        json_decref(root);
+        return ULAB_OK;
+    }
+    if (json_get_str(obj, "id", run->id, sizeof(run->id)) ||
+        json_get_str(obj, "status", run->status, sizeof(run->status))) {
+        snprintf(err->msg, sizeof(err->msg),
+                 "getLatestUpdateRun missing id or status");
+        json_decref(root);
+        return ULAB_ERR;
+    }
+    json_get_optional_str(obj, "windowStart", run->window_start,
+                          sizeof(run->window_start));
+    json_get_optional_str(obj, "windowEnd", run->window_end,
+                          sizeof(run->window_end));
+
+    apps = json_object_get(obj, "apps");
+    run->apps = json_is_array(apps) ? json_array_size(apps) : 0;
+    for (i = 0; i < run->apps; i++) {
+        json_t *app;
+
+        app = json_array_get(apps, i);
+        run->unfinished += update_run_count(app, "pending") +
+            update_run_count(app, "sent") +
+            update_run_count(app, "inProgress");
+        run->done += update_run_count(app, "done");
+        run->failed += update_run_count(app, "failed");
+    }
+
+    *found = 1;
     json_decref(root);
     return ULAB_OK;
 }

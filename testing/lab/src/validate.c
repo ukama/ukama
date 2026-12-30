@@ -402,6 +402,17 @@ int scenario_validate(const scenario_t *s, ulab_error_t *err) {
                 continue;
             }
 
+            if (event->type == EVT_SET_UPDATE_WINDOW) {
+                if (event->duration_minutes < 60 ||
+                    event->duration_minutes > 180 ||
+                    event->duration_minutes % 30 != 0) {
+                    return fail(err,
+                                "set_update_window duration_minutes must be "
+                                "60, 90, 120, 150 or 180");
+                }
+                continue;
+            }
+
             if (event->type == EVT_PURCHASE_PACKAGE) {
                 if (event->ues.kind == SEL_NONE ||
                     event->package_ref[0] == '\0') {
@@ -617,6 +628,11 @@ int scenario_validate(const scenario_t *s, ulab_error_t *err) {
                 (check->app[0] == '\0' || check->expected[0] == '\0')) {
                 return fail(err,
                             "node_version_equals requires app and version/tag");
+            }
+            if (check->type == CHECK_UPDATE_RUN_STATUS_EQUALS &&
+                check->status[0] == '\0') {
+                return fail(err,
+                            "update_run_status_equals requires status");
             }
             if (check->type == CHECK_RELEASE_UNAVAILABLE &&
                 (check->app[0] == '\0' || check->expected[0] == '\0')) {
