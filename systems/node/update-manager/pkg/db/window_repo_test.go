@@ -38,7 +38,7 @@ func (d testDb) ExecuteInTransaction2(func(tx *gorm.DB) *gorm.DB,
 	return nil
 }
 
-var windowColumns = []string{"network_id", "enabled", "days", "start_time", "end_time",
+var windowColumns = []string{"network_id", "enabled", "days", "start_time", "duration_minutes",
 	"timezone", "created_at", "updated_at"}
 
 func setupWindowRepo(t *testing.T) (sqlmock.Sqlmock, WindowRepo) {
@@ -57,12 +57,12 @@ func setupWindowRepo(t *testing.T) (sqlmock.Sqlmock, WindowRepo) {
 
 func testWindow() *Window {
 	return &Window{
-		NetworkId: uuid.NewV4(),
-		Enabled:   true,
-		Days:      []int32{1, 3},
-		StartTime: "01:00",
-		EndTime:   "04:00",
-		Timezone:  "Asia/Karachi",
+		NetworkId:       uuid.NewV4(),
+		Enabled:         true,
+		Days:            []int32{1, 3},
+		StartTime:       "01:00",
+		DurationMinutes: 180,
+		Timezone:        "Asia/Karachi",
 	}
 }
 
@@ -73,9 +73,9 @@ func TestWindowRepoSet(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO "windows" .* ON CONFLICT \("network_id"\) DO UPDATE SET `+
 		`"enabled"="excluded"."enabled","days"="excluded"."days",`+
-		`"start_time"="excluded"."start_time","end_time"="excluded"."end_time",`+
+		`"start_time"="excluded"."start_time","duration_minutes"="excluded"."duration_minutes",`+
 		`"timezone"="excluded"."timezone","updated_at"="excluded"."updated_at"`).
-		WithArgs(window.NetworkId, true, "[1,3]", "01:00", "04:00", "Asia/Karachi",
+		WithArgs(window.NetworkId, true, "[1,3]", "01:00", 180, "Asia/Karachi",
 			sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -104,7 +104,7 @@ func TestWindowRepoGet(t *testing.T) {
 	mock.ExpectQuery(`SELECT \* FROM "windows" WHERE network_id = \$1`).
 		WithArgs(window.NetworkId, 1).
 		WillReturnRows(sqlmock.NewRows(windowColumns).AddRow(window.NetworkId, true,
-			"[1,3]", "01:00", "04:00", "Asia/Karachi", now, now))
+			"[1,3]", "01:00", 180, "Asia/Karachi", now, now))
 
 	got, err := repo.Get(window.NetworkId)
 
@@ -113,7 +113,7 @@ func TestWindowRepoGet(t *testing.T) {
 	assert.True(t, got.Enabled)
 	assert.Equal(t, []int32{1, 3}, got.Days)
 	assert.Equal(t, "01:00", got.StartTime)
-	assert.Equal(t, "04:00", got.EndTime)
+	assert.Equal(t, uint32(180), got.DurationMinutes)
 	assert.Equal(t, "Asia/Karachi", got.Timezone)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
@@ -141,8 +141,8 @@ func TestWindowRepoList(t *testing.T) {
 
 	mock.ExpectQuery(`SELECT \* FROM "windows" ORDER BY network_id`).
 		WillReturnRows(sqlmock.NewRows(windowColumns).
-			AddRow(first.NetworkId, true, "[1,3]", "01:00", "04:00", "Asia/Karachi", now, now).
-			AddRow(second.NetworkId, false, "[0]", "23:00", "02:00", "UTC", now, now))
+			AddRow(first.NetworkId, true, "[1,3]", "01:00", 180, "Asia/Karachi", now, now).
+			AddRow(second.NetworkId, false, "[0]", "23:00", 90, "UTC", now, now))
 
 	got, err := repo.List()
 

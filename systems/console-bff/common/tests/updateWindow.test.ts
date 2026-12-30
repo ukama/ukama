@@ -24,7 +24,7 @@ describe("mapUpdateWindow", () => {
         enabled: true,
         days: ["MONDAY", "THURSDAY"],
         startTime: "01:00",
-        endTime: "04:00",
+        durationMinutes: 180,
         timezone: "Africa/Kinshasa",
         updatedAt: "2026-12-29T10:00:00Z",
       },
@@ -34,7 +34,7 @@ describe("mapUpdateWindow", () => {
       enabled: true,
       days: [UPDATE_WEEKDAY.MONDAY, UPDATE_WEEKDAY.THURSDAY],
       startTime: "01:00",
-      endTime: "04:00",
+      durationMinutes: 180,
       timezone: "Africa/Kinshasa",
       updatedAt: "2026-12-29T10:00:00Z",
     });
@@ -51,7 +51,7 @@ describe("mapUpdateWindow", () => {
       enabled: false,
       days: [],
       startTime: "",
-      endTime: "",
+      durationMinutes: 0,
       timezone: "",
       updatedAt: "",
     });

@@ -76,22 +76,22 @@ func TestWindow(t *testing.T) {
 	assert.Equal(t, codes.NotFound, status.Code(err))
 
 	set, err := c.SetWindow(ctx, &pb.SetWindowRequest{
-		NetworkId: networkId,
-		Enabled:   true,
-		Days:      []pb.Weekday{pb.Weekday_SATURDAY, pb.Weekday_MONDAY},
-		StartTime: "01:00",
-		EndTime:   "04:00",
-		Timezone:  "Asia/Karachi",
+		NetworkId:       networkId,
+		Enabled:         true,
+		Days:            []pb.Weekday{pb.Weekday_SATURDAY, pb.Weekday_MONDAY},
+		StartTime:       "01:00",
+		DurationMinutes: 180,
+		Timezone:        "Asia/Karachi",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []pb.Weekday{pb.Weekday_MONDAY, pb.Weekday_SATURDAY}, set.Window.Days)
 
 	_, err = c.SetWindow(ctx, &pb.SetWindowRequest{
-		NetworkId: networkId,
-		Enabled:   false,
-		Days:      []pb.Weekday{pb.Weekday_SUNDAY},
-		StartTime: "23:00",
-		EndTime:   "02:00",
+		NetworkId:       networkId,
+		Enabled:         false,
+		Days:            []pb.Weekday{pb.Weekday_SUNDAY},
+		StartTime:       "23:00",
+		DurationMinutes: 90,
 	})
 	require.NoError(t, err)
 
@@ -101,14 +101,14 @@ func TestWindow(t *testing.T) {
 	assert.False(t, got.Window.Enabled)
 	assert.Equal(t, []pb.Weekday{pb.Weekday_SUNDAY}, got.Window.Days)
 	assert.Equal(t, "23:00", got.Window.StartTime)
-	assert.Equal(t, "02:00", got.Window.EndTime)
+	assert.Equal(t, uint32(90), got.Window.DurationMinutes)
 	assert.Equal(t, "UTC", got.Window.Timezone)
 
 	_, err = c.SetWindow(ctx, &pb.SetWindowRequest{
-		NetworkId: networkId,
-		Days:      []pb.Weekday{pb.Weekday_SUNDAY},
-		StartTime: "25:00",
-		EndTime:   "02:00",
+		NetworkId:       networkId,
+		Days:            []pb.Weekday{pb.Weekday_SUNDAY},
+		StartTime:       "25:00",
+		DurationMinutes: 60,
 	})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }

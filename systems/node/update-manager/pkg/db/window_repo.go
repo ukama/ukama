@@ -33,7 +33,7 @@ func (r *windowRepo) Set(window *Window) error {
 	return r.db.GetGormDb().Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "network_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"enabled", "days", "start_time",
-			"end_time", "timezone", "updated_at"}),
+			"duration_minutes", "timezone", "updated_at"}),
 	}).Create(window).Error
 }
 

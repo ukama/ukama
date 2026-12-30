@@ -29,6 +29,11 @@ import (
 const (
 	clockLayout     = "15:04"
 	defaultTimezone = "UTC"
+
+	// The watcher runs once an hour, so a shorter duration could pass unseen.
+	minDurationMinutes  = 60
+	maxDurationMinutes  = 180
+	durationStepMinutes = 30
 )
 
 type UpdateManagerServer struct {
@@ -49,8 +54,8 @@ func NewUpdateManagerServer(orgName string, windows db.WindowRepo,
 
 func (s *UpdateManagerServer) SetWindow(ctx context.Context,
 	req *pb.SetWindowRequest) (*pb.SetWindowResponse, error) {
-	log.Infof("Setting update window for network %s: enabled %t, days %v, %s to %s %s",
-		req.NetworkId, req.Enabled, req.Days, req.StartTime, req.EndTime, req.Timezone)
+	log.Infof("Setting update window for network %s: enabled %t, days %v, %s for %d minutes %s",
+		req.NetworkId, req.Enabled, req.Days, req.StartTime, req.DurationMinutes, req.Timezone)
 
 	networkId, err := uuid.FromString(req.NetworkId)
 	if err != nil {
@@ -62,13 +67,18 @@ func (s *UpdateManagerServer) SetWindow(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	if !validClock(req.StartTime) || !validClock(req.EndTime) {
+	if req.Enabled && len(days) == 0 {
 		return nil, status.Error(codes.InvalidArgument,
-			"start time and end time must be in HH:MM format")
+			"at least one day is required to turn updates on")
 	}
-	if req.StartTime == req.EndTime {
+	if !validClock(req.StartTime) {
 		return nil, status.Error(codes.InvalidArgument,
-			"start time and end time must differ")
+			"start time must be in HH:MM format")
+	}
+	if !validDuration(req.DurationMinutes) {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"duration must be %d to %d minutes in steps of %d",
+			minDurationMinutes, maxDurationMinutes, durationStepMinutes)
 	}
 
 	timezone := req.Timezone
@@ -80,12 +90,12 @@ func (s *UpdateManagerServer) SetWindow(ctx context.Context,
 	}
 
 	window := &db.Window{
-		NetworkId: networkId,
-		Enabled:   req.Enabled,
-		Days:      days,
-		StartTime: req.StartTime,
-		EndTime:   req.EndTime,
-		Timezone:  timezone,
+		NetworkId:       networkId,
+		Enabled:         req.Enabled,
+		Days:            days,
+		StartTime:       req.StartTime,
+		DurationMinutes: req.DurationMinutes,
+		Timezone:        timezone,
 	}
 	if err = s.windows.Set(window); err != nil {
 		log.Errorf("Failed to save update window for network %s: %v", req.NetworkId, err)
@@ -128,10 +138,6 @@ func (s *UpdateManagerServer) GetLatestRun(ctx context.Context,
 }
 
 func windowDays(in []pb.Weekday) ([]int32, error) {
-	if len(in) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "at least one day is required")
-	}
-
 	days := make([]int32, 0, len(in))
 	for _, d := range in {
 		if d < pb.Weekday_SUNDAY || d > pb.Weekday_SATURDAY {
@@ -146,6 +152,11 @@ func windowDays(in []pb.Weekday) ([]int32, error) {
 	return days, nil
 }
 
+func validDuration(minutes uint32) bool {
+	return minutes >= minDurationMinutes && minutes <= maxDurationMinutes &&
+		minutes%durationStepMinutes == 0
+}
+
 func validClock(value string) bool {
 	_, err := time.Parse(clockLayout, value)
 	return err == nil && len(value) == len(clockLayout)
@@ -158,13 +169,13 @@ func dbWindowToPb(window *db.Window) *pb.Window {
 	}
 
 	return &pb.Window{
-		NetworkId: window.NetworkId.String(),
-		Enabled:   window.Enabled,
-		Days:      days,
-		StartTime: window.StartTime,
-		EndTime:   window.EndTime,
-		Timezone:  window.Timezone,
-		UpdatedAt: timestamppb.New(window.UpdatedAt),
+		NetworkId:       window.NetworkId.String(),
+		Enabled:         window.Enabled,
+		Days:            days,
+		StartTime:       window.StartTime,
+		DurationMinutes: window.DurationMinutes,
+		Timezone:        window.Timezone,
+		UpdatedAt:       timestamppb.New(window.UpdatedAt),
 	}
 }
 

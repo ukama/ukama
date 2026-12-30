@@ -60,7 +60,7 @@ query UpdateWindow($networkId: String!) {
     enabled
     days
     startTime
-    endTime
+    durationMinutes
     timezone
     updatedAt
   }
@@ -72,7 +72,7 @@ mutation SetUpdateWindow($data: SetUpdateWindowInput!) {
     enabled
     days
     startTime
-    endTime
+    durationMinutes
     timezone
     updatedAt
   }
