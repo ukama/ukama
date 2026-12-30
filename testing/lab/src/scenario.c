@@ -52,7 +52,12 @@ static int expand_environment(const char *input,
             memcpy(name, input + in_pos + 2, name_len);
             name[name_len] = '\0';
 
-            value = getenv(name);
+            /* The running app supplies the baseline after node startup. */
+            if (ulab_streq(name, "ULAB_SOFTWARE_CURRENT_VERSION")) {
+                value = ULAB_CURRENT_VERSION;
+            } else {
+                value = getenv(name);
+            }
             if (value == NULL) {
                 if (missing != NULL && missing_len > 0) {
                     ulab_copy(missing, missing_len, name);
@@ -1326,6 +1331,23 @@ static int parse_item_value(char *line, char **key, char **val) {
     return split_kv(p, key, val);
 }
 
+static int version_field(const check_spec_t *check, const char *key) {
+
+    if (!check) {
+        return 0;
+    }
+    switch (check->type) {
+    case CHECK_NODE_VERSION_EQUALS:
+        return ulab_streq(key, "version") || ulab_streq(key, "expected");
+    case CHECK_SOFTWARE_STATUS_EQUALS:
+        return ulab_streq(key, "current_version");
+    case CHECK_WEB_FIELD_EQUALS:
+        return ulab_streq(key, "expected");
+    default:
+        return 0;
+    }
+}
+
 int scenario_load(const char *path, scenario_t *s, ulab_error_t *err) {
     FILE *fp;
     char line[ULAB_MAX_LINE];
@@ -1387,6 +1409,16 @@ int scenario_load(const char *path, scenario_t *s, ulab_error_t *err) {
             snprintf(err->msg, sizeof(err->msg), "line %d: bad syntax", lineno);
             fclose(fp);
             return ULAB_ERR;
+        }
+
+        if (strstr(expanded, ULAB_CURRENT_VERSION) &&
+            ((sec != SEC_PHASE_CHECKS && sec != SEC_FINAL_CHECKS) ||
+             !version_field(check, key) ||
+             !ulab_streq(val, ULAB_CURRENT_VERSION))) {
+            snprintf(err->msg, sizeof(err->msg),
+                     "line %d: use " ULAB_CURRENT_VERSION
+                     " only as an app version check", lineno);
+            goto fail;
         }
 
         if (ind == 0 && !ulab_starts(p, "- ")) {

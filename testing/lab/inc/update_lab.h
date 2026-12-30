@@ -11,6 +11,8 @@
 
 #include "event.h"
 
+int update_versions(scenario_t *scenario, world_t *world,
+                    const runtime_t *rt, ulab_error_t *err);
 int update_preflight(const scenario_t *scenario, const world_t *world,
                      const char *scripts, int live, ulab_error_t *err);
 int update_observe(runtime_t *rt, const node_t *node,

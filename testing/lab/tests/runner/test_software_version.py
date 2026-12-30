@@ -269,7 +269,7 @@ p.write_text(json.dumps(images))
         self.assertEqual(software.parse_version(
             json.loads(result.stdout)["output"]), "1.2.3-custom")
 
-    def test_batch_passes_detected_version_to_scenario_process(self):
+    def test_batch_leaves_app_version_detection_to_lab(self):
         scenario_dir = self.root / "scenarios/p0/software-update"
         scenario_dir.mkdir(parents=True)
         (scenario_dir / "test.yaml").write_text(
@@ -280,29 +280,28 @@ p.write_text(json.dumps(images))
 import json, os, sys
 from pathlib import Path
 args = sys.argv
-version = os.environ['ULAB_SOFTWARE_CURRENT_VERSION']
-assert version == 'v0.1.0-698199a0c', version
+assert 'ULAB_SOFTWARE_CURRENT_VERSION' not in os.environ
 assert os.environ['ULAB_SOFTWARE_TARGET_VERSION'] == 'manual-target'
 out = Path(args[args.index('--out')+1]) / args[args.index('--run-id')+1]
 out.mkdir(parents=True, exist_ok=True)
 (out / 'report.json').write_text(json.dumps({
     'status': 'active', 'passed': True, 'duration_sec': 1, 'cleanup': 'ok'}))
-print('detected-current=' + version)
+print('lab resolves the app version')
 ''')
         binary.chmod(0o755)
         env = {**os.environ, "UKAMA_IDENTIFIER": "test",
                "UKAMA_PASSWORD": "test", "UKAMA_REPO": str(self.repo),
-               "LAB_BIN": str(binary), software.CURRENT: "stale",
+               "LAB_BIN": str(binary),
                "ULAB_SOFTWARE_TARGET_VERSION": "manual-target",
                "ULAB_FACTORY_NODE_COUNT": "0"}
+        env.pop(software.CURRENT, None)
         result = subprocess.run(
             ["bash", str(LAB / "utils/run-scenarios.sh"), "p0",
              "--batch-id", "version-test"], cwd=self.root, env=env,
             capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertIn("detected-current=v0.1.0-698199a0c", result.stdout)
-        self.assertTrue((self.root / "runs/p0-batches/version-test/"
-                        "software-version.json").is_file())
+        self.assertIn("lab resolves the app version", result.stdout)
+        self.assertFalse(self.calls.exists())
 
 
 if __name__ == "__main__":

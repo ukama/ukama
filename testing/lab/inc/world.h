@@ -61,6 +61,7 @@ typedef struct {
     char name[ULAB_MAX_NAME];
     char type[ULAB_MAX_REF];
     int physical; /* Inventory node: release run assignment, never delete. */
+    struct json_t *app_versions;
     char site_ref[ULAB_MAX_REF];
     char network_ref[ULAB_MAX_REF];
     char bff_id[ULAB_MAX_ID];
@@ -135,6 +136,7 @@ int world_generate(const scenario_t *s,
                    world_t *w,
                    ulab_error_t *err);
 void world_free(world_t *w);
+const char *world_app_version(const node_t *node, const char *app);
 network_t *world_network_by_ref(world_t *w, const char *ref);
 site_t *world_site_by_ref(world_t *w, const char *ref);
 node_t *world_node_by_ref(world_t *w, const char *ref);

@@ -7,6 +7,7 @@
  */
 
 #include <stdio.h>
+#include <jansson.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -423,8 +424,21 @@ int world_generate(const scenario_t *s,
     return ULAB_OK;
 }
 
+const char *world_app_version(const node_t *node, const char *app) {
+
+    if (!node || !node->app_versions) {
+        return NULL;
+    }
+    return json_string_value(json_object_get(node->app_versions, app));
+}
+
 void world_free(world_t *w) {
+    size_t i = 0;
+
     if (w == NULL) return;
+    for (i = 0; w->nodes && i < w->node_count; i++) {
+        json_decref(w->nodes[i].app_versions);
+    }
     free(w->networks);
     free(w->sites);
     free(w->nodes);

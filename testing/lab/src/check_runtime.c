@@ -110,6 +110,7 @@ static int check_node_version(check_ctx_t *ctx,
     bff_app_state_t app_state;
     ulab_error_t query_err;
     const char *expected;
+    int detect = 0;
     unsigned int timeout;
     unsigned int poll;
     unsigned int elapsed;
@@ -129,6 +130,7 @@ static int check_node_version(check_ctx_t *ctx,
     memset(last_error, 0, sizeof(last_error));
 
     expected = check->expected[0] ? check->expected : check->status;
+    detect = ulab_streq(expected, ULAB_CURRENT_VERSION);
     if (check->app[0] == '\0' || expected == NULL || expected[0] == '\0') {
         snprintf(err->msg, sizeof(err->msg),
                  "node_version_equals requires app and version/tag");
@@ -159,6 +161,16 @@ static int check_node_version(check_ctx_t *ctx,
             node_t *node;
 
             node = &ctx->world->nodes[sel.idx[i]];
+            if (detect) {
+                expected = world_app_version(node, check->app);
+                if (!expected) {
+                    snprintf(err->msg, sizeof(err->msg),
+                             "Missing baseline for %s on %s",
+                             check->app, node->ref);
+                    selector_result_free(&sel);
+                    return ULAB_ERR;
+                }
+            }
             memset(&app_state, 0, sizeof(app_state));
             memset(&query_err, 0, sizeof(query_err));
 
@@ -183,7 +195,9 @@ static int check_node_version(check_ctx_t *ctx,
             res->passed = 1;
             snprintf(res->detail, sizeof(res->detail),
                      "app=%s expected=%s matched=%zu/%zu elapsed=%us",
-                     check->app, expected, matched, sel.count, elapsed);
+                     check->app, detect && sel.count > 1 ?
+                     "per-node baseline" : expected, matched, sel.count,
+                     elapsed);
             selector_result_free(&sel);
             return ULAB_OK;
         }
