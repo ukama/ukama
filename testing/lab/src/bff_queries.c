@@ -214,6 +214,16 @@ const char *BFF_GET_SOFTWARES =
 " getSoftwares(data: $data) { software { id releaseDate nodeId status "
 " currentVersion desiredVersion name createdAt updatedAt } } }";
 
+const char *BFF_SET_UPDATE_WINDOW =
+"mutation SetUpdateWindow($data: SetUpdateWindowInput!) {"
+" setUpdateWindow(data: $data) { networkId enabled days startTime "
+" durationMinutes timezone } }";
+
+const char *BFF_GET_LATEST_UPDATE_RUN =
+"query LatestUpdateRun($networkId: String!) {"
+" getLatestUpdateRun(networkId: $networkId) { id status windowStart "
+" windowEnd apps { name pending sent inProgress done failed } } }";
+
 const char *BFF_GET_NODE_OPERATION_STATUS =
 "query GetNodeOperationStatus($nodeId: String!) {"
 " getNodeOperationStatus(data: { nodeId: $nodeId }) { nodeId type busy "

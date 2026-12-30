@@ -66,6 +66,17 @@ typedef struct {
 } bff_software_t;
 
 typedef struct {
+    char   id[ULAB_MAX_ID];
+    char   status[ULAB_MAX_REF];
+    char   window_start[ULAB_MAX_REF];
+    char   window_end[ULAB_MAX_REF];
+    size_t apps;
+    size_t unfinished;
+    size_t done;
+    size_t failed;
+} bff_update_run_t;
+
+typedef struct {
     char id[ULAB_MAX_ID];
     char type[ULAB_MAX_REF];
     char status[ULAB_MAX_REF];
@@ -529,6 +540,20 @@ int bff_update_software(bff_client_t *c,
                         const char *app,
                         const char *tag,
                         ulab_error_t *err);
+
+/* The window opens on every weekday at start_time, read as UTC. */
+int bff_set_update_window(bff_client_t *c,
+                          const network_t *network,
+                          int enabled,
+                          const char *start_time,
+                          uint32_t duration_minutes,
+                          ulab_error_t *err);
+
+int bff_get_latest_update_run(bff_client_t *c,
+                              const network_t *network,
+                              bff_update_run_t *run,
+                              int *found,
+                              ulab_error_t *err);
 
 int bff_get_node_app(bff_client_t *c,
                      const node_t *node,

@@ -150,6 +150,7 @@ const char *scenario_event_name(event_type_t type) {
     case EVT_CONFIGURE_SITES: return "configure_sites";
     case EVT_PROMOTE_RELEASE: return "promote_release";
     case EVT_SOFTWARE_UPDATE: return "software_update";
+    case EVT_SET_UPDATE_WINDOW: return "set_update_window";
     case EVT_BOARD_RECOVERY: return "board_recovery";
     case EVT_DISCONNECT_NODES: return "disconnect_nodes";
     case EVT_RECONNECT_NODES: return "reconnect_nodes";
@@ -232,6 +233,7 @@ const char *scenario_check_name(check_type_t type) {
     case CHECK_NODE_STATUS_EQUALS: return "node_status_equals";
     case CHECK_SOFTWARE_STATUS_EQUALS: return "software_status_equals";
     case CHECK_SOFTWARE_COUNT_EQUALS: return "software_count_equals";
+    case CHECK_UPDATE_RUN_STATUS_EQUALS: return "update_run_status_equals";
     case CHECK_NODE_OPERATION_STATUS_EQUALS:
         return "node_operation_status_equals";
     case CHECK_SITE_OPERATION_STATUS_EQUALS:
@@ -339,6 +341,8 @@ int scenario_event_from_name(const char *name, event_type_t *out) {
         *out = EVT_PROMOTE_RELEASE;
     } else if (ulab_streq(name, "software_update")) {
         *out = EVT_SOFTWARE_UPDATE;
+    } else if (ulab_streq(name, "set_update_window")) {
+        *out = EVT_SET_UPDATE_WINDOW;
     } else if (ulab_streq(name, "board_recovery")) {
         *out = EVT_BOARD_RECOVERY;
     } else if (ulab_streq(name, "disconnect_nodes")) {
@@ -472,6 +476,8 @@ int scenario_check_from_name(const char *name, check_type_t *out) {
         *out = CHECK_SOFTWARE_STATUS_EQUALS;
     } else if (ulab_streq(name, "software_count_equals")) {
         *out = CHECK_SOFTWARE_COUNT_EQUALS;
+    } else if (ulab_streq(name, "update_run_status_equals")) {
+        *out = CHECK_UPDATE_RUN_STATUS_EQUALS;
     } else if (ulab_streq(name, "node_operation_status_equals")) {
         *out = CHECK_NODE_OPERATION_STATUS_EQUALS;
     } else if (ulab_streq(name, "site_operation_status_equals")) {
@@ -1159,6 +1165,14 @@ static int apply_event_field(event_spec_t *e, const char *key,
         }
         if (ulab_streq(key, "fault") && !e->fault[0] && *val) {
             return ulab_copy(e->fault, sizeof(e->fault), val);
+        }
+    }
+    if (e->type == EVT_SET_UPDATE_WINDOW) {
+        if (ulab_streq(key, "networks")) {
+            return parse_selector_value(&e->networks, key, val);
+        }
+        if (ulab_streq(key, "duration_minutes")) {
+            return ulab_parse_u32(val, &e->duration_minutes);
         }
     }
     if (version == ULAB_WEBAPP_SCHEMA_VER && (e->type == EVT_START_UES || e->type == EVT_TRAFFIC) &&

@@ -94,6 +94,7 @@ typedef enum {
     EVT_CONFIGURE_SITES,
     EVT_PROMOTE_RELEASE,
     EVT_SOFTWARE_UPDATE,
+    EVT_SET_UPDATE_WINDOW,
     EVT_BOARD_RECOVERY,
     EVT_DISCONNECT_NODES,
     EVT_RECONNECT_NODES,
@@ -168,6 +169,7 @@ typedef enum {
     CHECK_NODE_STATUS_EQUALS,
     CHECK_SOFTWARE_STATUS_EQUALS,
     CHECK_SOFTWARE_COUNT_EQUALS,
+    CHECK_UPDATE_RUN_STATUS_EQUALS,
     CHECK_NODE_OPERATION_STATUS_EQUALS,
     CHECK_SITE_OPERATION_STATUS_EQUALS,
     CHECK_SITE_NODE_COUNTS_EQUALS,
@@ -311,6 +313,7 @@ typedef struct {
     int          active;
     int          has_active;
     uint32_t     count_per_site;
+    uint32_t     duration_minutes;
     char         package_ref[ULAB_MAX_REF];
     check_spec_t checks[ULAB_MAX_CHECKS];
     size_t       check_count;

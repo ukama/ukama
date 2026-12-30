@@ -30,7 +30,7 @@ const (
 	clockLayout     = "15:04"
 	defaultTimezone = "UTC"
 
-	// The watcher runs once an hour, so a shorter duration could pass unseen.
+	// The console offers 1 to 3 hours in half-hour steps.
 	minDurationMinutes  = 60
 	maxDurationMinutes  = 180
 	durationStepMinutes = 30

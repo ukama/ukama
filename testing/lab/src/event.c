@@ -37,6 +37,7 @@ static int event_run_actual(event_ctx_t *ctx, const event_spec_t *event,
     case EVT_SET_SIM_STATUS:
     case EVT_WAIT_SIM_STATUS:
     case EVT_PROMOTE_RELEASE:
+    case EVT_SET_UPDATE_WINDOW:
         return event_bff(ctx, event, err);
     case EVT_PURCHASE_PACKAGES_PARALLEL:
     case EVT_ALLOCATE_SIM:

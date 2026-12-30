@@ -89,6 +89,7 @@ Supported events:
 - `configure_sites`
 - `promote_release`
 - `software_update`
+- `set_update_window`
 - `disconnect_nodes`
 - `reconnect_nodes`
 - `failure_control`
@@ -144,6 +145,7 @@ Supported checks:
 - `node_status_equals`
 - `software_status_equals`
 - `software_count_equals`
+- `update_run_status_equals`
 - `node_operation_status_equals`
 - `site_operation_status_equals`
 - `kpi_state_equals`
@@ -655,6 +657,33 @@ software status source. It can validate `status`, `current_version`, and
 `desired_version`. `software_count_equals` checks the full software-row count
 returned for each selected node. Runtime version and health should still be confirmed with
 `node_version_equals` and `node_health_ok`, which use `getApps`.
+
+Scheduled software updates:
+
+```yaml
+- type: set_update_window
+  networks: net-001
+  duration_minutes: 60
+
+- type: update_run_status_equals
+  networks: net-001
+  status: done
+  immediate: true
+  timeout_seconds: 900
+  poll_seconds: 30
+```
+
+`set_update_window` calls `setUpdateWindow`, the mutation behind the console's
+Auto-update dialog. The window opens every day at the current UTC minute, so
+it is open as soon as it is saved. `duration_minutes` is 60, 90, 120, 150 or
+180. `active: false` saves the window turned off. Without `networks` the event
+sets the window on every network in the world.
+
+`update_run_status_equals` reads `getLatestUpdateRun` and waits for the newest
+run of each selected network to reach `status`. It fails at once when the run
+ends in another status. update-manager looks for due windows every 5 minutes
+by default (`UPDATE_WATCHINTERVAL`), so give the check that long plus the time
+the update takes.
 
 `node_operation_status_equals` reads `getNodeOperationStatus`.
 `site_operation_status_equals` reads `getSiteOperationStatus` and can validate

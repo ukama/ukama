@@ -1,0 +1,104 @@
+version: 1
+name: p0-tc-197-auto-update-updates-every-node-in-site
+description: Publish a new example app version, turn on auto-update for the network, and verify the scheduled run updates the tower, amplifier and controller of the site and leaves them unlocked.
+seed: 5197
+suite: p0
+priority: p0
+tags: [virtual, software-update, auto-update, network, tc-197]
+status: active
+provider:
+  type: virtual
+world:
+  networks: 1
+  sites_per_network: 1
+  nodes_per_site:
+    tower: 1
+    amplifier: 1
+    controller: 1
+  ues_per_site: 0
+setup:
+  create_via_bff: [networks, sites, nodes, node_site_links]
+runtime:
+  start: [nodes]
+  wait: [nodes_ready]
+
+phases:
+  - name: verify_nodes_before_update
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 300
+      - type: node_version_equals
+        nodes: all
+        app: example
+        version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: all
+        busy: false
+        immediate: true
+        timeout_seconds: 300
+
+  - name: publish_new_version
+    events:
+      - type: promote_release
+        app: example
+        tag: ${ULAB_SOFTWARE_TARGET_VERSION}
+    checks:
+      - type: software_status_equals
+        nodes: all
+        app: example
+        status: update_available
+        current_version: ${ULAB_SOFTWARE_CURRENT_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
+        timeout_seconds: 300
+
+  # update-manager looks for due windows every 5 minutes by default, so the
+  # run can take that long to appear.
+  - name: auto_update_runs
+    events:
+      - type: set_update_window
+        networks: net-001
+        duration_minutes: 60
+    checks:
+      - type: update_run_status_equals
+        networks: net-001
+        status: done
+        immediate: true
+        timeout_seconds: 900
+        poll_seconds: 30
+
+  - name: verify_nodes_after_update
+    checks:
+      - type: software_status_equals
+        nodes: all
+        app: example
+        status: up_to_date
+        current_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        desired_version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
+        timeout_seconds: 300
+      - type: node_version_equals
+        nodes: all
+        app: example
+        version: ${ULAB_SOFTWARE_TARGET_VERSION}
+        immediate: true
+      - type: node_health_ok
+        nodes: all
+        app: example
+        immediate: true
+      - type: node_operation_status_equals
+        nodes: all
+        busy: false
+        immediate: true
+        timeout_seconds: 300
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        immediate: true
+        timeout_seconds: 300

@@ -16,6 +16,7 @@ Mutations:
 - `allocateSim(data: AllocateSimInputDto!)`
 - `addPayment(data: AddPaymentInputDto!)`
 - `updateSoftware(data: UpdateSoftwareInputDto!)`
+- `setUpdateWindow(data: SetUpdateWindowInput!)`
 
 Direct resource queries:
 
@@ -45,6 +46,7 @@ Analytics queries:
 Release queries:
 
 - `getReleaseCatalog(data: GetReleaseCatalogInput!)`
+- `getLatestUpdateRun(networkId: String!)`
 
 The existing scenario check names are kept temporarily for compatibility, but
 their implementations now read direct resources, payments, KPI values and
