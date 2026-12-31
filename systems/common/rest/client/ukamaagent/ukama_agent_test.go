@@ -10,10 +10,12 @@ package ukamaagent_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/tj/assert"
 
@@ -288,4 +290,125 @@ func TestUkamaClient_UpdateSimPackage(t *testing.T) {
 
 		assert.Error(tt, err)
 	})
+}
+
+func TestUkamaClient_WriteMethods(t *testing.T) {
+	type call func(c ukamaagent.UkamaAgentClient) error
+
+	createProfile := func(c ukamaagent.UkamaAgentClient) error {
+		_, err := c.CreateProfile(req)
+
+		return err
+	}
+	updatePackage := func(c ukamaagent.UkamaAgentClient) error {
+		return c.UpdatePackage(req)
+	}
+	update := func(c ukamaagent.UkamaAgentClient) error {
+		return c.Update(req)
+	}
+	deleteProfile := func(c ukamaagent.UkamaAgentClient) error {
+		return c.DeleteProfile(req)
+	}
+
+	simPath := ukamaagent.UkamaSimsEndpoint + "/" + testIccid
+
+	methods := []struct {
+		name      string
+		method    string
+		path      string
+		okStatus  int
+		call      call
+		sendsBody bool
+	}{
+		{"CreateProfile", http.MethodPut, simPath, http.StatusCreated, createProfile,
+			true},
+		{"UpdatePackage", http.MethodPatch, simPath + "/package", http.StatusOK,
+			updatePackage, true},
+		{"Update", http.MethodPatch, simPath, http.StatusOK, update, true},
+		{"DeleteProfile", http.MethodDelete, simPath, http.StatusOK, deleteProfile,
+			false},
+	}
+
+	statuses := []int{http.StatusBadRequest, http.StatusNotFound,
+		http.StatusInternalServerError, http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout}
+
+	for _, m := range methods {
+		t.Run(m.name+"_Success", func(tt *testing.T) {
+			mockTransport := func(r *http.Request) *http.Response {
+				assert.Equal(tt, m.method, r.Method)
+				assert.Equal(tt, m.path, r.URL.String())
+
+				if m.sendsBody {
+					body, err := io.ReadAll(r.Body)
+					assert.NoError(tt, err)
+					assert.JSONEq(tt, fmt.Sprintf(
+						`{"iccid":%q,"imsi":%q,"network_id":%q,"sim_package_id":%q}`,
+						req.Iccid, req.Imsi, req.NetworkId, req.SimPackageId),
+						string(body))
+				}
+
+				return &http.Response{
+					StatusCode: m.okStatus,
+					Body:       io.NopCloser(bytes.NewBufferString(`{}`)),
+					Header:     make(http.Header),
+				}
+			}
+
+			testUkamaClient := ukamaagent.NewUkamaAgentClient("")
+			testUkamaClient.R.C.SetTransport(client.RoundTripFunc(mockTransport))
+
+			assert.NoError(tt, m.call(testUkamaClient))
+		})
+
+		for _, status := range statuses {
+			t.Run(fmt.Sprintf("%s_Status%d", m.name, status), func(tt *testing.T) {
+				mockTransport := func(r *http.Request) *http.Response {
+					errBody := `{"error":"failure"}`
+
+					return &http.Response{
+						StatusCode: status,
+						Body:       io.NopCloser(bytes.NewBufferString(errBody)),
+						Header: http.Header{
+							"Content-Type": []string{"application/json"},
+						},
+					}
+				}
+
+				testUkamaClient := ukamaagent.NewUkamaAgentClient("")
+				testUkamaClient.R.C.SetTransport(client.RoundTripFunc(mockTransport))
+
+				err := m.call(testUkamaClient)
+
+				var errStatus *client.ErrorStatus
+				assert.True(tt, errors.As(err, &errStatus))
+				assert.Equal(tt, status, errStatus.StatusCode)
+			})
+		}
+
+		t.Run(m.name+"_RequestFailure", func(tt *testing.T) {
+			mockTransport := func(r *http.Request) *http.Response {
+				return nil
+			}
+
+			testUkamaClient := ukamaagent.NewUkamaAgentClient("")
+			testUkamaClient.R.C.SetTransport(client.RoundTripFunc(mockTransport))
+
+			assert.Error(tt, m.call(testUkamaClient))
+		})
+
+		t.Run(m.name+"_Timeout", func(tt *testing.T) {
+			mockTransport := func(r *http.Request) *http.Response {
+				<-r.Context().Done()
+
+				return nil
+			}
+
+			testUkamaClient := ukamaagent.NewUkamaAgentClient("",
+				client.WithTimeout(10*time.Millisecond))
+			testUkamaClient.R.C.SetTransport(client.RoundTripFunc(mockTransport))
+
+			assert.Error(tt, m.call(testUkamaClient))
+		})
+	}
 }

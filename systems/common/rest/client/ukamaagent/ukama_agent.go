@@ -41,7 +41,7 @@ type ukamaAgentClient struct {
 	R *client.Resty
 }
 
-func NewUkamaAgentClient(h string) *ukamaAgentClient {
+func NewUkamaAgentClient(h string, options ...client.Option) *ukamaAgentClient {
 	u, err := url.Parse(h)
 
 	if err != nil {
@@ -50,14 +50,19 @@ func NewUkamaAgentClient(h string) *ukamaAgentClient {
 
 	return &ukamaAgentClient{
 		u: u,
-		R: client.NewResty(),
+		R: client.NewResty(options...),
 	}
 }
 
 func (u *ukamaAgentClient) CreateProfile(req client.AgentRequestData) (*UkamaSimInfo, error) {
 	log.Debugf("Creating profile for ukama sim: %v", req.Iccid)
 
-	_, err := u.R.C.R().SetBody(req).Put(u.u.String() + UkamaSimsEndpoint + "/" + req.Iccid)
+	b, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("request marshal error. error: %w", err)
+	}
+
+	_, err = u.R.Put(u.u.String()+UkamaSimsEndpoint+"/"+req.Iccid, b)
 	if err != nil {
 		log.Errorf("CreateProfile failure. error: %v", err)
 
@@ -147,7 +152,12 @@ func (u *ukamaAgentClient) GetUsages(iccid string, simPackageIds []string, cdrTy
 func (u *ukamaAgentClient) UpdatePackage(req client.AgentRequestData) error {
 	log.Debugf("Updating ukama sim's package: %v", req.Iccid)
 
-	_, err := u.R.C.R().SetBody(req).Patch(u.u.String() + UkamaSimsEndpoint + "/" + req.Iccid + "/package")
+	b, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("request marshal error. error: %w", err)
+	}
+
+	_, err = u.R.Patch(u.u.String()+UkamaSimsEndpoint+"/"+req.Iccid+"/package", b)
 	if err != nil {
 		log.Errorf("Update sim's package failure. error: %v", err)
 
@@ -160,7 +170,12 @@ func (u *ukamaAgentClient) UpdatePackage(req client.AgentRequestData) error {
 func (u *ukamaAgentClient) Update(req client.AgentRequestData) error {
 	log.Debugf("Updating ukama sim's service status: %v", req.Iccid)
 
-	_, err := u.R.C.R().SetBody(req).Patch(u.u.String() + UkamaSimsEndpoint + "/" + req.Iccid)
+	b, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("request marshal error. error: %w", err)
+	}
+
+	_, err = u.R.Patch(u.u.String()+UkamaSimsEndpoint+"/"+req.Iccid, b)
 	if err != nil {
 		log.Errorf("Update sim's service status failure. error: %v", err)
 
@@ -173,7 +188,7 @@ func (u *ukamaAgentClient) Update(req client.AgentRequestData) error {
 func (u *ukamaAgentClient) DeleteProfile(req client.AgentRequestData) error {
 	log.Debugf("Deleting profile for ukama sim: %v", req.Iccid)
 
-	_, err := u.R.C.R().SetBody(req).Delete(u.u.String() + UkamaSimsEndpoint + "/" + req.Iccid)
+	_, err := u.R.Delete(u.u.String() + UkamaSimsEndpoint + "/" + req.Iccid)
 	if err != nil {
 		log.Errorf("DeleteProfile failure. error: %v", err)
 
