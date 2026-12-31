@@ -162,7 +162,7 @@ func runGrpcServer(gormDB sql.Db) {
 	paymentClient := cpay.NewPaymentClient(paymentsUrl.String())
 	agentFactory := adapters.NewAgentFactory(serviceConfig.TestAgent,
 		serviceConfig.OperatorAgent, ukamaAgentUrl.String(), serviceConfig.Timeout,
-		pkg.IsDebugMode)
+		serviceConfig.UkamaAgentTimeout, pkg.IsDebugMode)
 
 	simManagerServer := server.NewSimManagerServer(
 		serviceConfig.OrgName,

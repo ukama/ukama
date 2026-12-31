@@ -12,6 +12,7 @@ package adapters
 
 import (
 	"context"
+	"time"
 
 	"github.com/ukama/ukama/systems/common/rest/client"
 
@@ -24,8 +25,9 @@ type UkamaAgentAdaper struct {
 	client  cuk.UkamaAgentClient
 }
 
-func NewUkamaAgentAdapter(ukamaAgentHost string, debug bool) (*UkamaAgentAdaper, error) {
-	c := cuk.NewUkamaAgentClient(ukamaAgentHost)
+func NewUkamaAgentAdapter(ukamaAgentHost string, timeout time.Duration,
+	debug bool) (*UkamaAgentAdaper, error) {
+	c := cuk.NewUkamaAgentClient(ukamaAgentHost, client.WithTimeout(timeout))
 
 	return &UkamaAgentAdaper{
 		host:    ukamaAgentHost,
