@@ -59,10 +59,11 @@ type Package struct {
 	DefaultDuration  uint64 // in minutes, cannot be more than 1000 years
 	Dlbr             uint64
 	Ulbr             uint64
-	PackageId        uuid.UUID `gorm:"not null;type:uuid"`
-	IsCurrentlyInUse bool      `gorm:"uniqueIndex:unique_sim_package_is_currently_in_use,where:is_currently_in_use is true and deleted_at is null;default:false"`
-	IsExpired        bool      `gorm:"default:false"`
-	UsedDataAtExpiry uint64    `gorm:"default:0"`
+	PackageId        uuid.UUID  `gorm:"not null;type:uuid"`
+	PaymentId        *uuid.UUID `gorm:"type:uuid;uniqueIndex"`
+	IsCurrentlyInUse bool       `gorm:"uniqueIndex:unique_sim_package_is_currently_in_use,where:is_currently_in_use is true and deleted_at is null;default:false"`
+	IsExpired        bool       `gorm:"default:false"`
+	UsedDataAtExpiry uint64     `gorm:"default:0"`
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	DeletedAt        gorm.DeletedAt `gorm:"index"`

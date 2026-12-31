@@ -65,6 +65,8 @@ const (
 	metadataProvisionedYes = "true"
 )
 
+var errPackageAddedForPayment = errors.New("package already added for this payment")
+
 type SimManagerServer struct {
 	simRepo                   sims.SimRepo
 	packageRepo               sims.PackageRepo
@@ -636,7 +638,7 @@ func (s *SimManagerServer) TerminateSim(ctx context.Context,
 
 func (s *SimManagerServer) AddPackageForSim(ctx context.Context,
 	req *pb.AddPackageRequest) (*pb.PackageResponse, error) {
-	if err := addPackageForSim(ctx, req.SimId, req.PackageId, req.StartDate, false,
+	if err := addPackageForSim(ctx, req.SimId, req.PackageId, nil, req.StartDate, false,
 		s.simRepo, s.packageRepo, s.packageClient, s.orgName, s.orgId, s.metricsPusher,
 		s.nucleusOrgClient, s.nucleusUserClient, s.subscriberRegistryService,
 		s.networkClient, s.msgbus, s.baseRoutingKey); err != nil {
@@ -1159,10 +1161,10 @@ func validatePlanForSim(plan *cdplan.PackageInfo, simType ukama.SimType) (uint64
 	return plan.DataVolume * ukama.ReturnDataUnitsInBytes(dataUnit), nil
 }
 
-func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
-	settledSale bool, simRepo sims.SimRepo, packageRepo sims.PackageRepo,
-	packageClient cdplan.PackageClient, orgName, orgId string,
-	metricsPusher MetricsPusher, nucleusOrgClient cnuc.OrgClient,
+func addPackageForSim(ctx context.Context, simId, packageId string,
+	paymentId *uuid.UUID, startDate string, settledSale bool, simRepo sims.SimRepo,
+	packageRepo sims.PackageRepo, packageClient cdplan.PackageClient,
+	orgName, orgId string, metricsPusher MetricsPusher, nucleusOrgClient cnuc.OrgClient,
 	nucleusUserClient cnuc.UserClient,
 	subscriberRegistryService providers.SubscriberRegistryClientProvider,
 	networkClient creg.NetworkClient,
@@ -1211,6 +1213,7 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
 	pkg := &sims.Package{
 		SimId:            sim.Id,
 		PackageId:        packageUuid,
+		PaymentId:        paymentId,
 		InitialData:      initialData,
 		IsCurrentlyInUse: false,
 		DefaultDuration:  pkgInfo.Duration,
@@ -1227,9 +1230,20 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
 
 	err = packageRepo.Add(pkg, func(pckg *sims.Package, queue []sims.Package,
 		tx *gorm.DB) error {
+		if paymentId != nil {
+			for i := range queue {
+				if queue[i].PaymentId != nil && *queue[i].PaymentId == *paymentId {
+					pkg = &queue[i]
+					packagesCount = len(queue)
+
+					return errPackageAddedForPayment
+				}
+			}
+		}
+
 		pckg.Id = uuid.NewV4()
 		pckg.StartDate = requestedStart
-		packagesCount = len(queue)
+		packagesCount = len(queue) + 1
 
 		if len(queue) > 0 {
 			base := queue[len(queue)-1].EndDate
@@ -1245,7 +1259,10 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
 
 		return nil
 	})
-	if err != nil {
+	if errors.Is(err, errPackageAddedForPayment) {
+		log.Infof("Package %s already added to sim %s for payment %s", pkg.Id, simId,
+			paymentId)
+	} else if err != nil {
 		return grpc.SqlErrorToGrpc(err, "package")
 	}
 
@@ -1276,7 +1293,7 @@ func addPackageForSim(ctx context.Context, simId, packageId, startDate string,
 		OrgName:         orgName,
 		OwnerName:       orgOwnerName(orgName, nucleusOrgClient, nucleusUserClient),
 		PackageName:     pkgInfo.Name,
-		PackagesCount:   fmt.Sprintf("%v", packagesCount+1),
+		PackagesCount:   fmt.Sprintf("%v", packagesCount),
 		PackagesDetails: fmt.Sprintf("$%.2f / %v %s / %d days", pkgInfo.Amount,
 			pkgInfo.DataVolume, pkgInfo.DataUnit, pkgInfo.Duration),
 		PackageEndDate: pkg.EndDate.Format(emailDateFormat),
@@ -1455,7 +1472,8 @@ func setNextQueuedPackageInUseIfIdle(ctx context.Context, simId string,
 	}
 
 	if sim.Package.Id != uuid.Nil {
-		return nil
+		return resumeSimIfPackageInUse(simId, simRepo, orgId, metricsPusher, msgbus,
+			baseRoutingKey)
 	}
 
 	notInUse, notExpired := false, false

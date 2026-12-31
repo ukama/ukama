@@ -174,7 +174,7 @@ func TestSimRepo_AddWithPackage(t *testing.T) {
 
 	expectPackageInsert := func(mock sqlmock.Sqlmock, sim *db.Sim) *sqlmock.ExpectedExec {
 		args := []driver.Value{sim.Package.Id, sim.Id}
-		for len(args) < 15 {
+		for len(args) < 16 {
 			args = append(args, sqlmock.AnyArg())
 		}
 

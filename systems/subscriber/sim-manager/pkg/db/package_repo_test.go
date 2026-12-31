@@ -100,7 +100,7 @@ func TestPackageRepo_Add(t *testing.T) {
 						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-						sqlmock.AnyArg(), sqlmock.AnyArg())
+						sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg())
 
 				if tt.insertErr != nil {
 					insert.WillReturnError(tt.insertErr)

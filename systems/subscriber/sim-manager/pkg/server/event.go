@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/grpc"
@@ -213,6 +215,12 @@ func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string,
 		return nil
 	}
 
+	paymentId, err := uuid.FromString(msg.Id)
+	if err != nil || paymentId == uuid.Nil {
+		return status.Errorf(codes.InvalidArgument,
+			"invalid payment id %q for successful package payment: %v", msg.Id, err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(),
 		time.Second*handlerTimeoutFactor)
 	defer cancel()
@@ -222,10 +230,10 @@ func (es *SimManagerEventServer) handleProcessorPaymentSuccessEvent(key string,
 	log.Infof("Adding package %s to sim %s", msg.ItemId, simId)
 
 	// The sale is already settled, so a package retired since then must still be delivered.
-	return addPackageForSim(ctx, simId, msg.ItemId, startDate, true, es.simRepo,
-		es.packageRepo, es.packageClient, es.orgName, es.orgId, es.metricsPusher,
-		es.nucleusOrgClient, es.nucleusUserClient, es.subscriberRegistryService,
-		es.networkClient, es.msgbus, es.baseRoutingKey)
+	return addPackageForSim(ctx, simId, msg.ItemId, &paymentId, startDate, true,
+		es.simRepo, es.packageRepo, es.packageClient, es.orgName, es.orgId,
+		es.metricsPusher, es.nucleusOrgClient, es.nucleusUserClient,
+		es.subscriberRegistryService, es.networkClient, es.msgbus, es.baseRoutingKey)
 }
 
 func (es *SimManagerEventServer) handleOperatorCdrCreateEvent(key string,

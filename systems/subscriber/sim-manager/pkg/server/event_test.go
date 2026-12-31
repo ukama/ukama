@@ -17,6 +17,8 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/mock"
 	"github.com/tj/assert"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
 	"gorm.io/driver/postgres"
@@ -711,6 +713,137 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent(t *testing.T) 
 
 		assert.Error(t, err)
 	})
+}
+
+func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent_PaymentId(
+	t *testing.T) {
+	routingKey := msgbus.PrepareRoute(OrgName,
+		"event.cloud.local.{{ .Org}}.payments.processor.payment.success")
+
+	paymentId := uuid.NewV4()
+	otherPaymentId := uuid.NewV4()
+	existingId := uuid.NewV4()
+
+	tests := []struct {
+		name       string
+		paymentId  string
+		queue      []sims.Package
+		wantInsert bool
+		wantCount  string
+		wantCode   codes.Code
+	}{
+		{name: "NewPaymentRecordedOnPackage", paymentId: paymentId.String(),
+			wantInsert: true, wantCount: "1"},
+		{name: "OtherPaymentInQueueStillAdds", paymentId: paymentId.String(),
+			queue:      []sims.Package{{Id: existingId, PaymentId: &otherPaymentId}},
+			wantInsert: true, wantCount: "2"},
+		{name: "DuplicatePaymentSkipsInsertAndRepublishes",
+			paymentId: paymentId.String(),
+			queue: []sims.Package{{Id: uuid.NewV4()},
+				{Id: existingId, PaymentId: &paymentId}},
+			wantCount: "2"},
+		{name: "EmptyPaymentId", wantCode: codes.InvalidArgument},
+		{name: "MalformedPaymentId", paymentId: "not-a-uuid",
+			wantCode: codes.InvalidArgument},
+		{name: "NilPaymentId", paymentId: uuid.Nil.String(),
+			wantCode: codes.InvalidArgument},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			packageRepo := &mocks.PackageRepo{}
+			packageClient := &cmocks.PackageClient{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			networkClient := &cmocks.NetworkClient{}
+			orgClient := &cmocks.OrgClient{}
+			subscriberProvider := &mocks.SubscriberRegistryClientProvider{}
+
+			simId := uuid.NewV4()
+			dataPlanId := uuid.NewV4()
+
+			var inserted *sims.Package
+			var published *epb.EventSimAddPackage
+
+			if tt.wantCode == codes.OK {
+				simRepo.On("Get", simId).Return(&sims.Sim{Id: simId,
+					Type: ukama.SimTypeUkamaData}, nil).Once()
+
+				packageClient.On("GetIncludingDeleted", dataPlanId.String()).
+					Return(&cdplan.PackageInfo{IsActive: true, Duration: 1,
+						SimType: ukama.SimTypeUkamaData.String(), DataVolume: 10,
+						DataUnit: "GB"}, nil).Once()
+
+				packageRepo.On("Add", mock.Anything, mock.Anything).
+					Return(func(pkg *sims.Package, nested func(*sims.Package,
+						[]sims.Package, *gorm.DB) error) error {
+						err := nested(pkg, tt.queue, nil)
+						if err == nil {
+							inserted = pkg
+						}
+
+						return err
+					}).Once()
+
+				subscriberProvider.On("GetClient").
+					Return(nil, errors.New("registry unavailable")).Once()
+				networkClient.On("Get", mock.Anything).
+					Return(nil, errors.New("network unavailable")).Once()
+				orgClient.On("Get", OrgName).
+					Return(nil, errors.New("org unavailable")).Once()
+				msgbusClient.On("PublishRequest", mock.Anything,
+					mock.AnythingOfType("*events.EventSimAddPackage")).
+					Run(func(args mock.Arguments) {
+						published = args.Get(1).(*epb.EventSimAddPackage)
+					}).Return(nil).Once()
+			}
+
+			anyE, err := anypb.New(&epb.Payment{
+				Id:       tt.paymentId,
+				ItemId:   dataPlanId.String(),
+				Status:   ukama.StatusTypeCompleted.String(),
+				ItemType: ukama.ItemTypePackage.String(),
+				Metadata: []byte(fmt.Sprintf(`{"sim": "%s"}`, simId.String())),
+			})
+			assert.NoError(t, err)
+
+			s := server.NewSimManagerEventServer(OrgName, orgId, simRepo, packageRepo,
+				nil, packageClient, subscriberProvider, networkClient, orgClient, nil,
+				msgbusClient, "")
+			_, err = s.EventNotification(context.TODO(), &epb.Event{
+				RoutingKey: routingKey,
+				Msg:        anyE,
+			})
+
+			if tt.wantCode != codes.OK {
+				assert.Equal(t, tt.wantCode, status.Code(err))
+				packageRepo.AssertNotCalled(t, "Add", mock.Anything, mock.Anything)
+				msgbusClient.AssertNotCalled(t, "PublishRequest", mock.Anything,
+					mock.Anything)
+
+				return
+			}
+
+			assert.NoError(t, err)
+
+			if tt.wantInsert {
+				assert.NotNil(t, inserted)
+				assert.NotNil(t, inserted.PaymentId)
+				assert.Equal(t, paymentId, *inserted.PaymentId)
+			} else {
+				assert.Nil(t, inserted)
+			}
+
+			assert.NotNil(t, published)
+			assert.Equal(t, simId.String(), published.Id)
+			assert.Equal(t, tt.wantCount, published.PackagesCount)
+
+			simRepo.AssertExpectations(t)
+			packageRepo.AssertExpectations(t)
+			packageClient.AssertExpectations(t)
+			msgbusClient.AssertExpectations(t)
+		})
+	}
 }
 
 func TestSimManagerEventServer_HandleOperatorCdrCreateEvent(t *testing.T) {
@@ -2221,8 +2354,9 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		simRepo.On("Get", simId).Return(&sims.Sim{
 			Id:      simId,
 			Type:    ukama.SimTypeUkamaData,
+			Status:  ukama.SimStatusServiceOn,
 			Package: sims.Package{Id: currentPackageId},
-		}, nil).Once()
+		}, nil).Twice()
 
 		evt := &epb.PolicyViolation{
 			Profile: &epb.Profile{
@@ -2354,8 +2488,9 @@ func TestSimManagerEventServer_HandleUkamaAgentAsrPolicyViolationEvent(t *testin
 		simRepo.On("Get", simId).Return(&sims.Sim{
 			Id:      simId,
 			Type:    ukama.SimTypeUkamaData,
+			Status:  ukama.SimStatusServiceOn,
 			Package: sims.Package{Id: nextPackageId},
-		}, nil).Once()
+		}, nil).Twice()
 
 		evt := &epb.PolicyViolation{
 			Profile: &epb.Profile{
@@ -2824,8 +2959,9 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 		simRepo.On("Get", simId).Return(&sims.Sim{
 			Id:      simId,
 			Type:    ukama.SimTypeUkamaData,
+			Status:  ukama.SimStatusServiceOn,
 			Package: sims.Package{Id: currentPackageId},
-		}, nil).Once()
+		}, nil).Twice()
 
 		evt := &epb.EventSimAddPackage{
 			Id: simId.String(),
@@ -2849,4 +2985,68 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 		packageRepo.AssertExpectations(t)
 		msgbusClient.AssertExpectations(t)
 	})
+	resumeTests := []struct {
+		name    string
+		reason  sims.ServiceOffReason
+		resumed bool
+	}{
+		{name: "InUsePackageResumesSimLeftOff", reason: sims.ServiceOffReasonNoPackage,
+			resumed: true},
+		{name: "InUsePackageOperatorPausedSimStaysOff",
+			reason: sims.ServiceOffReasonOperator},
+	}
+
+	for _, tt := range resumeTests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			simRepo := mocks.SimRepo{}
+			packageRepo := mocks.PackageRepo{}
+
+			simId := uuid.NewV4()
+
+			simRepo.On("Get", simId).Return(&sims.Sim{
+				Id:               simId,
+				Type:             ukama.SimTypeUkamaData,
+				Status:           ukama.SimStatusServiceOff,
+				ServiceOffReason: tt.reason,
+				Package:          sims.Package{Id: uuid.NewV4()},
+			}, nil).Twice()
+
+			if tt.resumed {
+				simRepo.On("UpdateWithPackageInUseGuard",
+					mock.MatchedBy(func(u *sims.Sim) bool {
+						return u.Status == ukama.SimStatusServiceOn
+					}), ukama.SimStatusServiceOff, tt.reason).Return(nil).Once()
+
+				simRepo.On("List", mock.Anything, mock.Anything, mock.Anything,
+					mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+					mock.Anything, mock.Anything, mock.Anything).
+					Return([]sims.Sim{}, nil).Once()
+
+				msgbusClient.On("PublishRequest", mock.Anything,
+					mock.AnythingOfType("*events.EventSimServiceOn")).Return(nil).Once()
+			}
+
+			anyE, err := anypb.New(&epb.EventSimAddPackage{Id: simId.String()})
+			assert.NoError(t, err)
+
+			s := server.NewSimManagerEventServer(OrgName, orgId, &simRepo, &packageRepo,
+				nil, nil, nil, nil, nil, nil, msgbusClient, "")
+			_, err = s.EventNotification(context.TODO(), &epb.Event{
+				RoutingKey: routingKey,
+				Msg:        anyE,
+			})
+
+			assert.NoError(t, err)
+
+			if !tt.resumed {
+				simRepo.AssertNotCalled(t, "UpdateWithPackageInUseGuard", mock.Anything,
+					mock.Anything, mock.Anything)
+			}
+
+			simRepo.AssertExpectations(t)
+			packageRepo.AssertExpectations(t)
+			msgbusClient.AssertExpectations(t)
+		})
+	}
 }
