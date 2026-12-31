@@ -41,7 +41,7 @@ type agentFactory struct {
 }
 
 func NewAgentFactory(testAgentHost, operatorAgentHost, ukamaAgentHost string,
-	timeout time.Duration, debug bool) *agentFactory {
+	timeout, ukamaAgentTimeout time.Duration, debug bool) *agentFactory {
 	// we should lookup from provided config to get {realHost, realAgent, timeout} mappings
 	// in order to dynamically fill the factory map with available running agents
 
@@ -60,7 +60,7 @@ func NewAgentFactory(testAgentHost, operatorAgentHost, ukamaAgentHost string,
 	}
 
 	// And UkamaAgent for ukama sim type
-	ukAgent, err := NewUkamaAgentAdapter(ukamaAgentHost, debug)
+	ukAgent, err := NewUkamaAgentAdapter(ukamaAgentHost, ukamaAgentTimeout, debug)
 	if err != nil {
 		log.Fatalf("Failed to connect to ukama agent service at %s. Error: %v",
 			ukamaAgentHost, err)

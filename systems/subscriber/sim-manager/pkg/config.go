@@ -29,6 +29,7 @@ type Config struct {
 	Queue             *config.Queue     `default:"{}"`
 	Metrics           *config.Metrics   `default:"{}"`
 	Timeout           time.Duration     `default:"3s"`
+	UkamaAgentTimeout time.Duration     `default:"5s"`
 	MsgClient         *config.MsgClient `default:"{}"`
 	PushGateway       string            `default:"http://localhost:9091"`
 	SimPool           string            `default:"simpool:9090"`
