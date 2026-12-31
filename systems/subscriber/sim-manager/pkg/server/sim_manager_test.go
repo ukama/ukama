@@ -2819,6 +2819,7 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 
 					assert.Equal(t, validation.CalculateEndDate(planned.StartDate,
 						duration), planned.EndDate)
+					assert.Nil(t, planned.PaymentId)
 					assert.Equal(t, tt.wantCount, published.PackagesCount)
 				}
 
