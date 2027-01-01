@@ -6,145 +6,220 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <stdbool.h>
-#include <unistd.h>
-#include <errno.h>
 #include <arpa/inet.h>
+#include <errno.h>
+#include <poll.h>
+#include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
-#include <sys/select.h>
-#include <sys/time.h>
-#include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include "tftp_server.h"
 #include "types.h"
-#include "log.h"
+#include "utils.h"
 
-#define TFTP_OPCODE_RRQ   1
-#define TFTP_OPCODE_DATA  3
-#define TFTP_OPCODE_ACK   4
-#define TFTP_OPCODE_ERROR 5
-#define TFTP_BLKSZ        512
+#define TFTP_BLOCK_SIZE 512
+#define TFTP_ATTEMPTS   5
+#define TFTP_ACK_MS     1000
+#define TFTP_POLL_MS    100
 
-static void send_error(int fd, struct sockaddr_in *peer, socklen_t plen, uint16_t code, const char *msg) {
-    uint8_t pkt[516];
-    size_t n = strlen(msg);
-    pkt[0] = 0; pkt[1] = TFTP_OPCODE_ERROR;
-    pkt[2] = (uint8_t)(code >> 8); pkt[3] = (uint8_t)(code & 0xFF);
-    memcpy(pkt + 4, msg, n);
-    pkt[4 + n] = '\0';
-    sendto(fd, pkt, n + 5, 0, (struct sockaddr *)peer, plen);
-}
+static int bind_socket(struct sockaddr_in local) {
 
-static int serve_file(int fd, struct sockaddr_in *peer, socklen_t plen, const char *path) {
-    FILE *fp;
-    uint8_t pkt[4 + TFTP_BLKSZ];
-    uint8_t ack[4];
-    uint16_t blk = 1;
-    size_t n;
-    fd_set rfds;
-    struct timeval tv;
-    ssize_t r;
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 
-    fp = fopen(path, "rb");
-    if (fp == NULL) {
-        send_error(fd, peer, plen, 1, "File not found");
+    if (fd >= 0 && bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+        close(fd);
         return -1;
     }
-    for (;;) {
-        pkt[0] = 0; pkt[1] = TFTP_OPCODE_DATA;
-        pkt[2] = (uint8_t)(blk >> 8); pkt[3] = (uint8_t)(blk & 0xFF);
-        n = fread(pkt + 4, 1, TFTP_BLKSZ, fp);
-        if (sendto(fd, pkt, n + 4, 0, (struct sockaddr *)peer, plen) < 0) {
-            fclose(fp);
-            return -1;
-        }
-        FD_ZERO(&rfds);
-        FD_SET(fd, &rfds);
-        tv.tv_sec = 2;
-        tv.tv_usec = 0;
-        r = select(fd + 1, &rfds, NULL, NULL, &tv);
-        if (r <= 0) {
-            fclose(fp);
-            return -1;
-        }
-        r = recvfrom(fd, ack, sizeof(ack), 0, NULL, NULL);
-        if (r < 4 || ack[1] != TFTP_OPCODE_ACK) {
-            fclose(fp);
-            return -1;
-        }
-        if (n < TFTP_BLKSZ) break;
-        blk++;
+    return fd;
+}
+
+/* A client can request options. Replying with DATA 1 uses the defaults. */
+static bool valid_request(const uint8_t *req, size_t len, const char *name) {
+
+    size_t mode = 2 + strlen(name) + 1;
+    size_t pos = mode + sizeof("octet");
+    const uint8_t *end = NULL;
+    bool pair = true;
+
+    if (len < pos || req[0] != 0 || req[1] != 1 ||
+        memcmp(req + 2, name, mode - 2) ||
+        strncasecmp((const char *)req + mode, "octet", sizeof("octet"))) {
+        return false;
     }
-    fclose(fp);
-    return 0;
+    while (pos < len) {
+        end = memchr(req + pos, 0, len - pos);
+        if (!end || end == req + pos) {
+            return false;
+        }
+        pos = (size_t)(end - req) + 1;
+        pair = !pair;
+    }
+    return pair;
+}
+
+/* Only the connected client socket can acknowledge the current block.
+ * Repeated ACKs and late packets never extend the retry deadline. */
+static bool send_block(TftpServer *srv, int fd, uint8_t *data, size_t len) {
+
+    struct pollfd socketFd = {.fd = fd, .events = POLLIN};
+    uint8_t ack[4] = {0};
+    int attempt = 0;
+    int ready = 0;
+    uint64_t deadline = 0;
+    ssize_t n = 0;
+
+    for (attempt = 0; attempt < TFTP_ATTEMPTS && !srv->terminate; attempt++) {
+        if (send(fd, data, len, 0) != (ssize_t)len) {
+            return false;
+        }
+        deadline = monotonic_msec() + TFTP_ACK_MS;
+        while (!srv->terminate && monotonic_msec() < deadline) {
+            ready = poll(&socketFd, 1, TFTP_POLL_MS);
+            if (!ready || (ready < 0 && errno == EINTR)) {
+                continue;
+            }
+            if (ready < 0 || !(socketFd.revents & POLLIN)) {
+                return false;
+            }
+            n = recv(fd, ack, sizeof(ack), MSG_TRUNC);
+            if (n >= 4 && ack[0] == 0 && ack[1] == 5) {
+                return false;
+            }
+            if (n == 4 && ack[0] == 0 && ack[1] == 4 &&
+                ack[2] == data[2] && ack[3] == data[3]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool serve_file(TftpServer *srv, int fd) {
+
+    uint8_t data[4 + TFTP_BLOCK_SIZE] = {0, 3};
+    uint16_t block = 1;
+    off_t offset = 0;
+    size_t count = 0;
+    ssize_t n = 0;
+
+    /* A multiple of 512 needs a final zero-length DATA packet. */
+    do {
+        count = srv->size - offset < TFTP_BLOCK_SIZE ?
+                (size_t)(srv->size - offset) : TFTP_BLOCK_SIZE;
+        n = pread(srv->imageFd, data + 4, count, offset);
+        if (n != (ssize_t)count) {
+            return false;
+        }
+        data[2] = block >> 8;
+        data[3] = block & 0xff;
+        if (!send_block(srv, fd, data, 4 + count)) {
+            return false;
+        }
+        offset += n;
+        block++;
+    } while (count == TFTP_BLOCK_SIZE);
+    return true;
 }
 
 static void *tftp_main(void *arg) {
-    TftpServer *srv = (TftpServer *)arg;
-    int fd;
-    struct sockaddr_in addr;
-    struct sockaddr_in peer;
-    socklen_t plen;
-    uint8_t req[600];
-    ssize_t n;
-    char path[512];
 
-    fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) {
-        srv->running = false;
-        return NULL;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((uint16_t)srv->port);
-    addr.sin_addr.s_addr = inet_addr(srv->bindIp);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(fd);
-        srv->running = false;
-        return NULL;
-    }
-    srv->running = true;
+    TftpServer *srv = arg;
+    struct sockaddr_in peer = {0};
+    struct sockaddr_in local = srv->local;
+    struct pollfd listener = {.fd = srv->listener, .events = POLLIN};
+    uint8_t req[512] = {0};
+    socklen_t plen = sizeof(peer);
+    ssize_t n = 0;
+    int ready = 0;
+    int fd = -1;
+
     while (!srv->terminate) {
-        plen = sizeof(peer);
-        n = recvfrom(fd, req, sizeof(req), 0, (struct sockaddr *)&peer, &plen);
-        if (n <= 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (n < 4 || req[1] != TFTP_OPCODE_RRQ) {
-            send_error(fd, &peer, plen, 4, "Bad request");
+        ready = poll(&listener, 1, TFTP_POLL_MS);
+        if (!ready || (ready < 0 && errno == EINTR)) {
             continue;
         }
-        snprintf(path, sizeof(path), "%s/%s", srv->root, srv->filename);
-        if (serve_file(fd, &peer, plen, path) != 0) {
-            log_warn("tftp serve failed for %s", path);
+        if (ready < 0 || !(listener.revents & POLLIN)) {
+            break;
         }
+        plen = sizeof(peer);
+        n = recvfrom(srv->listener, req, sizeof(req), MSG_TRUNC,
+                     (struct sockaddr *)&peer, &plen);
+        if (n <= 0 || n > (ssize_t)sizeof(req) ||
+            peer.sin_addr.s_addr != srv->peer.s_addr ||
+            !valid_request(req, (size_t)n, srv->filename)) {
+            continue;
+        }
+
+        /* One transfer per job. A duplicate RRQ cannot restart the stream.
+         * DATA 1 is retransmitted from the same ephemeral port on timeout. */
+        local.sin_port = 0;
+        fd = bind_socket(local);
+        if (fd >= 0) {
+            if (connect(fd, (struct sockaddr *)&peer, plen) == 0) {
+                srv->complete = serve_file(srv, fd);
+            }
+            close(fd);
+        }
+        break;
     }
-    close(fd);
-    srv->running = false;
     return NULL;
 }
 
+static bool unicast_ip(const char *ip, struct in_addr *addr) {
+
+    return ip && inet_pton(AF_INET, ip, addr) == 1 &&
+           ntohl(addr->s_addr) >= 0x01000000U &&
+           ntohl(addr->s_addr) < 0xe0000000U;
+}
+
 int tftp_server_start(TftpServer *srv, const char *bindIp, int port,
-                      const char *root, const char *filename) {
-    memset(srv, 0, sizeof(*srv));
-    snprintf(srv->bindIp, sizeof(srv->bindIp), "%s", bindIp);
-    snprintf(srv->root, sizeof(srv->root), "%s", root);
-    snprintf(srv->filename, sizeof(srv->filename), "%s", filename);
-    srv->port = port;
-    srv->terminate = false;
-    if (pthread_create(&srv->thread, NULL, tftp_main, srv) != 0) return SWITCHD_ERR_INTERNAL;
-    { struct timespec ts; ts.tv_sec = 0; ts.tv_nsec = 150000000L; nanosleep(&ts, NULL); }
-    return srv->running ? SWITCHD_OK : SWITCHD_ERR_IO;
+                      const char *peerIp, const char *filename, int imageFd) {
+
+    struct stat st = {0};
+    size_t len = filename ? strlen(filename) : 0;
+
+    if (!srv || srv->running) {
+        return SWITCHD_ERR_INVAL;
+    }
+    atomic_init(&srv->terminate, false);
+    atomic_init(&srv->complete, false);
+    if (!unicast_ip(bindIp, &srv->local.sin_addr) ||
+        !unicast_ip(peerIp, &srv->peer) || port < 1 || port > UINT16_MAX ||
+        !len || len >= sizeof(srv->filename) || strpbrk(filename, "/\\") ||
+        !strcmp(filename, ".") || !strcmp(filename, "..") ||
+        fstat(imageFd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        return SWITCHD_ERR_INVAL;
+    }
+    memcpy(srv->filename, filename, len + 1);
+    srv->local.sin_family = AF_INET;
+    srv->local.sin_port = htons((uint16_t)port);
+    srv->imageFd = imageFd;
+    srv->size = st.st_size;
+    srv->listener = bind_socket(srv->local);
+    if (srv->listener < 0) {
+        return SWITCHD_ERR_IO;
+    }
+    if (pthread_create(&srv->thread, NULL, tftp_main, srv) != 0) {
+        close(srv->listener);
+        return SWITCHD_ERR_INTERNAL;
+    }
+    srv->running = true;
+    return SWITCHD_OK;
+}
+
+bool tftp_server_complete(TftpServer *srv) {
+
+    return srv && srv->complete;
 }
 
 void tftp_server_stop(TftpServer *srv) {
-    if (!srv->running) return;
-    srv->terminate = true;
-    pthread_cancel(srv->thread);
-    pthread_join(srv->thread, NULL);
-    srv->running = false;
+
+    if (srv && srv->running) {
+        srv->terminate = true;
+        pthread_join(srv->thread, NULL);
+        close(srv->listener);
+        srv->running = false;
+    }
 }

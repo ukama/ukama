@@ -6,6 +6,7 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,9 @@
 #define OID_MANUFACTURER "1.3.6.1.4.1.12284.5.1.8.0"
 #define OID_HWVER        "1.3.6.1.4.1.12284.5.1.9.0"
 #define OID_SWVER        "1.3.6.1.4.1.12284.5.1.10.0"
-#define OID_EXECUTE      "1.3.6.1.4.1.12284.5.1.14.0"
+#define OID_LOAD_ADDRESS "1.3.6.1.4.1.12284.5.1.11.0"
+#define OID_LOAD_FILE    "1.3.6.1.4.1.12284.5.1.12.0"
+#define OID_LOAD_TYPE    "1.3.6.1.4.1.12284.5.1.13.0"
 #define OID_EXEC_STATUS  "1.3.6.1.4.1.12284.5.1.15.0"
 #define OID_POE_USED     "1.3.6.1.4.1.12284.5.2.2.0"
 #define OID_POE_BUDGET   "1.3.6.1.4.1.12284.5.2.3.0"
@@ -129,7 +132,16 @@ int oid_get_string(EmuModel *model, const char *oid, char *buf, size_t len) {
         return STATUS_NOK;
     }
 
-    if (strcmp(oid, OID_SERIAL) == 0) {
+    if (model->faults.readbackFail && !strcmp(oid, model->faults.readbackOid)) {
+        return STATUS_NOK;
+    }
+    if (strcmp(oid, OID_LOAD_ADDRESS) == 0) {
+        snprintf(buf, len, "%s", model->firmware.loadAddress);
+
+    } else if (strcmp(oid, OID_LOAD_FILE) == 0) {
+        snprintf(buf, len, "%s", model->firmware.loadFilename);
+
+    } else if (strcmp(oid, OID_SERIAL) == 0) {
         snprintf(buf, len, "%s", model->info.serial);
 
     } else if (strcmp(oid, OID_MANUFACTURER) == 0) {
@@ -188,6 +200,9 @@ int oid_get_int(EmuModel *model, const char *oid, int *value) {
 
     if (strcmp(oid, OID_IF_NUMBER) == 0) {
         *value = (int)model->portCount;
+
+    } else if (strcmp(oid, OID_LOAD_TYPE) == 0) {
+        *value = model->firmware.loadType;
 
     } else if (strcmp(oid, OID_EXEC_STATUS) == 0) {
         *value = model->firmware.executeStatus;
@@ -266,8 +281,46 @@ int oid_get_int(EmuModel *model, const char *oid, int *value) {
     return STATUS_OK;
 }
 
+static int transfer_busy(const EmuFirmware *fw) {
+
+    return fw->state == FW_PULLING || fw->state == FW_APPLYING ||
+           fw->state == FW_REBOOTING;
+}
+
+int oid_set_string(EmuModel *model, const char *oid, const char *value) {
+
+    EmuFirmware *fw = &model->firmware;
+    struct in_addr address = {0};
+    size_t len = strlen(value);
+
+    if (!len || model->faults.snmpSetFail || transfer_busy(fw)) {
+        return STATUS_NOK;
+    }
+    if (!strcmp(oid, OID_LOAD_ADDRESS) && len < sizeof(fw->loadAddress) &&
+        inet_pton(AF_INET, value, &address) == 1) {
+        if (!model->faults.ignoreSet) {
+            memcpy(fw->loadAddress, value, len + 1);
+        }
+    } else if (!strcmp(oid, OID_LOAD_FILE) && len < sizeof(fw->loadFilename) &&
+               value[0] != '.' &&
+               strspn(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+                             "abcdefghijklmnopqrstuvwxyz.-_+") == len) {
+        if (!model->faults.ignoreSet) {
+            memcpy(fw->loadFilename, value, len + 1);
+        }
+    } else {
+        return STATUS_NOK;
+    }
+    if (model->faults.readbackFail) {
+        snprintf(model->faults.readbackOid, sizeof(model->faults.readbackOid),
+                 "%s", oid);
+    }
+    return STATUS_OK;
+}
+
 int oid_set_int(EmuModel *model, const char *oid, int value) {
 
+    EmuFirmware *fw = NULL;
     int idx = 0;
     int result = STATUS_NOK;
 
@@ -275,14 +328,30 @@ int oid_set_int(EmuModel *model, const char *oid, int value) {
         return STATUS_NOK;
     }
 
-    if (strcmp(oid, OID_EXECUTE) == 0) {
-        if (model->firmware.state == FW_STAGED) {
-            model->firmware.state        = FW_APPLYING;
-            model->firmware.executeStatus = 0;
-            model->firmware.stateSince   = time(NULL);
-            return STATUS_OK;
+    fw = &model->firmware;
+    if (strcmp(oid, OID_LOAD_TYPE) == 0) {
+        if (value != 1 || transfer_busy(fw)) {
+            return STATUS_NOK;
         }
-        return STATUS_NOK;
+        if (!model->faults.ignoreSet) {
+            fw->loadType = value;
+            fw->loadArmed = 1;
+            fw->executeStatus = 1;
+        }
+        return STATUS_OK;
+    }
+    if (strcmp(oid, OID_EXECUTE) == 0) {
+        if (value != 2 || !fw->loadArmed || transfer_busy(fw) ||
+            !*fw->loadAddress || !*fw->loadFilename || !*fw->stagedVersion) {
+            return STATUS_NOK;
+        }
+        if (!model->faults.ignoreSet) {
+            fw->loadArmed = 0;
+            fw->state = FW_PULLING;
+            fw->executeStatus = 2;
+            fw->stateSince = time(NULL);
+        }
+        return STATUS_OK;
     }
 
     if ((idx = port_index(oid, OID_IF_ADMIN_PFX)) > 0 &&
@@ -337,7 +406,9 @@ int oid_get_next(EmuModel *model, const char *oid, char *nextOid, size_t nextLen
         OID_MANUFACTURER,
         OID_HWVER,
         OID_SWVER,
-        OID_EXECUTE,
+        OID_LOAD_ADDRESS,
+        OID_LOAD_FILE,
+        OID_LOAD_TYPE,
         OID_EXEC_STATUS,
         OID_POE_USED,
         OID_POE_BUDGET,

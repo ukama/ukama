@@ -35,7 +35,7 @@
 #define DEF_SNMP_HOST                "127.0.0.1"
 #define DEF_SNMP_COMMUNITY           "public"
 #define DEF_TFTP_BIND_IP             "0.0.0.0"
-#define DEF_TFTP_ROOT                "/tmp/switchd-tftp"
+#define DEF_FIRMWARE_DIR             "/firmware"
 #define DEF_POLICY_PATH              "/ukama/configs/switchd/policy.json"
 #define DEF_URL_PREFIX               "/v1"
 #define DEF_DRIVER_NAME              "tycon_snmp"
@@ -67,7 +67,7 @@
 #define ENV_SWITCHD_NOTIFY_PORT            "SWITCHD_NOTIFY_PORT"
 #define ENV_SWITCHD_TFTP_BIND_IP           "SWITCHD_TFTP_BIND_IP"
 #define ENV_SWITCHD_TFTP_PORT              "SWITCHD_TFTP_PORT"
-#define ENV_SWITCHD_TFTP_ROOT              "SWITCHD_TFTP_ROOT"
+#define ENV_SWITCHD_FIRMWARE_DIR           "SWITCHD_FIRMWARE_DIR"
 #define ENV_SWITCHD_STRICT_LINK_ALARMS     "SWITCHD_STRICT_LINK_ALARMS"
 #define ENV_SWITCHD_POLICY_PATH            "SWITCHD_POLICY_PATH"
 
@@ -93,11 +93,6 @@ int switchd_refresh_kpis(SwitchdContext *ctx);
 int switchd_control(SwitchdContext *ctx, uint32_t portId,
                     SwitchPolicyAction action, int offMs, int64_t cycleId,
                     char *detail, size_t size);
-int switchd_stage_firmware(SwitchdContext *ctx,
-                           const char *path,
-                           const char *version,
-                           const char *sha256);
-int switchd_apply_firmware(SwitchdContext *ctx);
 
 SwitchPortState *switchd_get_port(SwitchdContext *ctx, uint32_t portId);
 

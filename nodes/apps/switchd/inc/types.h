@@ -79,7 +79,9 @@ typedef enum {
     SWITCHD_FW_RECONNECTING,
     SWITCHD_FW_VERIFYING,
     SWITCHD_FW_DONE,
-    SWITCHD_FW_FAILED
+    SWITCHD_FW_FAILED,
+    SWITCHD_FW_UNCERTAIN,
+    SWITCHD_FW_CURRENT
 } SwitchdFirmwareState;
 
 typedef enum {
@@ -249,8 +251,11 @@ typedef struct {
 } SwitchAlarm;
 
 typedef struct {
-    char path[SWITCHD_STAGE_PATH_LEN];
     char version[SWITCHD_NAME_LEN];
+    char from[SWITCHD_NAME_LEN];
+    char serial[SWITCHD_NAME_LEN];
+    char available[SWITCHD_NAME_LEN];
+    int64_t requestId;
     char sha256[SWITCHD_SHA256_LEN];
     char tftpFilename[SWITCHD_STAGE_NAME_LEN];
     off_t size;
@@ -302,6 +307,9 @@ typedef struct {
     char path[SWITCHD_STAGE_PATH_LEN];
     char error[SWITCHD_OP_DETAIL_LEN];
     char hash[SWITCHD_SHA256_LEN];
+    int startWatts[2];
+    int settleSec;
+    int timeoutSec;
     bool startupEnabled;
     bool maintenanceHold;
     bool energyHold;
@@ -339,7 +347,7 @@ typedef struct {
 
     char tftpBindIp[64];
     int tftpPort;
-    char tftpRoot[SWITCHD_STAGE_PATH_LEN];
+    char firmwareDir[SWITCHD_STAGE_PATH_LEN];
 
     bool strictLinkAlarms;
     char policyPath[SWITCHD_STAGE_PATH_LEN];
@@ -377,7 +385,6 @@ typedef struct {
     char result[32];
     char reason[SWITCHD_OP_DETAIL_LEN];
     char revision[SWITCHD_SHA256_LEN];
-    char serial[SWITCHD_NAME_LEN];
     uint32_t port;
     uint32_t ticks;
     uint32_t holds;
@@ -395,7 +402,6 @@ typedef struct {
     uint64_t retryMs;
     unsigned int backoff;
     char revision[SWITCHD_SHA256_LEN];
-    char serial[SWITCHD_NAME_LEN];
 } SwitchStartup;
 
 struct SwitchDriver;

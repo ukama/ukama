@@ -265,23 +265,6 @@ static int get_int(SnmpSession *s,
     return SWITCHD_OK;
 }
 
-static void copy_snmp_string(char *dst, size_t dstLen, const char *src) {
-
-    size_t n = 0;
-
-    if (!dst || dstLen == 0 || !src) {
-        return;
-    }
-
-    n = strlen(src);
-    if (n >= dstLen) {
-        n = dstLen - 1;
-    }
-
-    memcpy(dst, src, n);
-    dst[n] = '\0';
-}
-
 typedef struct {
     const uint32_t *oid;
     size_t oidLen;
@@ -877,76 +860,71 @@ static int tycon_reboot_switch(SwitchdContext *ctx) {
                             2);
 }
 
-static int tycon_firmware_apply(SwitchdContext *ctx,
-                                const SwitchFirmware *fw) {
+/* Verify all three settings before the one non-repeatable download SET. */
+static int set_load_text(SnmpSession *s, const uint32_t *oid, size_t count,
+                         const char *text) {
 
-    TyconPriv *priv;
-    int ret;
-    int64_t status;
-    char tftpAddr[64];
+    char actual[SWITCHD_STR_LEN] = {0};
+    int ret = snmp_set_string(s, oid, count, text);
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    ret = SWITCHD_OK;
-    status = 0;
-
-    copy_snmp_string(tftpAddr, sizeof(tftpAddr), ctx->config.tftpBindIp);
-
-    ret = snmp_set_string(&priv->session,
-                          OID_commonLoadTftpAddress,
-                          sizeof(OID_commonLoadTftpAddress) /
-                          sizeof(OID_commonLoadTftpAddress[0]),
-                          tftpAddr);
-    if (ret != SWITCHD_OK) {
-        return ret;
+    if (ret == SWITCHD_OK) {
+        ret = get_string(s, oid, count, actual, sizeof(actual));
     }
-
-    ret = snmp_set_string(&priv->session,
-                          OID_commonLoadTftpFileName,
-                          sizeof(OID_commonLoadTftpFileName) /
-                          sizeof(OID_commonLoadTftpFileName[0]),
-                          fw->tftpFilename);
-    if (ret != SWITCHD_OK) {
-        return ret;
+    if (ret == SWITCHD_OK && strcmp(actual, text)) {
+        return SWITCHD_ERR_STATE;
     }
+    return ret;
+}
 
-    ret = snmp_set_integer(&priv->session,
-                           OID_commonLoadType,
-                           sizeof(OID_commonLoadType) /
-                           sizeof(OID_commonLoadType[0]),
-                           1);
-    if (ret != SWITCHD_OK) {
-        return ret;
+static int tycon_firmware_prepare(SwitchdContext *ctx, const char *ip,
+                                  const char *filename) {
+
+    TyconPriv *priv = ctx->driver->priv;
+    SnmpSession *s = &priv->session;
+    int64_t type = 0;
+    int ret = SWITCHD_OK;
+
+    ret = set_load_text(s, OID_commonLoadTftpAddress,
+                        OID_SIZE(OID_commonLoadTftpAddress), ip);
+    if (ret == SWITCHD_OK) {
+        ret = set_load_text(s, OID_commonLoadTftpFileName,
+                            OID_SIZE(OID_commonLoadTftpFileName), filename);
     }
-
-    ret = snmp_set_integer(&priv->session,
-                           OID_commonLoadExecute,
-                           sizeof(OID_commonLoadExecute) /
-                           sizeof(OID_commonLoadExecute[0]),
-                           2);
-    if (ret != SWITCHD_OK) {
-        return ret;
+    if (ret == SWITCHD_OK) {
+        ret = snmp_set_integer(s, OID_commonLoadType,
+                               OID_SIZE(OID_commonLoadType), 1);
     }
-
-    for (int i = 0; i < 90; i++) {
-        sleep(1);
-
-        ret = get_int(&priv->session,
-                      OID_commonLoadExecuteStatus,
-                      sizeof(OID_commonLoadExecuteStatus) /
-                      sizeof(OID_commonLoadExecuteStatus[0]),
-                      &status);
-        if (ret != SWITCHD_OK) {
-            continue;
+    if (ret == SWITCHD_OK) {
+        ret = get_int(s, OID_commonLoadType, OID_SIZE(OID_commonLoadType),
+                      &type);
+        if (ret == SWITCHD_OK && type != 1) {
+            return SWITCHD_ERR_STATE;
         }
-
-        if (status == 2) {
-            continue;
-        }
-
-        return (status == 3) ? SWITCHD_OK : SWITCHD_ERR_IO;
     }
+    return ret;
+}
 
-    return SWITCHD_ERR_TIMEOUT;
+static int tycon_firmware_execute(SwitchdContext *ctx) {
+
+    TyconPriv *priv = ctx->driver->priv;
+
+    return snmp_set_integer(&priv->session, OID_commonLoadExecute,
+                            OID_SIZE(OID_commonLoadExecute), 2);
+}
+
+static int tycon_firmware_status(SwitchdContext *ctx, int *status) {
+
+    TyconPriv *priv = ctx->driver->priv;
+    int64_t value = 0;
+    int ret = SWITCHD_OK;
+
+    ret = get_int(&priv->session, OID_commonLoadExecuteStatus,
+                  OID_SIZE(OID_commonLoadExecuteStatus), &value);
+    if (ret != SWITCHD_OK || value < 1 || value > 6) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    *status = (int)value;
+    return SWITCHD_OK;
 }
 
 int tycon_driver_attach(SwitchdContext *ctx) {
@@ -972,7 +950,9 @@ int tycon_driver_attach(SwitchdContext *ctx) {
     driver->ops.set_port_poe   = tycon_set_port_poe;
     driver->ops.save_config    = tycon_save_config;
     driver->ops.reboot_switch  = tycon_reboot_switch;
-    driver->ops.firmware_apply = tycon_firmware_apply;
+    driver->ops.firmware_prepare = tycon_firmware_prepare;
+    driver->ops.firmware_execute = tycon_firmware_execute;
+    driver->ops.firmware_status  = tycon_firmware_status;
 
     ctx->driver = driver;
 

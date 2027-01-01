@@ -186,7 +186,8 @@ int alarms_scan(SwitchdContext *ctx) {
     upsert_alarm(view, SWITCHD_ALARM_FIRMWARE_FAILED,
                  SWITCHD_ALARM_SEV_CRITICAL, "firmware",
                  view->fw.detail[0] ? view->fw.detail : "Firmware update failed",
-                 view->fw.state == SWITCHD_FW_FAILED);
+                 view->fw.state == SWITCHD_FW_FAILED ||
+                 view->fw.state == SWITCHD_FW_UNCERTAIN);
 
     publish_alarms(ctx, view);
     for (i = 0; i < view->alarmCount; i++) {

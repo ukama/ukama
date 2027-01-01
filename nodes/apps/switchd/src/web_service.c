@@ -13,6 +13,7 @@
 #include <jansson.h>
 
 #include "http_status.h"
+#include "firmware.h"
 #include "jserdes.h"
 #include "json_types.h"
 #include "policy.h"
@@ -253,10 +254,6 @@ int web_service_cb_ready(const URequest *request,
         status = HttpStatus_ServiceUnavailable;
         reason = ctx->op.detail[0] ?
                  ctx->op.detail : "switch operation failed";
-    } else if (ctx->fw.state == SWITCHD_FW_FAILED) {
-        status = HttpStatus_ServiceUnavailable;
-        reason = ctx->fw.detail[0] ?
-                 ctx->fw.detail : "firmware update failed";
     } else if (ctx->state == SWITCHD_STATE_READY &&
                ctx->info.reachable) {
         ready = true;
@@ -287,6 +284,10 @@ int web_service_cb_ready(const URequest *request,
     }
 
     json_object_set_new(json, "ready", json_boolean(ready));
+    if (ctx) {
+        json_object_set_new(json, "firmwareState",
+                            json_string(fw_state_to_str(ctx->fw.state)));
+    }
     if (!ready) {
         json_object_set_new(json, "reason", json_string(reason));
     }
@@ -402,6 +403,10 @@ int web_service_cb_put_ports_policy(const URequest *request,
     }
     if (pthread_mutex_trylock(&ctx->opMutex) != 0) {
         return ws_policy_reply(response, SWITCHD_ERR_BUSY, "operation busy");
+    }
+    if (firmware_busy(&ctx->fw)) {
+        pthread_mutex_unlock(&ctx->opMutex);
+        return ws_policy_reply(response, SWITCHD_ERR_BUSY, "firmware busy");
     }
     pthread_mutex_lock(&ctx->policyMutex);
     ret = policy_apply_body(ctx, (const char *)request->binary_body,
@@ -540,73 +545,43 @@ int web_service_cb_get_firmware_status(const URequest *request,
     return web_service_cb_get_firmware(request, response, epConfig);
 }
 
+static int firmware_post(const URequest *request, UResponse *response,
+                         SwitchdContext *ctx, bool apply) {
+
+    char version[SWITCHD_NAME_LEN] = {0};
+    char detail[SWITCHD_OP_DETAIL_LEN] = {0};
+    int64_t requestId = 0;
+    int ret = SWITCHD_OK;
+
+    if (!ws_control_authorized(request)) {
+        return ws_policy_reply(response, SWITCHD_ERR_AUTH,
+                               "trusted local caller required");
+    }
+    if (!json_deserialize_firmware_request(request, apply, version, &requestId)) {
+        return ws_policy_reply(response, SWITCHD_ERR_INVAL, apply ?
+                               "expected version and positive request_id" :
+                               "expected version only");
+    }
+    ret = firmware_request(ctx, version, requestId, detail, sizeof(detail));
+    if (ret != SWITCHD_OK) {
+        return ws_policy_reply(response, ret, detail);
+    }
+    return ws_cached(ctx, response, apply ? HttpStatus_Accepted : HttpStatus_OK,
+                     json_serialize_firmware);
+}
+
 int web_service_cb_post_firmware_stage(const URequest *request,
                                        UResponse *response,
                                        void *epConfig) {
-    SwitchdContext *ctx;
-    char path[SWITCHD_STAGE_PATH_LEN];
-    char version[SWITCHD_NAME_LEN];
-    char sha256[SWITCHD_SHA256_LEN];
-    int ret;
 
-    ctx = ws_ctx(epConfig);
-    if (!json_deserialize_firmware_stage_request(request,
-                                                 path,
-                                                 sizeof(path),
-                                                 version,
-                                                 sizeof(version),
-                                                 sha256,
-                                                 sizeof(sha256))) {
-        return ws_reply_text(response,
-                             HttpStatus_BadRequest,
-                             "expected path, optional version/sha256");
-    }
-
-    ret = switchd_stage_firmware(ctx,
-                                 path,
-                                 version[0] ? version : NULL,
-                                 sha256[0] ? sha256 : NULL);
-    if (ret == SWITCHD_ERR_BUSY) {
-        return ws_reply_text(response,
-                             HttpStatus_Conflict,
-                             "operation in progress");
-    } else if (ret == SWITCHD_ERR_NOTFOUND) {
-        return ws_reply_text(response,
-                             HttpStatus_NotFound,
-                             "firmware file not readable");
-    } else if (ret != SWITCHD_OK) {
-        return ws_reply_text(response,
-                             HttpStatus_InternalServerError,
-                             switch_error_to_str(ret));
-    }
-
-    return ws_cached(ctx, response, HttpStatus_Accepted, json_serialize_firmware);
+    return firmware_post(request, response, ws_ctx(epConfig), false);
 }
 
 int web_service_cb_post_firmware_apply(const URequest *request,
                                        UResponse *response,
                                        void *epConfig) {
-    SwitchdContext *ctx;
-    int ret;
 
-    (void)request;
-    ctx = ws_ctx(epConfig);
-    ret = switchd_apply_firmware(ctx);
-    if (ret == SWITCHD_ERR_BUSY) {
-        return ws_reply_text(response,
-                             HttpStatus_Conflict,
-                             "operation in progress");
-    } else if (ret == SWITCHD_ERR_STATE) {
-        return ws_reply_text(response,
-                             HttpStatus_Conflict,
-                             "firmware is not staged");
-    } else if (ret != SWITCHD_OK) {
-        return ws_reply_text(response,
-                             HttpStatus_InternalServerError,
-                             switch_error_to_str(ret));
-    }
-
-    return ws_cached(ctx, response, HttpStatus_Accepted, json_serialize_firmware);
+    return firmware_post(request, response, ws_ctx(epConfig), true);
 }
 
 int web_service_cb_default(const URequest *request,

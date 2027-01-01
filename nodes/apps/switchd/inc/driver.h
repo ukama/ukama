@@ -36,7 +36,10 @@ typedef struct {
     int (*set_port_poe)(SwitchdContext *ctx, uint32_t portId, bool on);
     int (*save_config)(SwitchdContext *ctx);
     int (*reboot_switch)(SwitchdContext *ctx);
-    int (*firmware_apply)(SwitchdContext *ctx, const SwitchFirmware *fw);
+    int (*firmware_prepare)(SwitchdContext *ctx, const char *ip,
+                            const char *filename);
+    int (*firmware_execute)(SwitchdContext *ctx);
+    int (*firmware_status)(SwitchdContext *ctx, int *status);
 } SwitchDriverOps;
 
 struct SwitchDriver {

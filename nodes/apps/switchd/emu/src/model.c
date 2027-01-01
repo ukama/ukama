@@ -169,6 +169,7 @@ void model_init(EmuModel *model, const EmuConfig *cfg) {
 
     const char *serial = getenv("SWITCHEMU_SERIAL");
     const char *uptime = getenv("SWITCHEMU_UPTIME_SEC");
+    const char *target = getenv("SWITCHEMU_TARGET_VERSION");
     unsigned long seconds = 0;
     char *end = NULL;
 
@@ -205,7 +206,16 @@ void model_init(EmuModel *model, const EmuConfig *cfg) {
     model->info.inputVoltageMv = 54000;
     model->info.poeBudgetMw = 240000;
 
-    model->firmware.rebootDelaySec = 5;
+    if (!target || !*target) {
+        target = "SW-EMU-1.1.0";
+    }
+    if (strlen(target) < sizeof(model->firmware.stagedVersion) &&
+        strspn(target, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                        "abcdefghijklmnopqrstuvwxyz.-_+") == strlen(target)) {
+        strcpy(model->firmware.stagedVersion, target);
+    }
+    model->firmware.executeStatus = 1;
+    model->firmware.rebootDelaySec = 2;
     model->firmware.applyDelaySec = 3;
     model->firmware.state = FW_IDLE;
     model->firmware.stateSince = time(NULL);
@@ -278,6 +288,12 @@ void model_stage_firmware(EmuModel *model,
                           const char *path,
                           const char *filename) {
 
+    /* The old text upload fixture cannot interrupt a Tycon download. */
+    if (model->firmware.state == FW_PULLING ||
+        model->firmware.state == FW_APPLYING ||
+        model->firmware.state == FW_REBOOTING) {
+        return;
+    }
     snprintf(model->firmware.stagedPath,
              sizeof(model->firmware.stagedPath),
              "%s",

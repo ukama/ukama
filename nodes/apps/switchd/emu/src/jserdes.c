@@ -92,7 +92,8 @@ int json_serialize_firmware(const EmuModel *model, char *buf, size_t len) {
     if (append(buf, len, &off,
                "{\"%s\":%d,\"%s\":\"%s\",\"%s\":%s,\"%s\":%d}",
                JTAG_STATE, model->firmware.state,
-               JTAG_FILENAME, model->firmware.stagedFilename,
+               JTAG_FILENAME, model->firmware.loadFilename[0] ?
+                   model->firmware.loadFilename : model->firmware.stagedFilename,
                JTAG_APPLYSHOULDFAIL,
                bool_to_json(model->firmware.applyShouldFail),
                JTAG_EXECUTESTATUS, model->firmware.executeStatus) != STATUS_OK) {

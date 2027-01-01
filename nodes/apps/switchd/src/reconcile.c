@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "driver.h"
+#include "firmware.h"
 #include "policy.h"
 #include "reconcile.h"
 #include "site.h"
@@ -40,7 +41,6 @@ static void report(SwitchdContext *ctx, const Site *site,
     d.ticks = site->ticks;
     d.holds = site->state.holds;
     d.lastCycle = site->state.lastCycle;
-    snprintf(d.serial, sizeof(d.serial), "%s", site->profile.serial);
     snprintf(d.revision, sizeof(d.revision), "%s", site->policy.hash);
     snprintf(d.result, sizeof(d.result), "%s", result);
     snprintf(d.reason, sizeof(d.reason), "%s", reason);
@@ -60,64 +60,18 @@ static bool current_policy(SwitchdContext *ctx, SwitchPolicy *policy) {
     return ok;
 }
 
-static bool matches_identity(const SwitchInfo *info, const SiteProfile *p) {
+/* Use only the readings needed for this jack. The site wiring is fixed. */
+static SwitchPortState *current_port(SwitchdContext *view, uint32_t port,
+                                     uint32_t fields, Finding *f) {
 
-    return info->reachable && info->portCount == SITE_PORTS &&
-           !strcmp(info->serial, p->serial) &&
-           !strcmp(info->hardwareVersion, p->hardware) &&
-           !strcmp(info->softwareVersion, p->firmware);
-}
+    SwitchPortState *p = view ? switchd_get_port(view, port) : NULL;
 
-static bool check_ports(SwitchdContext *view, const Site *site,
-                        bool startup, Finding *f) {
-
-    SwitchPortState *p = NULL;
-    uint32_t i = 0;
-    uint32_t required = 0;
-
-    if (!view->snapshot.info.fresh ||
-        !matches_identity(&view->info, &site->profile)) {
-        return fail(f, 0, "missing or mismatched serial, revision or port count");
+    if (!p || !p->present || !view->snapshot.ports.fresh ||
+        (p->quality.valid & fields) != fields) {
+        fail(f, port, "missing or stale port state");
+        return NULL;
     }
-    if (!view->snapshot.ports.fresh || view->portCount != SITE_PORTS) {
-        return fail(f, 0, "ten current port rows required");
-    }
-
-    for (i = 1; i <= SITE_PORTS; i++) {
-        p = switchd_get_port(view, i);
-        required = SWITCH_PORT_NAME | SWITCH_PORT_ADMIN | SWITCH_PORT_LINK;
-        if (i <= 8) {
-            required |= SWITCH_PORT_POE_ADMIN | SWITCH_PORT_POE_OPER |
-                        SWITCH_PORT_POE_SUPPORT;
-        }
-        if (!p || !p->present || (p->quality.valid & required) != required) {
-            return fail(f, i, "missing port, name, admin, link or PoE state");
-        }
-        if (strcmp(p->name, site->profile.names[i - 1])) {
-            return fail(f, i, "ifName does not match commissioned ifIndex");
-        }
-        if (i <= 8 && !p->poeSupported) {
-            return fail(f, i, "expected PoE support");
-        }
-        if (i == 1 && (!p->adminUp || !p->linkUp || !p->poeEnabled ||
-                       !p->poeOperational)) {
-            return fail(f, i, "cNode requires Ethernet and PoE delivery");
-        }
-        if (i == 8 && (!p->adminUp || p->poeEnabled || p->poeOperational)) {
-            return fail(f, i, "backhaul requires admin up and PoE off");
-        }
-        if (i >= 9 && (p->adminUp || p->poeSupported)) {
-            return fail(f, i, "SFP requires admin down and no PoE");
-        }
-        if (startup && (i == 3 || i == 4) && !p->adminUp) {
-            return fail(f, i, "radio Ethernet disabled");
-        }
-        if (startup && (i == 2 || (i >= 5 && i <= 7)) &&
-            (p->poeEnabled || p->poeOperational)) {
-            return fail(f, i, "unexpected spare or external load");
-        }
-    }
-    return true;
+    return p;
 }
 
 static bool headroom(const SwitchdContext *view, const Site *site,
@@ -125,9 +79,10 @@ static bool headroom(const SwitchdContext *view, const Site *site,
 
     const SwitchKpis *kpis = &view->kpis;
     uint32_t mask = SWITCH_KPI_POE_TOTAL | SWITCH_KPI_POE_BUDGET;
-    double watts = site->profile.startWatts[port - 3];
+    double watts = site->policy.startWatts[port - 3];
 
-    if (!view->snapshot.kpis.fresh || (kpis->quality.valid & mask) != mask ||
+    if (watts <= 0 || !view->snapshot.kpis.fresh ||
+        (kpis->quality.valid & mask) != mask ||
         kpis->poeTotalPowerWatts < 0 ||
         kpis->poeMaxPowerWatts - kpis->poeTotalPowerWatts < watts) {
         return fail(f, port, "insufficient or unknown PoE headroom");
@@ -139,8 +94,9 @@ static bool load_site(SwitchdContext *ctx, Site *site, Finding *f) {
 
     int ret = SWITCHD_OK;
 
-    if (!site_profile(ctx, site)) {
-        return fail(f, 0, "commissioning or BT verification missing or invalid");
+    site->emulator = !strcmp(site->policy.siteId, "emu-site");
+    if (site->emulator && strcmp(ctx->config.snmpHost, "127.0.0.1")) {
+        return fail(f, 0, "emulator policy is for loopback only");
     }
     if (!site_load(site)) {
         return fail(f, 0, "unreadable or invalid switch decision record");
@@ -169,9 +125,8 @@ static int change_port(SwitchdContext *ctx, Site *site, uint32_t port,
 
     SwitchDriverOps *ops = &ctx->driver->ops;
     SwitchPolicy policy = {0};
-    SwitchInfo info = {0};
-    SwitchCapabilities caps = {0};
-    Site latest = {.policy = site->policy};
+    SwitchdContext *view = NULL;
+    uint32_t field = poe ? SWITCH_PORT_POE_ADMIN : SWITCH_PORT_ADMIN;
     uint32_t ticks = 0;
     bool actual = false;
     bool stop = false;
@@ -187,25 +142,27 @@ static int change_port(SwitchdContext *ctx, Site *site, uint32_t port,
     }
 
     pthread_mutex_lock(&ctx->driverMutex);
-    if (ops->refresh_info(ctx, &info, &caps) != SWITCHD_OK ||
-        !matches_identity(&info, &site->profile) ||
-        ops->get_uptime(ctx, &ticks) != SWITCHD_OK || ticks < site->ticks ||
+    if (ops->get_uptime(ctx, &ticks) != SWITCHD_OK || ticks < site->ticks ||
         readPort(ctx, port, &actual) != SWITCHD_OK || actual != expected) {
-        fail(f, port, "identity, uptime or port changed before write");
+        fail(f, port, "uptime or port changed before write");
         goto done;
     }
-    if (!current_policy(ctx, &policy) || strcmp(policy.hash, site->policy.hash) ||
-        !site_profile(ctx, &latest) ||
-        memcmp(&latest.profile, &site->profile, sizeof(site->profile))) {
-        fail(f, port, "authorization changed before write");
+    if (!current_policy(ctx, &policy) || strcmp(policy.hash, site->policy.hash)) {
+        fail(f, port, "policy changed before write");
         goto done;
     }
 
     pthread_mutex_lock(&ctx->stateMutex);
-    stop = ctx->terminate || !snapshot_ready(ctx, monotonic_msec());
+    stop = ctx->terminate;
     pthread_mutex_unlock(&ctx->stateMutex);
     if (stop) {
-        fail(f, port, "terminating or snapshot expired");
+        fail(f, port, "terminating");
+        goto done;
+    }
+    view = snapshot_read(ctx);
+    if (!current_port(view, port, field, f) ||
+        (poe && target && (port == 3 || port == 4) &&
+         !headroom(view, site, port, f))) {
         goto done;
     }
 
@@ -221,6 +178,7 @@ static int change_port(SwitchdContext *ctx, Site *site, uint32_t port,
     }
 
 done:
+    free(view);
     pthread_mutex_unlock(&ctx->driverMutex);
     (void)snapshot_refresh(ctx, SWITCH_POLL_PORTS | SWITCH_POLL_KPIS);
     return ret;
@@ -241,8 +199,7 @@ static bool cold_start(const SwitchdContext *ctx, const Site *site,
         age.tv_sec < 0 || age.tv_sec >= SITE_COLD_SEC)) {
         return fail(f, 0, "outside the cNode cold-start window");
     }
-    /* First commissioning needs no pre-existing file. The caller already
-     * checked explicit opt-in, pinned identity, port map and saved states. */
+    /* The first start has no previous decision. */
     if (!s->exists) {
         return true;
     }
@@ -278,7 +235,6 @@ static void finish(SwitchdContext *ctx, Site *site, const char *result,
  * uptime sample outside the startup window, never one per poll. */
 static void checkpoint_uptime(SwitchdContext *ctx, Site *site) {
 
-    SwitchdContext *view = NULL;
     const SiteState *state = &site->state;
     Finding f = {0};
 
@@ -290,12 +246,7 @@ static void checkpoint_uptime(SwitchdContext *ctx, Site *site) {
         strcmp(state->result, "complete")) {
         return;
     }
-    view = snapshot_read(ctx);
-    if (view && view->snapshot.info.fresh &&
-        matches_identity(&view->info, &site->profile)) {
-        (void)site_store(ctx, site, "complete", 0);
-    }
-    free(view);
+    (void)site_store(ctx, site, "complete", 0);
 }
 
 static bool delivering(const SwitchPortState *p) {
@@ -311,7 +262,7 @@ static bool wait_for_port(SwitchdContext *ctx, Site *site,
     SwitchPortState *p = switchd_get_port(view, port);
     uint64_t nowMs = monotonic_msec();
     uint64_t sampleMs = view->snapshot.ports.monoMs;
-    uint64_t settleMs = (uint64_t)site->profile.settleSec * 1000;
+    uint64_t settleMs = (uint64_t)site->policy.settleSec * 1000;
 
     if (nowMs >= r->deadlineMs) {
         finish(ctx, site, "timeout", port, "PoE delivery or stable Ethernet link timeout");
@@ -362,8 +313,7 @@ static void start_one(SwitchdContext *ctx, Site *site, uint32_t port,
     r->waiting = port;
     r->ticks = site->ticks;
     snprintf(r->revision, sizeof(r->revision), "%s", site->policy.hash);
-    snprintf(r->serial, sizeof(r->serial), "%s", site->profile.serial);
-    r->deadlineMs = monotonic_msec() + (uint64_t)site->profile.timeoutSec * 1000;
+    r->deadlineMs = monotonic_msec() + (uint64_t)site->policy.timeoutSec * 1000;
     if (!site_store(ctx, site, "waiting", port)) {
         finish(ctx, site, "uncertain", port, "SET verified, state write failed");
         return;
@@ -383,37 +333,37 @@ static void advance(SwitchdContext *ctx, Site *site, Finding *f) {
         return;
     }
     if (r->waiting && (strcmp(r->revision, site->policy.hash) ||
-        strcmp(r->serial, site->profile.serial) || site->ticks < r->ticks ||
+        site->ticks < r->ticks ||
         !site->state.exists || strcmp(site->state.result, "waiting") ||
         strcmp(site->state.instance, ctx->snapshot.instanceId) ||
         site->state.port != r->waiting)) {
-        fail(f, r->waiting, "switch, policy or recorded intent changed");
+        fail(f, r->waiting, "uptime, policy or recorded intent changed");
         return;
     }
-    /* Use a fresh profile and power budget at both decision points.
+    /* Refresh port states and power budget at both decision points.
      * Ordinary polls cover the intervening wait and monitor link loss. */
     if ((!r->waiting && site->ticks < SITE_COLD_SEC * 100U) ||
         (r->waiting && r->stableMs &&
          monotonic_msec() >= r->stableMs +
-                             (uint64_t)site->profile.settleSec * 1000)) {
-        (void)snapshot_refresh(ctx, SWITCH_POLL_ALL);
+                             (uint64_t)site->policy.settleSec * 1000)) {
+        (void)snapshot_refresh(ctx, SWITCH_POLL_PORTS | SWITCH_POLL_KPIS);
     }
     view = snapshot_read(ctx);
-    if (!view || !check_ports(view, site, true, f)) {
-        if (!view) {
-            fail(f, 0, "cannot read switch snapshot");
-        }
-        goto done;
-    }
     for (i = 3; i <= 4; i++) {
-        p = switchd_get_port(view, i);
-        if (site->policy.ports[i - 1].desiredOn &&
-            !site->policy.ports[i - 1].nodeId[0]) {
-            fail(f, i, "expected radio node_id required");
+        if (!site->policy.ports[i - 1].desiredOn) {
+            continue;
+        }
+        if (held(site, i)) {
+            fail(f, i, "maintenance, energy or manual hold");
             goto done;
         }
-        if (site->policy.ports[i - 1].desiredOn && held(site, i)) {
-            fail(f, i, "maintenance, energy or manual hold");
+        p = current_port(view, i, SWITCH_PORT_ADMIN | SWITCH_PORT_LINK |
+                         SWITCH_PORT_POE_ADMIN | SWITCH_PORT_POE_OPER, f);
+        if (!p) {
+            goto done;
+        }
+        if (!p->adminUp) {
+            fail(f, i, "radio Ethernet disabled");
             goto done;
         }
         if (r->completed & (1U << (i - 3))) {
@@ -469,6 +419,9 @@ void reconcile_tick(SwitchdContext *ctx) {
     if (pthread_mutex_trylock(&ctx->opMutex) != 0) {
         return;
     }
+    if (firmware_busy(&ctx->fw)) {
+        goto done;
+    }
     if (r->finished && r->checkpointMs && nowMs >= r->checkpointMs) {
         checkpoint_uptime(ctx, &site);
     }
@@ -498,8 +451,7 @@ void reconcile_tick(SwitchdContext *ctx) {
             if (site.state.exists &&
                 !strcmp(site.state.instance, ctx->snapshot.instanceId) &&
                 !strcmp(site.state.result, "waiting") &&
-                !strcmp(r->revision, site.policy.hash) &&
-                !strcmp(r->serial, site.profile.serial)) {
+                !strcmp(r->revision, site.policy.hash)) {
                 finish(ctx, &site, "held", f.port, f.text);
                 goto done;
             }
@@ -523,8 +475,6 @@ static int cycle_restore(SwitchdContext *ctx, Site *site, uint32_t port,
 
     struct timespec delay = {.tv_sec = offMs / 1000,
                              .tv_nsec = (offMs % 1000) * 1000000L};
-    SwitchdContext *view = NULL;
-    int ret = SWITCHD_ERR_STATE;
 
     while (nanosleep(&delay, &delay) != 0) {
         if (errno != EINTR) {
@@ -532,17 +482,8 @@ static int cycle_restore(SwitchdContext *ctx, Site *site, uint32_t port,
             return SWITCHD_ERR_IO;
         }
     }
-    (void)snapshot_refresh(ctx, SWITCH_POLL_ALL);
-    view = snapshot_read(ctx);
-    if (view && check_ports(view, site, false, f) &&
-        ((port != 3 && port != 4) || headroom(view, site, port, f))) {
-        ret = change_port(ctx, site, port, true, true, false, f);
-    }
-    if (!view) {
-        fail(f, port, "snapshot unavailable, last verified off");
-    }
-    free(view);
-    return ret;
+    (void)snapshot_refresh(ctx, SWITCH_POLL_PORTS | SWITCH_POLL_KPIS);
+    return change_port(ctx, site, port, true, true, false, f);
 }
 
 /* The caller owns opMutex. Record off intent before changing the load.
@@ -587,19 +528,22 @@ int reconcile_manual(SwitchdContext *ctx, uint32_t portId,
         return SWITCHD_ERR_BUSY;
     }
 
-    (void)snapshot_refresh(ctx, SWITCH_POLL_ALL);
+    (void)snapshot_refresh(ctx, SWITCH_POLL_PORTS | SWITCH_POLL_KPIS);
     view = snapshot_read(ctx);
-    if (!view || !check_ports(view, &site, false, &f)) {
-        snprintf(detail, size, "%s", view ? f.text : "snapshot unavailable");
+    p = current_port(view, portId, poe ? SWITCH_PORT_POE_ADMIN |
+                     SWITCH_PORT_ADMIN : SWITCH_PORT_ADMIN, &f);
+    if (!p) {
+        snprintf(detail, size, "%s", f.text);
         free(view);
         return SWITCHD_ERR_STATE;
     }
-    p = switchd_get_port(view, portId);
     current = poe ? p->poeEnabled : p->adminUp;
     if (cycle && (!current || (site.state.holds & bit))) {
         fail(&f, portId, "cycle requires enabled port without a hold");
     } else if (radio && poe && (cycle || (target && !current))) {
-        if (!p->adminUp) {
+        if (site.policy.startWatts[portId - 3] <= 0) {
+            fail(&f, portId, "radio startup watts missing");
+        } else if (!p->adminUp) {
             fail(&f, portId, "radio Ethernet disabled");
         } else if (!cycle) {
             (void)headroom(view, &site, portId, &f);
@@ -653,17 +597,13 @@ static JsonObj *observed(const SwitchPortState *p, uint32_t field, bool on) {
     return json_boolean(on);
 }
 
-static void add_observation(SwitchdContext *view, JsonObj *row,
-                            const SiteProfile *profile) {
+static void add_observation(SwitchdContext *view, JsonObj *row) {
 
     uint32_t id = (uint32_t)json_integer_value(json_object_get(row, "port"));
     SwitchPortState *p = switchd_get_port(view, id);
     JsonObj *expected = json_object();
     JsonObj *actual = json_object();
 
-    if (profile && id >= 1 && id <= SITE_PORTS) {
-        json_object_set_new(expected, "name", json_string(profile->names[id - 1]));
-    }
     if (id == 1 || id == 3 || id == 4 || id >= 8) {
         json_object_set_new(expected, "admin_up", json_boolean(id <= 8));
     }
@@ -694,8 +634,6 @@ void reconcile_status(SwitchdContext *ctx, JsonObj *root) {
     Site site = {0};
     SwitchdContext *view = snapshot_read(ctx);
     SiteState *s = &site.state;
-    const char *siteId = json_string_value(json_object_get(root, "site_id"));
-    bool pinned = false;
     JsonObj *rows = json_object_get(root, "ports");
     JsonObj *row = NULL;
     JsonObj *status = NULL;
@@ -708,23 +646,15 @@ void reconcile_status(SwitchdContext *ctx, JsonObj *root) {
     d = ctx->decision;
     pthread_mutex_unlock(&ctx->stateMutex);
 
-    status = json_pack("{s:s,s:s,s:s,s:s,s:s,s:i,s:I,s:i,s:I}",
+    status = json_pack("{s:s,s:s,s:s,s:s,s:i,s:I,s:i,s:I}",
                        "instance_id", view->snapshot.instanceId,
-                       "revision", d.revision, "serial", d.serial,
+                       "revision", d.revision,
                        "result", *d.result ? d.result : "pending",
                        "reason", d.reason,
                        "port", (int)d.port, "uptime_ticks", (json_int_t)d.ticks,
                        "holds", (int)d.holds, "last_cycle", (json_int_t)d.lastCycle);
     /* GET reads local diagnostics only. Do not probe or reconcile here. */
-    if (siteId && json_is_true(json_object_get(root, "current"))) {
-        snprintf(site.policy.siteId, sizeof(site.policy.siteId), "%s", siteId);
-        pinned = site_profile(ctx, &site);
-    }
-    json_object_set_new(root, "profile_valid", json_boolean(pinned));
-    json_object_set_new(root, "identity_match",
-                        json_boolean(pinned && view->snapshot.info.fresh &&
-                                     matches_identity(&view->info, &site.profile)));
-    if (pinned && site_load(&site) && s->exists) {
+    if (site_load(&site) && s->exists) {
         json_object_set_new(root, "last_decision",
                             json_pack("{s:s,s:s,s:i,s:i,s:I}",
                                       "result", s->result, "revision", s->revision,
@@ -736,7 +666,7 @@ void reconcile_status(SwitchdContext *ctx, JsonObj *root) {
     json_object_set_new(root, "reconcile", status);
     json_object_set(root, "revision", json_object_get(root, "hash"));
     json_array_foreach(rows, i, row) {
-        add_observation(view, row, pinned ? &site.profile : NULL);
+        add_observation(view, row);
     }
     free(view);
 }

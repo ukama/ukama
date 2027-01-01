@@ -21,13 +21,12 @@
 #include "switchd.h"
 #include "snapshot.h"
 #include "jserdes.h"
-#include "tftp_server.h"
+#include "firmware.h"
 #include "utils.h"
 
 #include "usys_log.h"
 
 SwitchdContext gSwitchd;
-static TftpServer gTftp;
 
 static void op_reset(SwitchOperation *op) {
     memset(op, 0, sizeof(*op));
@@ -43,10 +42,10 @@ static int op_begin(SwitchdContext *ctx,
     }
 
     pthread_mutex_lock(&ctx->stateMutex);
-    if (type == SWITCHD_OP_FW_APPLY && ctx->fw.state != SWITCHD_FW_STAGED) {
+    if (firmware_busy(&ctx->fw)) {
         pthread_mutex_unlock(&ctx->stateMutex);
         pthread_mutex_unlock(&ctx->opMutex);
-        return SWITCHD_ERR_STATE;
+        return SWITCHD_ERR_BUSY;
     }
     ctx->op.id = ++ctx->nextOpId;
     ctx->op.type = type;
@@ -60,8 +59,7 @@ static int op_begin(SwitchdContext *ctx,
              sizeof(ctx->op.detail),
              "%s",
              detail ? detail : "");
-    ctx->state = (type == SWITCHD_OP_FW_APPLY) ?
-                 SWITCHD_STATE_UPDATING : SWITCHD_STATE_BUSY;
+    ctx->state = SWITCHD_STATE_BUSY;
     pthread_mutex_unlock(&ctx->stateMutex);
     return SWITCHD_OK;
 }
@@ -124,6 +122,11 @@ static void *poller_main(void *arg) {
     pthread_mutex_unlock(&ctx->stateMutex);
 
     while (!stopping(ctx)) {
+        /* Do not run full SNMP walks while the switch is rebooting. */
+        if (firmware_tick(ctx)) {
+            sleep(1);
+            continue;
+        }
         nowMs = monotonic_msec();
         if (poll_due(nowMs, lastKpis, ctx->config.pollKpisSec)) {
             groups |= SWITCH_POLL_KPIS;
@@ -199,9 +202,7 @@ int switchd_init(SwitchdContext *ctx) {
     if (config_load(&ctx->config) != SWITCHD_OK) {
         return SWITCHD_ERR_INTERNAL;
     }
-    if (mkdir_p(ctx->config.tftpRoot, 0755) != 0) {
-        return SWITCHD_ERR_IO;
-    }
+    firmware_init(ctx);
     (void)policy_load(ctx);
 
     if (driver_init(ctx) != SWITCHD_OK) {
@@ -260,7 +261,7 @@ void switchd_stop(SwitchdContext *ctx) {
         pthread_join(ctx->alarmThread, NULL);
     }
 
-    tftp_server_stop(&gTftp);
+    firmware_stop();
 }
 
 void switchd_cleanup(SwitchdContext *ctx) {
@@ -419,154 +420,4 @@ int switchd_control(SwitchdContext *ctx, uint32_t portId,
     ret = reconcile_manual(ctx, portId, action, offMs, cycleId, detail, size);
     op_end(ctx, ret, detail);
     return ret;
-}
-
-int switchd_stage_firmware(SwitchdContext *ctx,
-                           const char *path,
-                           const char *version,
-                           const char *sha256) {
-    char dst[512];
-    const char *base;
-    struct stat st;
-    int ret;
-    size_t len;
-
-    ret = op_begin(ctx, SWITCHD_OP_FW_STAGE, 0, "firmware stage");
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    if (path == NULL || access(path, R_OK) != 0) {
-        op_end(ctx, SWITCHD_ERR_NOTFOUND, "firmware file not readable");
-        return SWITCHD_ERR_NOTFOUND;
-    }
-
-    base = strrchr(path, '/');
-    base = (base == NULL) ? path : base + 1;
-
-    snprintf(dst, sizeof(dst), "%s/%s", ctx->config.tftpRoot, base);
-    if (copy_file(path, dst) != 0 || stat(dst, &st) != 0) {
-        op_end(ctx, SWITCHD_ERR_IO, "failed to stage firmware");
-        return SWITCHD_ERR_IO;
-    }
-
-    pthread_mutex_lock(&ctx->stateMutex);
-    memset(&ctx->fw, 0, sizeof(ctx->fw));
-
-    len = strlen(dst);
-    if (len >= sizeof(ctx->fw.path)) {
-        len = sizeof(ctx->fw.path) - 1;
-    }
-    memcpy(ctx->fw.path, dst, len);
-    ctx->fw.path[len] = '\0';
-
-    len = strlen(base);
-    if (len >= sizeof(ctx->fw.tftpFilename)) {
-        len = sizeof(ctx->fw.tftpFilename) - 1;
-    }
-    memcpy(ctx->fw.tftpFilename, base, len);
-    ctx->fw.tftpFilename[len] = '\0';
-
-    if (version != NULL) {
-        snprintf(ctx->fw.version, sizeof(ctx->fw.version), "%s", version);
-    }
-    if (sha256 != NULL) {
-        snprintf(ctx->fw.sha256, sizeof(ctx->fw.sha256), "%s", sha256);
-    }
-
-    ctx->fw.size = st.st_size;
-    ctx->fw.state = SWITCHD_FW_STAGED;
-    ctx->fw.executeStatus = 1;
-    ctx->fw.stagedAt = time(NULL);
-    ctx->fw.updatedAt = time(NULL);
-
-    pthread_mutex_unlock(&ctx->stateMutex);
-    op_end(ctx, SWITCHD_OK, "staged");
-    return SWITCHD_OK;
-}
-
-int switchd_apply_firmware(SwitchdContext *ctx) {
-    time_t deadline = 0;
-    int ret = SWITCHD_OK;
-
-    ret = op_begin(ctx, SWITCHD_OP_FW_APPLY, 0, "firmware apply");
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    pthread_mutex_lock(&ctx->stateMutex);
-    ctx->fw.state = SWITCHD_FW_APPLYING;
-    ctx->fw.updatedAt = time(NULL);
-
-    pthread_mutex_unlock(&ctx->stateMutex);
-    ret = tftp_server_start(&gTftp,
-                            ctx->config.tftpBindIp,
-                            ctx->config.tftpPort,
-                            ctx->config.tftpRoot,
-                            ctx->fw.tftpFilename);
-    if (ret != SWITCHD_OK) {
-        pthread_mutex_lock(&ctx->stateMutex);
-        ctx->fw.state = SWITCHD_FW_FAILED;
-        snprintf(ctx->fw.detail,
-                 sizeof(ctx->fw.detail),
-                 "failed to start TFTP server");
-        pthread_mutex_unlock(&ctx->stateMutex);
-        op_end(ctx, ret, ctx->fw.detail);
-        return ret;
-    }
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.firmware_apply(ctx, &ctx->fw);
-    pthread_mutex_unlock(&ctx->driverMutex);
-    tftp_server_stop(&gTftp);
-
-    if (ret != SWITCHD_OK) {
-        pthread_mutex_lock(&ctx->stateMutex);
-        ctx->fw.state = SWITCHD_FW_FAILED;
-        snprintf(ctx->fw.detail,
-                 sizeof(ctx->fw.detail),
-                 "switch reported firmware transfer failure");
-        pthread_mutex_unlock(&ctx->stateMutex);
-        op_end(ctx, ret, ctx->fw.detail);
-        return ret;
-    }
-
-    pthread_mutex_lock(&ctx->stateMutex);
-    ctx->fw.state = SWITCHD_FW_RECONNECTING;
-    ctx->state = SWITCHD_STATE_RECOVERING;
-    pthread_mutex_unlock(&ctx->stateMutex);
-
-    deadline = time(NULL) + ctx->config.firmwareReconnectSec;
-    while (time(NULL) < deadline) {
-        sleep(2);
-        if (switchd_refresh_info(ctx) == SWITCHD_OK) {
-            break;
-        }
-    }
-
-    pthread_mutex_lock(&ctx->stateMutex);
-    ctx->fw.state = SWITCHD_FW_VERIFYING;
-    pthread_mutex_unlock(&ctx->stateMutex);
-    if (switchd_refresh_info(ctx) != SWITCHD_OK ||
-        switchd_refresh_ports(ctx) != SWITCHD_OK ||
-        switchd_refresh_kpis(ctx) != SWITCHD_OK) {
-        pthread_mutex_lock(&ctx->stateMutex);
-        ctx->fw.state = SWITCHD_FW_FAILED;
-        snprintf(ctx->fw.detail,
-                 sizeof(ctx->fw.detail),
-                 "switch did not recover after update");
-        pthread_mutex_unlock(&ctx->stateMutex);
-        op_end(ctx, SWITCHD_ERR_TIMEOUT, ctx->fw.detail);
-        return SWITCHD_ERR_TIMEOUT;
-    }
-
-    pthread_mutex_lock(&ctx->stateMutex);
-    ctx->fw.state = SWITCHD_FW_DONE;
-    ctx->fw.executeStatus = 3;
-    snprintf(ctx->fw.detail,
-             sizeof(ctx->fw.detail),
-             "firmware apply complete");
-    pthread_mutex_unlock(&ctx->stateMutex);
-    op_end(ctx, SWITCHD_OK, ctx->fw.detail);
-    return SWITCHD_OK;
 }

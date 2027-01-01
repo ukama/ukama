@@ -28,7 +28,6 @@ int scenario_apply(EmuModel *model, const char *name) {
         model->ports[i].faultLink = 0;
     }
 
-    model->ports[2].poeSupported = 1;
     if (name == NULL || strcmp(name, "normal") == 0) {
         /* Preserve the current port settings when clearing a fault. */
     } else if (strcmp(name, "switch_reboot") == 0) {
@@ -41,14 +40,16 @@ int scenario_apply(EmuModel *model, const char *name) {
         model->faults.ignoreSet = 1;
     } else if (strcmp(name, "readback_fail") == 0) {
         model->faults.readbackFail = 1;
-    } else if (strcmp(name, "wrong_profile") == 0) {
-        model->ports[2].poeSupported = 0;
     } else if (strcmp(name, "high_temp") == 0) {
         model->info.systemTempC = 78;
     } else if (strcmp(name, "poe_fault_port4") == 0) {
         model->ports[3].faultPoe = 1;
     } else if (strcmp(name, "firmware_fail") == 0) {
         model->firmware.applyShouldFail = 1;
+    } else if (strcmp(name, "firmware_lost_reply") == 0) {
+        model->faults.loseExecuteReply = 1;
+    } else if (strcmp(name, "firmware_unchanged") == 0) {
+        model->faults.keepVersion = 1;
     } else if (strcmp(name, "switch_down") == 0) {
         model->faults.unreachable = 1;
         model_set_reachable(model, 0);

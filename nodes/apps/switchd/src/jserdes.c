@@ -16,25 +16,6 @@
 #include "json_types.h"
 #include "utils.h"
 
-static bool load_request_json(const URequest *request, JsonObj **json) {
-
-    JsonErrObj err;
-
-    if (request == NULL || json == NULL ||
-        request->binary_body == NULL || request->binary_body_length == 0) {
-        return false;
-    }
-
-    memset(&err, 0, sizeof(err));
-
-    *json = json_loadb((const char *)request->binary_body,
-                       request->binary_body_length,
-                       0,
-                       &err);
-
-    return (*json != NULL);
-}
-
 bool json_deserialize_port_request(const URequest *request,
                                    SwitchdOperationType type,
                                    SwitchPolicyAction *action,
@@ -106,55 +87,32 @@ done:
     return valid;
 }
 
-bool json_deserialize_firmware_stage_request(const URequest *request,
-                                             char *path,
-                                             size_t pathLen,
-                                             char *version,
-                                             size_t versionLen,
-                                             char *sha256,
-                                             size_t sha256Len) {
+bool json_deserialize_firmware_request(const URequest *request, bool apply,
+                                       char *version, int64_t *requestId) {
 
-    JsonObj *json;
-    JsonObj *entry;
-    const char *value;
+    JsonObj *json = NULL;
+    JsonObj *entry = NULL;
+    const char *value = NULL;
+    size_t len = 0;
+    bool valid = false;
 
-    if (path == NULL || version == NULL || sha256 == NULL) {
+    if (!request || !request->binary_body || request->binary_body_length > 512) {
         return false;
     }
-
-    path[0] = '\0';
-    version[0] = '\0';
-    sha256[0] = '\0';
-
-    json = NULL;
-    if (!load_request_json(request, &json)) {
-        return false;
-    }
-
-    entry = json_object_get(json, JTAG_PATH);
-    if (entry == NULL || !json_is_string(entry)) {
-        json_free(&json);
-        return false;
-    }
-
+    json = json_loadb((const char *)request->binary_body,
+                      request->binary_body_length, JSON_REJECT_DUPLICATES, NULL);
+    entry = json_object_get(json, "version");
     value = json_string_value(entry);
-    snprintf(path, pathLen, "%s", value ? value : "");
-
-    entry = json_object_get(json, JTAG_VERSION);
-    if (entry && json_is_string(entry)) {
-        value = json_string_value(entry);
-        snprintf(version, versionLen, "%s", value ? value : "");
+    len = json_string_length(entry);
+    *requestId = json_integer_value(json_object_get(json, "request_id"));
+    if (value && len && len < SWITCHD_NAME_LEN && strlen(value) == len &&
+        json_object_size(json) == (apply ? 2U : 1U) &&
+        (!apply || *requestId > 0)) {
+        memcpy(version, value, len + 1);
+        valid = true;
     }
-
-    entry = json_object_get(json, JTAG_SHA256);
-    if (entry && json_is_string(entry)) {
-        value = json_string_value(entry);
-        snprintf(sha256, sha256Len, "%s", value ? value : "");
-    }
-
-    json_free(&json);
-
-    return true;
+    json_decref(json);
+    return valid;
 }
 
 static const char *alarm_name(const SwitchAlarm *alarm) {
@@ -306,10 +264,14 @@ JsonObj *json_serialize_switch_capabilities(const SwitchdContext *ctx) {
 
 JsonObj *json_serialize_firmware(const SwitchdContext *ctx) {
 
-    JsonObj *json;
+    JsonObj *json = json_object();
+    bool fresh = ctx->snapshot.info.fresh && ctx->info.softwareVersion[0];
 
-    json = json_object();
-    json_object_set_new(json, JTAG_PATH, json_string(ctx->fw.path));
+    json_object_set_new(json, "installedVersion", fresh ?
+                        json_string(ctx->info.softwareVersion) : json_null());
+    json_object_set_new(json, "availableVersion", ctx->fw.available[0] ?
+                        json_string(ctx->fw.available) : json_null());
+    json_object_set_new(json, "request_id", json_integer(ctx->fw.requestId));
     json_object_set_new(json,
                         JTAG_VERSION,
                         json_string(ctx->fw.version));

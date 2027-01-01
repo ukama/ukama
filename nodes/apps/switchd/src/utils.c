@@ -262,6 +262,10 @@ const char *fw_state_to_str(int state) {
         return "done";
     case SWITCHD_FW_FAILED:
         return "failed";
+    case SWITCHD_FW_UNCERTAIN:
+        return "uncertain";
+    case SWITCHD_FW_CURRENT:
+        return "already_current";
     default:
         return "unknown";
     }

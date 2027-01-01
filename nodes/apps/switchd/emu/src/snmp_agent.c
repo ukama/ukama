@@ -187,6 +187,7 @@ typedef struct {
     size_t   oidLen;
     int64_t  setValue;
     int      hasSetValue;
+    char     setText[65];
 } SnmpRequest;
 
 static int parse_request(const uint8_t *buf, size_t len, SnmpRequest *req) {
@@ -218,7 +219,7 @@ static int parse_request(const uint8_t *buf, size_t len, SnmpRequest *req) {
     if (off >= len || buf[off++] != ASN_INTEGER) return -1;
     if (ber_get_len(buf + off, len - off, &l, &used) != 0) return -1;
     off += used;
-    if (ber_decode_int(buf + off, l, &iv) != 0) return -1;
+    if (l > len - off || ber_decode_int(buf + off, l, &iv) != 0) return -1;
     req->reqId = (int32_t)iv;
     off += l;
 
@@ -242,14 +243,21 @@ static int parse_request(const uint8_t *buf, size_t len, SnmpRequest *req) {
     if (ber_get_len(buf + off, len - off, &l, &used) != 0) return -1;
     off += used;
     req->oidLen = sizeof(req->oid) / sizeof(req->oid[0]);
-    if (ber_decode_oid(buf + off, l, req->oid, &req->oidLen) != 0) return -1;
+    if (l > len - off ||
+        ber_decode_oid(buf + off, l, req->oid, &req->oidLen) != 0) return -1;
     off += l;
 
     if (off < len) {
         uint8_t vtype = buf[off++];
         if (ber_get_len(buf + off, len - off, &l, &used) != 0) return -1;
         off += used;
-        if (vtype == ASN_INTEGER && l > 0) {
+        if (l > len - off) {
+            return -1;
+        }
+        if (vtype == ASN_OCTET_STR && l > 0 && l < sizeof(req->setText) &&
+            !memchr(buf + off, 0, l)) {
+            memcpy(req->setText, buf + off, l);
+        } else if (vtype == ASN_INTEGER && l > 0) {
             if (ber_decode_int(buf + off, l, &iv) == 0) {
                 req->setValue = iv;
                 req->hasSetValue = 1;
@@ -410,6 +418,9 @@ static void *snmp_main(void *arg) {
         int errStatus = SNMP_ERR_NONE;
         EmuUnsigned number = {0};
         int result = STATUS_NOK;
+        int loseReply = 0;
+        int execute = 0;
+        char peer[INET_ADDRSTRLEN] = {0};
         const char *outcome = "rejected";
         uint32_t respOid[64] = {0};
         size_t respOidLen = 0;
@@ -460,11 +471,24 @@ static void *snmp_main(void *arg) {
                 errStatus = SNMP_ERR_NOSUCHNAME;
             }
         } else if (req.pduType == SNMP_SET) {
-            if (req.hasSetValue && req.setValue >= INT32_MIN &&
-                req.setValue <= INT32_MAX &&
-                oid_set_int(model, oidStr, (int)req.setValue) == STATUS_OK) {
+            execute = !strcmp(oidStr, OID_EXECUTE);
+            /* A download must go back to the SNMP caller. */
+            inet_ntop(AF_INET, &cli.sin_addr, peer, sizeof(peer));
+            if (*req.setText &&
+                oid_set_string(model, oidStr, req.setText) == STATUS_OK) {
+                isString = 1;
+                snprintf(strVal, sizeof(strVal), "%s", req.setText);
+                outcome = model->faults.ignoreSet ? "ignored" : "ok";
+            } else if (req.hasSetValue && req.setValue >= INT32_MIN &&
+                       req.setValue <= INT32_MAX &&
+                       (!execute || !strcmp(peer, model->firmware.loadAddress)) &&
+                       oid_set_int(model, oidStr, (int)req.setValue) == STATUS_OK) {
                 intVal = (int)req.setValue;
                 outcome = model->faults.ignoreSet ? "ignored" : "ok";
+                if (execute && model->faults.loseExecuteReply) {
+                    loseReply = 1;
+                    outcome = "lost";
+                }
             } else {
                 errStatus = SNMP_ERR_NOSUCHNAME;
             }
@@ -472,9 +496,15 @@ static void *snmp_main(void *arg) {
 
         pthread_mutex_unlock(&model->lock);
 
-        if (req.pduType == SNMP_SET) {
+        if (req.pduType == SNMP_SET && isString) {
+            fprintf(stderr, "SET oid=%s value=%s result=%s\n",
+                    oidStr, strVal, outcome);
+        } else if (req.pduType == SNMP_SET) {
             fprintf(stderr, "SET oid=%s value=%lld result=%s\n",
                     oidStr, (long long)req.setValue, outcome);
+        }
+        if (loseReply) {
+            continue;
         }
 
         if (number.type) {

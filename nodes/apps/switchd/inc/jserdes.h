@@ -16,13 +16,8 @@ bool json_deserialize_port_request(const URequest *request,
                                    SwitchPolicyAction *action,
                                    int *offMs, int64_t *cycleId);
 
-bool json_deserialize_firmware_stage_request(const URequest *request,
-                                             char *path,
-                                             size_t pathLen,
-                                             char *version,
-                                             size_t versionLen,
-                                             char *sha256,
-                                             size_t sha256Len);
+bool json_deserialize_firmware_request(const URequest *request, bool apply,
+                                       char *version, int64_t *requestId);
 
 bool json_serialize_alarm_notification(JsonObj **json,
                                        const char *serviceName,

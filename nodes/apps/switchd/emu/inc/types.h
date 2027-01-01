@@ -63,7 +63,8 @@ typedef enum {
     FW_APPLYING,
     FW_REBOOTING,
     FW_DONE,
-    FW_FAILED
+    FW_FAILED,
+    FW_PULLING
 } EmuFirmwareState;
 
 typedef struct {
@@ -71,6 +72,10 @@ typedef struct {
     char stagedFilename[128];
     char stagedPath[EMU_MAX_PATH];
     char stagedVersion[64];
+    char loadAddress[16];
+    char loadFilename[65];
+    int loadType;
+    int loadArmed;
     int executeStatus;
     int applyShouldFail;
     int rebootDelaySec;
@@ -103,6 +108,8 @@ typedef struct {
     int flapPortId;
     int flapPeriodSec;
     int tftpFail;
+    int loseExecuteReply;
+    int keepVersion;
     int snmpSetFail;
     int ignoreSet;
     int emptyPortId;
