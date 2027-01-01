@@ -15,6 +15,31 @@
 
 #include "controllerd.h"
 
+/* Several blocks can arrive in one millisecond. Match derived readings
+ * by frame number so their inputs come from the same block. */
+typedef enum {
+    FIELD_VOLTAGE,
+    FIELD_CURRENT,
+    FIELD_PV_VOLTAGE,
+    FIELD_PV_POWER,
+    FIELD_YIELD_TOTAL,
+    FIELD_YIELD_TODAY,
+    FIELD_TEMPERATURE,
+    FIELD_STATE,
+    FIELD_ERROR,
+    FIELD_LOAD,
+    FIELD_LOAD_CURRENT,
+    FIELD_RELAY,
+    FIELD_COUNT
+} ControllerField;
+
+typedef struct {
+    uint64_t observedMs;
+    uint64_t monotonicMs;
+    uint32_t frame;
+    bool     valid;
+} FieldStamp;
+
 typedef struct {
     double      pv_voltage_v;       /* Panel voltage (V) */
     double      pv_current_a;       /* Panel current (A) */
@@ -23,14 +48,14 @@ typedef struct {
     double      yield_total_kwh;    /* Total yield (kWh) */
 
     double      batt_voltage_v;     /* Battery voltage (V) */
-    double      batt_current_a;     /* Battery current (A) */
+    double      batt_current_a;     /* MPPT output (A) for Victron */
     int         batt_soc_pct;       /* State of charge (%), -1 if unavailable */
     ChargeState charge_state;       /* Current charge state */
 
     char        firmware[32];       /* Firmware version string */
     char        serial[32];         /* Serial number */
     char        product_id[16];     /* Product ID (hex string) */
-    double      temperature_c;      /* Internal temperature (°C), NAN if unavailable */
+    double      temperature_c;      /* VE.Direct T, NAN if unavailable */
     uint32_t    error_code;         /* Error/fault code */
 
     double      absorption_voltage_v;
@@ -43,7 +68,12 @@ typedef struct {
     bool        relay_available;
     bool        relay_state;
 
-    uint64_t    timestamp_ms;
+    uint64_t    timestamp_ms;      /* Last valid measurement */
+    uint64_t    lastFrameMs;       /* Last checksum-valid frame */
+    uint64_t    frameMonoMs;
+    uint32_t    frame;
+    uint32_t    chargeStateRaw;
+    FieldStamp  fields[FIELD_COUNT];
 
     bool        comm_ok;
     int         comm_errors;

@@ -91,6 +91,10 @@ assert 'solar' in d, 'missing solar'
 assert 'battery' in d, 'missing battery'
 assert 'voltage_v' in d['battery'], 'missing battery.voltage_v'
 assert 'power_w' in d['solar'], 'missing solar.power_w'
+assert 'last_attempt_ms' in d and 'last_frame_ms' in d
+assert 'charge_state_raw' in d
+assert 'mppt_output_current_a' in d['controller']
+assert d['battery']['current_a'] == d['controller']['mppt_output_current_a']
 print('  PASS  status JSON structure valid')
 " 2>/dev/null; then
     PASS=$((PASS + 1))
@@ -106,8 +110,19 @@ import sys, json
 d = json.load(sys.stdin)
 assert 'metrics' in d, 'missing metrics array'
 names = [m['name'] for m in d['metrics']]
-for required in ['solar_panel_power', 'battery_voltage', 'battery_current', 'mppt_efficiency']:
-    assert required in names, f'missing metric: {required}'
+assert 'battery_current' not in names
+assert d['comm_ok'] or not names
+for m in d['metrics']:
+    assert m['quality'] == 'valid' and m['observed_ms'] > 0
+    assert 0 <= m['age_ms'] < m['max_age_ms']
+    assert type(m['value']) in (int, float)
+if d['comm_ok']:
+    required = ['solar_panel_power', 'battery_voltage', 'mppt_output_current_a']
+    for name in required:
+        assert name in names, f'missing metric: {name}'
+    values = {m['name']: m['value'] for m in d['metrics']}
+    if values['solar_panel_power'] == 0:
+        assert 'mppt_efficiency' not in names
 print('  PASS  metrics JSON structure valid')
 " 2>/dev/null; then
     PASS=$((PASS + 1))

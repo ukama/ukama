@@ -49,9 +49,8 @@ static void *sample_thread(void *arg) {
             loop->samples_taken++;
             alarms_check(&alarmChecker, &data);
 
-            usys_log_trace("sample_loop: V=%.2f I=%.2f PV=%.1fW state=%s",
-                           data.batt_voltage_v, data.batt_current_a,
-                           data.pv_power_w, charge_state_str(data.charge_state));
+            usys_log_trace("sample_loop: frame=%u last_measurement_ms=%llu",
+                           data.frame, (unsigned long long)data.timestamp_ms);
         } else {
             loop->samples_failed++;
             metrics_store_set_error(loop->store, ret, "Failed to read from controller");

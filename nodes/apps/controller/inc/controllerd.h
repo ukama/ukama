@@ -52,7 +52,8 @@ typedef enum {
     CHARGE_STATE_FLOAT      = 4,
     CHARGE_STATE_STORAGE    = 5,
     CHARGE_STATE_EQUALIZE   = 6,
-    CHARGE_STATE_UNKNOWN    = 7
+    CHARGE_STATE_UNKNOWN    = 7,
+    CHARGE_STATE_EXTERNAL   = 8
 } ChargeState;
 
 /* Status codes */

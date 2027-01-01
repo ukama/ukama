@@ -14,26 +14,24 @@
 #include <pthread.h>
 
 #include "driver.h"
+#include "vedirect_text.h"
 
 /*
  * Victron VE.Direct Text-Mode Protocol Driver
  *
  * Serial configuration: 19200 baud, 8N1, no flow control
- * Data format: <Label>\t<Value>\r\n blocks every ~1 second
+ * Data format: \r\n<Label>\t<Value> blocks every ~1 second
  * Checksum: Modulo-256 sum of all bytes in block = 0
  *
  * Reference: VE.Direct Protocol v3.34
  */
 
 #define VICTRON_BAUD_RATE       19200
-#define VICTRON_MAX_LABEL_LEN   16
-#define VICTRON_MAX_VALUE_LEN   64
-#define VICTRON_MAX_FIELDS      32
 #define VICTRON_FRAME_TIMEOUT_MS 3000
 
 /* VE.Direct field labels */
 #define VE_LABEL_VOLTAGE        "V"      /* Battery voltage (mV) */
-#define VE_LABEL_CURRENT        "I"      /* Battery current (mA) */
+#define VE_LABEL_CURRENT        "I"      /* MPPT output current (mA) */
 #define VE_LABEL_PV_VOLTAGE     "VPV"    /* Panel voltage (mV) */
 #define VE_LABEL_PV_POWER       "PPV"    /* Panel power (W) */
 #define VE_LABEL_CHARGE_STATE   "CS"     /* Charge state */
@@ -97,12 +95,6 @@ typedef enum {
     VERR_USER_SETTINGS_INVALID   = 119
 } VictronErrorCode;
 
-/* Parsed VE.Direct field */
-typedef struct {
-    char label[VICTRON_MAX_LABEL_LEN];
-    char value[VICTRON_MAX_VALUE_LEN];
-} VeDirectField;
-
 /* Victron driver context */
 typedef struct {
     int             fd;                 /* Serial port file descriptor */
@@ -110,8 +102,7 @@ typedef struct {
     int             baud;               /* Baud rate */
 
     /* Receive buffer */
-    char            rx_buf[512];
-    int             rx_len;
+    VeDirectStream  stream;
 
     /* Last parsed frame */
     VeDirectField   fields[VICTRON_MAX_FIELDS];

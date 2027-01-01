@@ -15,6 +15,9 @@
 
 #include "driver.h"
 
+/* The default poll interval is one second. Expire each reading separately. */
+#define CONTROLLER_MAX_AGE_MS 5000
+
 /*
  * Alarm severity levels
  */
@@ -57,7 +60,7 @@ typedef struct {
     ControllerData  data;
 
     /* Derived metrics */
-    double          efficiency_pct;     /* (batt_power / pv_power) * 100 */
+    double          efficiency_pct;     /* NAN without matching inputs */
 
     /* Alarm state */
     Severity        overall_severity;
@@ -66,6 +69,7 @@ typedef struct {
 
     /* Communication health */
     uint64_t        last_successful_read_ms;
+    uint64_t        lastAttemptMs;
     uint32_t        consecutive_errors;
     bool            comm_healthy;
 
@@ -95,10 +99,13 @@ void metrics_store_free(MetricsStore *store);
 void metrics_store_update(MetricsStore *store, const ControllerData *data);
 
 /* Update with error (failed read) */
-void metrics_store_set_error(MetricsStore *store, int err_code, const char *msg);
+void metrics_store_set_error(MetricsStore *store, int errCode, const char *msg);
 
 /* Get thread-safe copy of current state */
 void metrics_store_get(MetricsStore *store, MetricsSnapshot *out);
+
+bool field_is_fresh(const ControllerData *data, ControllerField field,
+                    uint64_t nowMs);
 
 /* Alarm management */
 void metrics_store_set_alarm(MetricsStore *store, AlarmType type,

@@ -20,6 +20,7 @@ int metrics_store_init(MetricsStore *store) {
 
     memset(store, 0, sizeof(*store));
 
+    store->snapshot.efficiency_pct = NAN;
     store->snapshot.data.batt_soc_pct  = -1;
     store->snapshot.data.temperature_c = NAN;
 
@@ -46,59 +47,88 @@ void metrics_store_free(MetricsStore *store) {
     pthread_mutex_destroy(&store->lock);
 }
 
+bool field_is_fresh(const ControllerData *data, ControllerField field,
+                    uint64_t nowMs) {
+
+    const FieldStamp *stamp = &data->fields[field];
+
+    return data->comm_ok && stamp->valid && nowMs >= stamp->monotonicMs &&
+           nowMs - stamp->monotonicMs < CONTROLLER_MAX_AGE_MS;
+}
+
+static double conversion_efficiency(const ControllerData *data) {
+
+    const FieldStamp *voltage = &data->fields[FIELD_VOLTAGE];
+    const FieldStamp *current = &data->fields[FIELD_CURRENT];
+    const FieldStamp *power = &data->fields[FIELD_PV_POWER];
+    double outputWatts = 0.0;
+
+    if (!voltage->valid || !current->valid || !power->valid ||
+        voltage->frame != current->frame || voltage->frame != power->frame ||
+        data->pv_power_w <= 0 || data->batt_voltage_v <= 0 ||
+        data->batt_current_a < 0) {
+        return NAN;
+    }
+
+    outputWatts = data->batt_voltage_v * data->batt_current_a;
+    return 100.0 * outputWatts / data->pv_power_w;
+}
+
 void metrics_store_update(MetricsStore *store, const ControllerData *data) {
-    if (!store || !data) return;
+
+    MetricsSnapshot *snap = NULL;
+
+    if (!store || !data) {
+        return;
+    }
+
+    if (!data->comm_ok) {
+        metrics_store_set_error(store, -1, "Invalid controller sample");
+        return;
+    }
 
     pthread_mutex_lock(&store->lock);
 
-    memcpy(&store->snapshot.data, data, sizeof(ControllerData));
-
-    store->snapshot.total_samples++;
-
-    if (data->comm_ok) {
-        store->snapshot.last_successful_read_ms = time_now_ms();
-        store->snapshot.consecutive_errors = 0;
-        store->snapshot.comm_healthy = true;
-    } else {
-        store->snapshot.consecutive_errors++;
-        store->snapshot.failed_samples++;
-        if (store->snapshot.consecutive_errors > 5) {
-            store->snapshot.comm_healthy = false;
-        }
-    }
-
-    if (data->pv_power_w > 0 && data->batt_voltage_v > 0 && data->batt_current_a > 0) {
-        double batt_power = data->batt_voltage_v * data->batt_current_a;
-        store->snapshot.efficiency_pct = (batt_power / data->pv_power_w) * 100.0;
-        if (store->snapshot.efficiency_pct > 100.0) {
-            store->snapshot.efficiency_pct = 100.0;
-        }
-    } else {
-        store->snapshot.efficiency_pct = 0.0;
-    }
+    snap = &store->snapshot;
+    snap->data = *data;
+    snap->total_samples++;
+    snap->lastAttemptMs = time_now_ms();
+    snap->last_successful_read_ms = data->lastFrameMs;
+    snap->consecutive_errors = 0;
+    snap->comm_healthy = true;
+    snap->efficiency_pct = conversion_efficiency(data);
 
     pthread_mutex_unlock(&store->lock);
 }
 
-void metrics_store_set_error(MetricsStore *store, int err_code, const char *msg) {
-    if (!store) return;
+void metrics_store_set_error(MetricsStore *store, int errCode,
+                             const char *msg) {
+
+    MetricsSnapshot *snap = NULL;
+
+    if (!store) {
+        return;
+    }
 
     pthread_mutex_lock(&store->lock);
 
-    store->snapshot.data.comm_ok = false;
-    store->snapshot.data.comm_errors++;
-    store->snapshot.consecutive_errors++;
-    store->snapshot.failed_samples++;
-    store->snapshot.data.timestamp_ms = time_now_ms();
-    store->snapshot.total_samples++;
+    snap = &store->snapshot;
+    snap->lastAttemptMs = time_now_ms();
+    snap->data.comm_ok = false;
+    snap->data.comm_errors++;
+    snap->consecutive_errors++;
+    snap->failed_samples++;
+    snap->total_samples++;
+    snap->efficiency_pct = NAN;
 
-    if (store->snapshot.consecutive_errors > 5) {
-        store->snapshot.comm_healthy = false;
+    if (snap->consecutive_errors > 5) {
+        snap->comm_healthy = false;
     }
 
-    usys_log_warn("metrics_store: error %d: %s", err_code, msg ? msg : "unknown");
-
     pthread_mutex_unlock(&store->lock);
+
+    usys_log_warn("metrics_store: error %d: %s", errCode,
+                  msg ? msg : "unknown");
 }
 
 void metrics_store_get(MetricsStore *store, MetricsSnapshot *out) {

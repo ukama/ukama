@@ -49,6 +49,7 @@ const char *charge_state_str(ChargeState state) {
     case CHARGE_STATE_FLOAT:        return "float";
     case CHARGE_STATE_STORAGE:      return "storage";
     case CHARGE_STATE_EQUALIZE:     return "equalize";
+    case CHARGE_STATE_EXTERNAL:     return "external_control";
     case CHARGE_STATE_UNKNOWN:      return "unknown";
     default:                        return "unknown";
     }

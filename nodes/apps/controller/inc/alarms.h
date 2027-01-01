@@ -23,13 +23,14 @@ typedef struct {
     int             fault_count;
 
     int             debounce_samples;
+    uint32_t        lastFrame;
 } AlarmChecker;
 
 int alarms_init(AlarmChecker *checker, const Config *config, MetricsStore *store);
 
 void alarms_check(AlarmChecker *checker, const ControllerData *data);
 
-void alarms_check_comm_failure(AlarmChecker *checker, bool comm_ok);
+void alarms_check_comm_failure(AlarmChecker *checker, bool commOk);
 
 int alarms_send_notification(const Config *config, AlarmType type,
                              Severity severity, const char *message);

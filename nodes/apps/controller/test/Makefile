@@ -26,7 +26,9 @@ TEST_DIR  := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 ROOT_DIR  := $(abspath $(TEST_DIR)/..)
 UKAMA_DIR := $(abspath $(ROOT_DIR)/../..)
 
+ifneq ($(MAKECMDGOALS),check-vedirect)
 include $(UKAMA_DIR)/ukamaOS/config.mk
+endif
 
 CC     ?= cc
 PYTHON ?= python3
@@ -148,8 +150,13 @@ $(VENDOR_PKG):
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-check:
+.PHONY: check-vedirect
+check-vedirect:
+	@bash "$(TEST_DIR)regression/run.sh"
+
+check: check-vedirect
 	$(PYTHON) -m py_compile $(TEST_DIR)vedirect_sim.py
+	$(PYTHON) -m py_compile $(TEST_DIR)vedirect_emulator.py
 	bash -n $(TEST_DIR)test_api.sh
 
 sim-scenario:
