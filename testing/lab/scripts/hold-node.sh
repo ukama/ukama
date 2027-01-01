@@ -20,6 +20,14 @@ STATE_NAME="$(printf "%s" "$NODE_KEY" | tr -c 'A-Za-z0-9_.-' '-')"
 STATE_FILE="$RUN_DIR/runtime-nodes/$STATE_NAME.env"
 HOLD_DIR="$RUN_DIR/failure-controls/$TARGET"
 HOLD_FILE="$HOLD_DIR/$STATE_NAME.env"
+REBOOT_WAIT="${ULAB_HOLD_REBOOT_WAIT_SEC:-60}"
+
+case "$REBOOT_WAIT" in
+    ''|*[!0-9]*)
+        echo "hold-node: ULAB_HOLD_REBOOT_WAIT_SEC must be whole seconds" >&2
+        exit 2
+        ;;
+esac
 
 if [ ! -f "$STATE_FILE" ]; then
     echo "hold-node: state not found $STATE_FILE" >&2
@@ -40,6 +48,28 @@ if [ -f "$HOLD_FILE" ]; then
     echo "hold-node: already held node=$NODE_KEY target=$TARGET"
     exit 0
 fi
+
+container_running() {
+    [ "$(podman inspect --format '{{.State.Running}}' \
+        "$CONTAINER_NAME" 2>/dev/null || true)" = "true" ]
+}
+
+case "$TARGET" in
+    node_restart|site_restart)
+        # A node stopped before it reboots fails the restart with a mesh 404.
+        WAITED=0
+        while container_running; do
+            if [ "$WAITED" -ge "$REBOOT_WAIT" ]; then
+                echo "hold-node: node=$NODE_KEY still running after" \
+                    "${REBOOT_WAIT}s; the restart never reached it" >&2
+                exit 1
+            fi
+            sleep 1
+            WAITED=$((WAITED + 1))
+        done
+        echo "hold-node: node=$NODE_KEY went down for reboot after ${WAITED}s"
+        ;;
+esac
 
 if podman inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     "$HOST_CONTROL" stop "$CONTAINER_NAME"

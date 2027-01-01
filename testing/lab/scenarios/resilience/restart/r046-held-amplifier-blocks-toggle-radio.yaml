@@ -22,6 +22,20 @@ runtime:
   start: [nodes]
   wait: [nodes_ready]
 phases:
+  - name: wait_for_assigned_site
+    checks:
+      - type: node_status_equals
+        nodes: all
+        connectivity: Online
+        state: Operational
+        timeout_seconds: 300
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: false
+        rf_available: true
+        timeout_seconds: 300
+        immediate: true
   - name: hold_restart
     events:
       - type: failure_control
@@ -37,6 +51,14 @@ phases:
       - type: node_operation_status_equals
         nodes: amplifier-site-001-001
         busy: true
+        timeout_seconds: 60
+        poll_seconds: 2
+        immediate: true
+      - type: site_operation_status_equals
+        sites: all
+        busy: true
+        rf_available: false
+        rf_reason: in progress
         timeout_seconds: 60
         poll_seconds: 2
         immediate: true
