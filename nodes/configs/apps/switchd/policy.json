@@ -21,14 +21,20 @@
       "role": "tower",
       "node_id": "emu-tnode",
       "class": "critical",
-      "policy": "protected"
+      "policy": "protected",
+      "desired": {
+        "poe": "on"
+      }
     },
     {
       "port": 4,
       "role": "amplifier",
       "node_id": "emu-anode",
       "class": "critical",
-      "policy": "protected"
+      "policy": "protected",
+      "desired": {
+        "poe": "on"
+      }
     },
     {
       "port": 5,
@@ -66,5 +72,8 @@
       "class": "spare",
       "policy": "disabled"
     }
-  ]
+  ],
+  "startup": {
+    "enabled": false
+  }
 }
