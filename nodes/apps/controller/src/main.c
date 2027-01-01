@@ -6,6 +6,7 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <curl/curl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 #include "controllerd.h"
 #include "config.h"
 #include "driver.h"
+#include "firmware.h"
 #include "metrics_store.h"
 #include "sample_loop.h"
 #include "web_service.h"
@@ -60,6 +62,7 @@ int main(int argc, char **argv) {
 
     Config config = {0};
     SampleLoop sampler = {0};
+    Firmware firmware = {0};
     MetricsStore store = {0};
     struct _u_instance inst = {0};
     EpCtx ctx = {0};
@@ -124,24 +127,33 @@ int main(int argc, char **argv) {
 
     ctx.config = &config;
     ctx.store = &store;
-    if (web_service_start(&config, &inst, &ctx) != 0) {
-        usys_log_error("Failed to start web service");
+    ctx.firmware = &firmware;
+
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+        usys_log_error("Failed to initialize HTTP client");
         metrics_store_free(&store);
         config_free(&config);
         return 1;
     }
 
     notifications_start(&config);
-    if (sample_loop_start(&sampler, &config, driver, &store) == 0) {
-        result = sigwait(&signals, &signum);
-        usys_log_info("stopping %s, signal %d", SERVICE_NAME, signum);
-        sample_loop_stop(&sampler);
-    } else {
-        usys_log_error("Failed to start sample loop");
+    if (firmware_start(&firmware, &sampler, &config, driver, &store) != 0) {
+        usys_log_error("Failed to start controller workers");
+        goto cleanup;
     }
 
-    web_service_stop(&inst);
+    if (web_service_start(&config, &inst, &ctx) == 0) {
+        result = sigwait(&signals, &signum);
+        usys_log_info("stopping %s, signal %d", SERVICE_NAME, signum);
+        web_service_stop(&inst);
+    } else {
+        usys_log_error("Failed to start web service");
+    }
+    firmware_stop(&firmware);
+
+cleanup:
     notifications_stop();
+    curl_global_cleanup();
     metrics_store_free(&store);
     config_free(&config);
     return result;

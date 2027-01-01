@@ -58,6 +58,9 @@ typedef struct {
     char        firmware[32];       /* Firmware version string */
     char        serial[CONTROLLER_SERIAL_SIZE];         /* Serial number */
     char        product_id[CONTROLLER_PID_SIZE];     /* Product ID (hex string) */
+    FieldStamp  pidStamp;
+    FieldStamp  serialStamp;
+    FieldStamp  firmwareStamp;
     double      temperature_c;      /* VE.Direct T, NAN if unavailable */
     uint32_t    error_code;         /* Error/fault code */
 

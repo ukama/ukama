@@ -38,6 +38,7 @@ typedef enum {
     ALARM_COMMUNICATION_LOST,
     ALARM_PV_OVERVOLTAGE,
     ALARM_OVERCURRENT,
+    ALARM_FIRMWARE_REVIEW,
     ALARM_MAX
 } AlarmType;
 
@@ -57,7 +58,8 @@ typedef enum {
     LINK_VERIFYING,
     LINK_ONLINE,
     LINK_STALE,
-    LINK_IDENTITY_MISMATCH
+    LINK_IDENTITY_MISMATCH,
+    LINK_MAINTENANCE
 } LinkState;
 
 /*
@@ -82,6 +84,7 @@ typedef struct {
     bool            comm_healthy;
 
     LinkState       linkState;
+    uint64_t        connectionId;
     uint64_t        lastGoodMonoMs;
     uint64_t        reconnects;
     char            device[128];
@@ -112,6 +115,8 @@ void metrics_store_free(MetricsStore *store);
 /* Update with new controller data */
 void metrics_store_update(MetricsStore *store, const ControllerData *data);
 
+bool firmware_identity_fresh(const MetricsSnapshot *snap);
+void metrics_store_maintenance(MetricsStore *store);
 void metrics_store_opened(MetricsStore *store, const char *device);
 void metrics_store_set_error(MetricsStore *store, LinkState state,
                              const char *message);

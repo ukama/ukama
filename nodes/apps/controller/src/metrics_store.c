@@ -56,6 +56,62 @@ bool field_is_fresh(const ControllerData *data, ControllerField field,
            nowMs - stamp->monotonicMs < CONTROLLER_MAX_AGE_MS;
 }
 
+static bool fresh_stamp(const FieldStamp *stamp, uint64_t nowMs) {
+
+    return stamp->valid && nowMs >= stamp->monotonicMs &&
+           nowMs - stamp->monotonicMs < CONTROLLER_MAX_AGE_MS;
+}
+
+bool firmware_identity_fresh(const MetricsSnapshot *snap) {
+
+    uint64_t nowMs = time_monotonic_ms();
+    const ControllerData *data = NULL;
+    int i = 0;
+
+    if (!snap || !snap->connectionId || snap->linkState != LINK_ONLINE) {
+        return false;
+    }
+
+    data = &snap->data;
+    if (!data->comm_ok || !data->product_id[0] || !data->serial[0] ||
+        !data->firmware[0] || !fresh_stamp(&data->pidStamp, nowMs) ||
+        !fresh_stamp(&data->serialStamp, nowMs) ||
+        !fresh_stamp(&data->firmwareStamp, nowMs)) {
+        return false;
+    }
+
+    for (i = 0; i < FIELD_COUNT; i++) {
+        if (i != FIELD_YIELD_TOTAL && i != FIELD_YIELD_TODAY &&
+            field_is_fresh(data, i, nowMs)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Keep the last strings for DEV-05 diagnostics, never as live evidence. */
+static void invalidate_session(MetricsSnapshot *snap) {
+
+    snap->data.comm_ok = false;
+    snap->comm_healthy = false;
+    snap->data.pidStamp.valid = false;
+    snap->data.serialStamp.valid = false;
+    snap->data.firmwareStamp.valid = false;
+    snap->efficiency_pct = NAN;
+}
+
+void metrics_store_maintenance(MetricsStore *store) {
+
+    MetricsSnapshot *snap = &store->snapshot;
+
+    pthread_mutex_lock(&store->lock);
+    invalidate_session(snap);
+    snap->linkState = LINK_MAINTENANCE;
+    snap->device[0] = '\0';
+    snap->lastError[0] = '\0';
+    pthread_mutex_unlock(&store->lock);
+}
+
 static double conversion_efficiency(const ControllerData *data) {
 
     const FieldStamp *voltage = &data->fields[FIELD_VOLTAGE];
@@ -118,6 +174,8 @@ void metrics_store_opened(MetricsStore *store, const char *device) {
     MetricsSnapshot *snap = &store->snapshot;
 
     pthread_mutex_lock(&store->lock);
+    invalidate_session(snap);
+    snap->connectionId++;
     snap->linkState = LINK_VERIFYING;
     snap->lastError[0] = '\0';
     snprintf(snap->device, sizeof(snap->device), "%s", device);
@@ -142,13 +200,15 @@ void metrics_store_set_error(MetricsStore *store, LinkState state,
     snprintf(snap->lastError, sizeof(snap->lastError), "%s",
              message ? message : "Unknown error");
     snap->lastAttemptMs = time_now_ms();
-    snap->data.comm_ok = false;
-    snap->comm_healthy = false;
+    if (snap->data.comm_ok) {
+        /* A fixed UART can lose its peer without the fd disappearing. */
+        snap->connectionId++;
+    }
+    invalidate_session(snap);
     snap->data.comm_errors++;
     snap->consecutive_errors++;
     snap->failed_samples++;
     snap->total_samples++;
-    snap->efficiency_pct = NAN;
     pthread_mutex_unlock(&store->lock);
 }
 
@@ -255,6 +315,7 @@ const char *alarm_type_str(AlarmType type) {
     case ALARM_CONTROLLER_FAULT:    return "controller_fault";
     case ALARM_COMMUNICATION_LOST:  return "communication_lost";
     case ALARM_PV_OVERVOLTAGE:      return "pv_overvoltage";
+    case ALARM_FIRMWARE_REVIEW:    return "firmware_review";
     case ALARM_OVERCURRENT:         return "overcurrent";
     default:                        return "unknown";
     }

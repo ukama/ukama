@@ -6,7 +6,9 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <arpa/inet.h>
 #include <string.h>
+#include <strings.h>
 
 #include <ulfius.h>
 #include <jansson.h>
@@ -18,6 +20,8 @@
 #include "usys_log.h"
 
 #include "version.h"
+
+#define FW_REQUEST_LIMIT 128
 
 static void setup_unsupported_methods(UInst *instance, const char *allowed,
                                       const char *prefix, const char *resource) {
@@ -252,6 +256,121 @@ int web_service_cb_not_allowed(const URequest *request, UResponse *response,
     return U_CALLBACK_CONTINUE;
 }
 
+/* Use the socket peer, never a forwarded client address. */
+static bool local_peer(const struct sockaddr *peer) {
+
+    const struct sockaddr_in *v4 = (const struct sockaddr_in *)peer;
+    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)peer;
+
+    if (!peer) {
+        return false;
+    }
+    if (peer->sa_family == AF_INET) {
+        return (ntohl(v4->sin_addr.s_addr) >> 24) == 127;
+    }
+    if (peer->sa_family != AF_INET6) {
+        return false;
+    }
+
+    return IN6_IS_ADDR_LOOPBACK(&v6->sin6_addr) ||
+           (IN6_IS_ADDR_V4MAPPED(&v6->sin6_addr) && v6->sin6_addr.s6_addr[12] == 127);
+}
+
+static bool has_query(const URequest *request) {
+
+    return (request->map_url && u_map_count(request->map_url) != 0) ||
+           (request->http_url && strchr(request->http_url, '?'));
+}
+
+static int get_firmware(const URequest *request, UResponse *response, void *userData) {
+
+    EpCtx *ctx = userData;
+
+    if (!ctx || !ctx->firmware) {
+        return respond_json(response, HttpStatus_ServiceUnavailable,
+                            json_pack("{s:s}", "reason", "unavailable"));
+    }
+    if (has_query(request) || request->binary_body_length) {
+        return respond_json(response, HttpStatus_BadRequest,
+                            json_pack("{s:s}", "reason", "invalid_request"));
+    }
+
+    return respond_json(response, HttpStatus_OK, firmware_status(ctx->firmware));
+}
+
+static bool firmware_body(const URequest *request, FirmwareAction action,
+                          json_int_t *id) {
+
+    const char *type = u_map_get_case(request->map_header, "Content-Type");
+    json_t *body = NULL;
+    bool valid = false;
+
+    if (has_query(request) || !request->binary_body ||
+        !request->binary_body_length || request->binary_body_length > FW_REQUEST_LIMIT) {
+        return false;
+    }
+    if (!type || (strcasecmp(type, "application/json") &&
+                  strcasecmp(type, "application/json; charset=utf-8") &&
+                  strcasecmp(type, "application/json;charset=utf-8"))) {
+        return false;
+    }
+
+    body = json_loadb(request->binary_body, request->binary_body_length,
+                      JSON_REJECT_DUPLICATES, NULL);
+    if (action == FW_PROBE) {
+        valid = json_is_object(body) && json_object_size(body) == 0;
+    } else {
+        valid = json_unpack(body, "{s:I!}", "job_id", id) == 0 && *id > 0;
+    }
+    json_decref(body);
+    return valid;
+}
+
+static int post_firmware(const URequest *request, UResponse *response,
+                         EpCtx *ctx, FirmwareAction action) {
+
+    const char *auth = NULL;
+    const char *reason = "unavailable";
+    int status = HttpStatus_ServiceUnavailable;
+    json_int_t id = 0;
+
+    if (request->map_header && local_peer(request->client_address)) {
+        auth = u_map_get_case(request->map_header, "Authorization");
+    }
+
+    if (!ctx || !ctx->firmware) {
+        status = HttpStatus_ServiceUnavailable;
+    } else if (!auth || !firmware_authenticated(ctx->firmware->dir, auth)) {
+        status = HttpStatus_Forbidden;
+        reason = "local_auth_required";
+    } else if (!firmware_body(request, action, &id)) {
+        status = HttpStatus_BadRequest;
+        reason = "invalid_request";
+    } else {
+        status = firmware_request(ctx->firmware, action, id, &reason);
+    }
+
+    return respond_json(response, status, json_pack("{s:s}", "reason", reason));
+}
+
+static int prepare_firmware(const URequest *request, UResponse *response,
+                            void *userData) {
+
+    return post_firmware(request, response, userData, FW_PREPARE);
+}
+
+static int apply_firmware(const URequest *request, UResponse *response,
+                          void *userData) {
+
+    return post_firmware(request, response, userData, FW_APPLY);
+}
+
+static int probe_firmware(const URequest *request, UResponse *response,
+                          void *userData) {
+
+    return post_firmware(request, response, userData, FW_PROBE);
+}
+
 static void register_endpoints(UInst *inst, EpCtx *ctx) {
     ulfius_add_endpoint_by_val(inst, "GET", URL_PREFIX, API_RES_EP("ping"), 0,
                                &web_service_cb_get_ping, ctx);
@@ -273,6 +392,26 @@ static void register_endpoints(UInst *inst, EpCtx *ctx) {
                                &web_service_cb_get_alarms, ctx);
     setup_unsupported_methods(inst, "GET", URL_PREFIX, API_RES_EP("alarms"));
 
+    ulfius_add_endpoint_by_val(inst, "GET", URL_PREFIX, API_RES_EP("firmware"), 0,
+                               &get_firmware, ctx);
+    setup_unsupported_methods(inst, "GET", URL_PREFIX, API_RES_EP("firmware"));
+
+    ulfius_add_endpoint_by_val(inst, "GET", URL_PREFIX, API_RES_EP("firmware/status"), 0,
+                               &get_firmware, ctx);
+    setup_unsupported_methods(inst, "GET", URL_PREFIX, API_RES_EP("firmware/status"));
+
+    ulfius_add_endpoint_by_val(inst, "POST", URL_PREFIX, API_RES_EP("firmware/prepare"), 0,
+                               &prepare_firmware, ctx);
+    setup_unsupported_methods(inst, "POST", URL_PREFIX, API_RES_EP("firmware/prepare"));
+
+    ulfius_add_endpoint_by_val(inst, "POST", URL_PREFIX, API_RES_EP("firmware/apply"), 0,
+                               &apply_firmware, ctx);
+    setup_unsupported_methods(inst, "POST", URL_PREFIX, API_RES_EP("firmware/apply"));
+
+    ulfius_add_endpoint_by_val(inst, "POST", URL_PREFIX, API_RES_EP("firmware/probe"), 0,
+                               &probe_firmware, ctx);
+    setup_unsupported_methods(inst, "POST", URL_PREFIX, API_RES_EP("firmware/probe"));
+
     ulfius_add_endpoint_by_val(inst, "PUT", URL_PREFIX, API_RES_EP("absorption"), 0,
                                &web_service_cb_put_absorption, ctx);
     setup_unsupported_methods(inst, "PUT", URL_PREFIX, API_RES_EP("absorption"));
@@ -290,9 +429,21 @@ static void register_endpoints(UInst *inst, EpCtx *ctx) {
 
 int web_service_start(const Config *config, UInst *inst, EpCtx *ctx) {
 
+    struct sockaddr_in *address = NULL;
+#if CONTROLLER_VENDOR_TEST == 1
+    static struct sockaddr_in loopback = {0};
+#endif
+
     if (!config || !inst || !ctx) return -1;
 
-    if (ulfius_init_instance(inst, config->listenPort, NULL, NULL) != U_OK) {
+#if CONTROLLER_VENDOR_TEST == 1
+    loopback.sin_family = AF_INET;
+    loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    loopback.sin_port = htons(config->listenPort);
+    address = &loopback;
+#endif
+
+    if (ulfius_init_instance(inst, config->listenPort, address, NULL) != U_OK) {
         usys_log_error("web_service: failed to init ulfius instance");
         return -1;
     }

@@ -54,6 +54,11 @@ sources+=(src/metrics_store.c test/vedirect_peer.c)
     test/regression/fields.c -lm -lutil -o "$workDir/fields"
 "$workDir/fields"
 
-"${CC:-cc}" "${flags[@]}" "${sources[@]}" src/alarms.c src/sample_loop.c \
+"${CC:-cc}" "${flags[@]}" "${sources[@]}" src/alarms.c src/sample_loop.c src/firmware_serial.c \
     test/regression/reconnect.c -lm -lutil -o "$workDir/reconnect"
 "$workDir/reconnect" "$workDir/serial"
+
+"${CC:-cc}" "${flags[@]}" "${sources[@]}" src/alarms.c src/sample_loop.c \
+    src/firmware_serial.c test/regression/fw_identity.c -lm -lutil \
+    -o "$workDir/fw_identity"
+"$workDir/fw_identity" "$workDir/fw-serial"

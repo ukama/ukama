@@ -131,14 +131,19 @@ static bool parse_switch(const char *text, bool *state) {
     return true;
 }
 
-static void copy_identity(char *dest, size_t size, const char *value) {
+static void copy_identity(char *dest, size_t size, const char *value,
+                          FieldStamp *stamp, const ControllerData *data) {
 
     size_t length = value ? strlen(value) : 0;
 
     if (!value) {
         return;
     }
-    if (length && length < size && strcmp(value, "---") != 0) {
+    stamp->valid = length && length < size && strcmp(value, "---") != 0;
+    stamp->frame = data->frame;
+    stamp->monotonicMs = data->frameMonoMs;
+    stamp->observedMs = data->lastFrameMs;
+    if (stamp->valid) {
         memcpy(dest, value, length + 1);
     } else {
         dest[0] = '\0';
@@ -154,6 +159,7 @@ static void update_identity(const VictronCtx *ctx, ControllerData *data) {
     if ((serial || pid) && (!data->serial[0] || !data->product_id[0])) {
         memset(data->fields, 0, sizeof(data->fields));
         data->firmware[0] = '\0';
+        data->firmwareStamp.valid = false;
     }
 
     if (pid && (strlen(pid) != 6 || strncasecmp(pid, "0x", 2) ||
@@ -164,10 +170,12 @@ static void update_identity(const VictronCtx *ctx, ControllerData *data) {
         serial = "";
     }
 
-    copy_identity(data->serial, sizeof(data->serial), serial);
-    copy_identity(data->product_id, sizeof(data->product_id), pid);
+    copy_identity(data->serial, sizeof(data->serial), serial,
+                  &data->serialStamp, data);
+    copy_identity(data->product_id, sizeof(data->product_id), pid,
+                  &data->pidStamp, data);
     copy_identity(data->firmware, sizeof(data->firmware),
-                  find_field(ctx, VE_LABEL_FIRMWARE));
+                  find_field(ctx, VE_LABEL_FIRMWARE), &data->firmwareStamp, data);
 }
 
 static bool decode_field(ControllerData *data, ControllerField field,

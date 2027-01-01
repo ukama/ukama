@@ -27,7 +27,7 @@ ROOT_DIR  := $(abspath $(TEST_DIR)/..)
 UKAMA_DIR := $(abspath $(ROOT_DIR)/../..)
 
 # Host checks and HTTP probes do not require a cross-build environment.
-HOST_TESTS := check check-vedirect api-test api-test-sim
+HOST_TESTS := check check-vedirect check-firmware api-test api-test-sim
 ifneq ($(filter-out $(HOST_TESTS),$(or $(MAKECMDGOALS),all)),)
 include $(UKAMA_DIR)/ukamaOS/config.mk
 endif
@@ -150,9 +150,13 @@ $(VENDOR_PKG):
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-.PHONY: check-vedirect
+.PHONY: check-vedirect check-firmware
 check-vedirect:
 	@bash "$(TEST_DIR)regression/run.sh"
+
+check-firmware: check-vedirect
+	@bash "$(TEST_DIR)regression/fw_vendor.sh"
+	@bash "$(TEST_DIR)regression/firmware.sh"
 
 check: check-vedirect
 	$(PYTHON) -m py_compile $(TEST_DIR)vedirect_sim.py
@@ -160,6 +164,9 @@ check: check-vedirect
 	bash -n "$(TEST_DIR)test_readonly.sh"
 	bash -n "$(TEST_DIR)test_api.sh"
 	bash -n "$(TEST_DIR)bench/controller-bench.sh"
+	bash -n "$(TEST_DIR)bench/firmware-check.sh"
+	bash -n "$(TEST_DIR)bench/vedirect-probe.sh"
+	bash -n "$(ROOT_DIR)/firmware/build-package.sh"
 
 sim-scenario:
 	cd $(TEST_DIR) && \

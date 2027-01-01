@@ -70,6 +70,8 @@ static const char *link_state(const MetricsSnapshot *snap, uint64_t nowMs) {
     switch (snap->linkState) {
     case LINK_ONLINE:
         return link_healthy(snap, nowMs) ? "online" : "stale";
+    case LINK_MAINTENANCE:
+        return "maintenance";
     case LINK_STALE:
         return "stale";
     case LINK_VERIFYING:
