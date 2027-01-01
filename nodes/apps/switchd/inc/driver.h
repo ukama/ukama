@@ -18,6 +18,11 @@ typedef struct {
     int (*refresh_info)(SwitchdContext *ctx,
                         SwitchInfo *info,
                         SwitchCapabilities *caps);
+    /*
+     * A successful read can be partial. Check quality.valid per field.
+     * Rows are compact and keyed by id, never by position. updatedAt
+     * records collection time, not freshness of every measurement.
+     */
     int (*refresh_ports)(SwitchdContext *ctx,
                          SwitchPortState *ports,
                          uint32_t *count);

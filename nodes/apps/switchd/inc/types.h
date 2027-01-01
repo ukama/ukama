@@ -115,6 +115,7 @@ typedef struct {
 typedef struct {
     char vendor[SWITCHD_NAME_LEN];
     char model[SWITCHD_NAME_LEN];
+    char expectedModel[SWITCHD_NAME_LEN];
     char serial[SWITCHD_NAME_LEN];
     char hardwareVersion[SWITCHD_NAME_LEN];
     char softwareVersion[SWITCHD_NAME_LEN];
@@ -125,7 +126,49 @@ typedef struct {
     time_t updatedAt;
 } SwitchInfo;
 
+/* Masks are per refresh. Bits in none of the masks are unknown. */
 typedef struct {
+    uint32_t valid;
+    uint32_t invalid;
+    uint32_t unsupported;
+} SwitchReadQuality;
+
+typedef enum {
+    SWITCH_KPI_POE_TOTAL      = 1U << 0,
+    SWITCH_KPI_POE_BUDGET     = 1U << 1,
+    SWITCH_KPI_SYSTEM_TEMP    = 1U << 2,
+    SWITCH_KPI_AMBIENT_TEMP   = 1U << 3,
+    SWITCH_KPI_SYSTEM_POWER   = 1U << 4,
+    SWITCH_KPI_INPUT_VOLTAGE  = 1U << 5,
+    SWITCH_KPI_SYSTEM_CURRENT = 1U << 6,
+    SWITCH_KPI_LINK_ALARM     = 1U << 7,
+    SWITCH_KPI_POE_ALARM      = 1U << 8
+} SwitchKpiField;
+
+typedef enum {
+    SWITCH_PORT_NAME         = 1U << 0,
+    SWITCH_PORT_ADMIN        = 1U << 1,
+    SWITCH_PORT_LINK         = 1U << 2,
+    SWITCH_PORT_SPEED        = 1U << 3,
+    SWITCH_PORT_RX_BYTES     = 1U << 4,
+    SWITCH_PORT_TX_BYTES     = 1U << 5,
+    SWITCH_PORT_RX_PACKETS   = 1U << 6,
+    SWITCH_PORT_TX_PACKETS   = 1U << 7,
+    SWITCH_PORT_RX_DROPS     = 1U << 8,
+    SWITCH_PORT_TX_DROPS     = 1U << 9,
+    SWITCH_PORT_RX_ERRORS    = 1U << 10,
+    SWITCH_PORT_TX_ERRORS    = 1U << 11,
+    SWITCH_PORT_POE_SUPPORT  = 1U << 12,
+    SWITCH_PORT_POE_ADMIN    = 1U << 13,
+    SWITCH_PORT_POE_OPER     = 1U << 14,
+    SWITCH_PORT_POE_CLASS    = 1U << 15,
+    SWITCH_PORT_POWER        = 1U << 16,
+    SWITCH_PORT_VOLTAGE      = 1U << 17,
+    SWITCH_PORT_CURRENT      = 1U << 18
+} SwitchPortField;
+
+typedef struct {
+    SwitchReadQuality quality;
     double poeTotalPowerWatts;
     double poeMaxPowerWatts;
     double systemTemperatureC;
@@ -149,6 +192,12 @@ typedef struct {
     bool poeEnabled;
     bool poeOperational;
     int poeClass;
+    SwitchReadQuality quality;
+    /* Unscaled port samples are for hardware qualification only. */
+    uint32_t rawValid;
+    uint32_t rawPower;
+    uint32_t rawVoltage;
+    uint32_t rawCurrent;
     double powerWatts;
     double voltage;
     double currentAmps;
