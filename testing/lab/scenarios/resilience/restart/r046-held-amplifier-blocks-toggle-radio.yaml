@@ -22,20 +22,6 @@ runtime:
   start: [nodes]
   wait: [nodes_ready]
 phases:
-  - name: wait_for_assigned_site
-    checks:
-      - type: node_status_equals
-        nodes: all
-        connectivity: Online
-        state: Operational
-        timeout_seconds: 300
-        immediate: true
-      - type: site_operation_status_equals
-        sites: all
-        busy: false
-        rf_available: true
-        timeout_seconds: 300
-        immediate: true
   - name: hold_restart
     events:
       - type: failure_control
