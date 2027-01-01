@@ -52,6 +52,14 @@ typedef struct {
     bool        active;
 } AlarmRecord;
 
+typedef enum {
+    LINK_OFFLINE,
+    LINK_VERIFYING,
+    LINK_ONLINE,
+    LINK_STALE,
+    LINK_IDENTITY_MISMATCH
+} LinkState;
+
 /*
  * Metrics snapshot - thread-safe copy of current state
  */
@@ -72,6 +80,12 @@ typedef struct {
     uint64_t        lastAttemptMs;
     uint32_t        consecutive_errors;
     bool            comm_healthy;
+
+    LinkState       linkState;
+    uint64_t        lastGoodMonoMs;
+    uint64_t        reconnects;
+    char            device[128];
+    char            lastError[96];
 
     /* Statistics */
     uint64_t        total_samples;
@@ -98,8 +112,9 @@ void metrics_store_free(MetricsStore *store);
 /* Update with new controller data */
 void metrics_store_update(MetricsStore *store, const ControllerData *data);
 
-/* Update with error (failed read) */
-void metrics_store_set_error(MetricsStore *store, int errCode, const char *msg);
+void metrics_store_opened(MetricsStore *store, const char *device);
+void metrics_store_set_error(MetricsStore *store, LinkState state,
+                             const char *message);
 
 /* Get thread-safe copy of current state */
 void metrics_store_get(MetricsStore *store, MetricsSnapshot *out);
@@ -108,9 +123,9 @@ bool field_is_fresh(const ControllerData *data, ControllerField field,
                     uint64_t nowMs);
 
 /* Alarm management */
-void metrics_store_set_alarm(MetricsStore *store, AlarmType type,
+bool metrics_store_set_alarm(MetricsStore *store, AlarmType type,
                              Severity severity, const char *msg);
-void metrics_store_clear_alarm(MetricsStore *store, AlarmType type);
+bool metrics_store_clear_alarm(MetricsStore *store, AlarmType type);
 int  metrics_store_get_alarm_history(MetricsStore *store, AlarmRecord *out,
                                      int max_records);
 

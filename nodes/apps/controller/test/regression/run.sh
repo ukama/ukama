@@ -40,7 +40,7 @@ if [[ "${SANITIZE:-0}" == 1 ]]; then
 fi
 
 sources=(src/vedirect_text.c src/drv_victron.c src/driver.c)
-sources+=(src/metrics_store.c)
+sources+=(src/metrics_store.c test/vedirect_peer.c)
 
 "${CC:-cc}" "${flags[@]}" src/vedirect_text.c test/regression/stream.c \
     -o "$workDir/stream"
@@ -53,3 +53,7 @@ sources+=(src/metrics_store.c)
 "${CC:-cc}" "${flags[@]}" "${sources[@]}" src/alarms.c \
     test/regression/fields.c -lm -lutil -o "$workDir/fields"
 "$workDir/fields"
+
+"${CC:-cc}" "${flags[@]}" "${sources[@]}" src/alarms.c src/sample_loop.c \
+    test/regression/reconnect.c -lm -lutil -o "$workDir/reconnect"
+"$workDir/reconnect" "$workDir/serial"

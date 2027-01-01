@@ -16,30 +16,18 @@
 #include "driver.h"
 #include "metrics_store.h"
 
-/*
- * Sample loop context
- */
+/* The sampling thread owns the serial device for its entire lifetime. */
 typedef struct {
     pthread_t               thread;
-    volatile bool           running;
-
+    int                     stopFd;
     const Config            *config;
     const ControllerDriver  *driver;
-    void                    *driver_ctx;
+    void                    *driverCtx;
     MetricsStore            *store;
-
-    /* Statistics */
-    uint64_t                samples_taken;
-    uint64_t                samples_failed;
 } SampleLoop;
 
-/* Lifecycle */
-int  sample_loop_start(SampleLoop *loop, const Config *config,
-                       const ControllerDriver *driver, void *driver_ctx,
-                       MetricsStore *store);
+int sample_loop_start(SampleLoop *loop, const Config *config,
+                      const ControllerDriver *driver, MetricsStore *store);
 void sample_loop_stop(SampleLoop *loop);
-
-/* Get sample statistics */
-void sample_loop_get_stats(SampleLoop *loop, uint64_t *taken, uint64_t *failed);
 
 #endif /* SAMPLE_LOOP_H */

@@ -11,7 +11,6 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <pthread.h>
 
 #include "driver.h"
 #include "vedirect_text.h"
@@ -112,7 +111,6 @@ typedef struct {
 
     /* Cached data */
     ControllerData  cached_data;
-    pthread_mutex_t lock;
 
     /* Statistics */
     uint32_t        frames_received;

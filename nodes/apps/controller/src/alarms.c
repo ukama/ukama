@@ -29,6 +29,49 @@ int alarms_init(AlarmChecker *checker, const Config *config,
     return 0;
 }
 
+/* A new serial session starts its own frame and sample sequence.
+ * Keep the communication alarm until the first verified reading. */
+void alarms_reset_samples(AlarmChecker *checker) {
+
+    if (!checker) {
+        return;
+    }
+
+    checker->lastFrame = 0;
+    checker->low_volt_count = 0;
+    checker->high_temp_count = 0;
+    checker->fault_count = 0;
+}
+
+static void update_alarm(AlarmChecker *checker, AlarmType type, int *count,
+                         Severity severity, const char *message) {
+
+    char cleared[128] = {0};
+    bool changed = false;
+
+    if (severity == SEVERITY_OK) {
+        *count = 0;
+        changed = metrics_store_clear_alarm(checker->store, type);
+        if (changed) {
+            snprintf(cleared, sizeof(cleared), "Cleared: %s",
+                     alarm_type_str(type));
+            message = cleared;
+        }
+    } else {
+        if (*count < checker->debounce_samples) {
+            (*count)++;
+        }
+        if (*count == checker->debounce_samples) {
+            changed = metrics_store_set_alarm(checker->store, type,
+                                              severity, message);
+        }
+    }
+
+    if (changed) {
+        alarms_send_notification(checker->config, type, severity, message);
+    }
+}
+
 static bool updated(const ControllerData *data, ControllerField field) {
 
     const FieldStamp *stamp = &data->fields[field];
@@ -54,24 +97,10 @@ static void check_voltage(AlarmChecker *checker, double voltage) {
         severity = SEVERITY_WARN;
         snprintf(msg, sizeof(msg), "Battery voltage low: %.2fV < %.2fV",
                  voltage, cfg->lowVoltageWarn);
-    } else {
-        checker->low_volt_count = 0;
-        metrics_store_clear_alarm(checker->store, ALARM_LOW_BATTERY_VOLTAGE);
-        return;
     }
 
-    if (checker->low_volt_count < checker->debounce_samples) {
-        checker->low_volt_count++;
-    }
-
-    if (checker->low_volt_count == checker->debounce_samples) {
-        metrics_store_set_alarm(checker->store, ALARM_LOW_BATTERY_VOLTAGE,
-                                severity, msg);
-        if (severity == SEVERITY_CRITICAL) {
-            alarms_send_notification(cfg, ALARM_LOW_BATTERY_VOLTAGE,
-                                     severity, msg);
-        }
-    }
+    update_alarm(checker, ALARM_LOW_BATTERY_VOLTAGE, &checker->low_volt_count,
+                 severity, msg);
 }
 
 static void check_temperature(AlarmChecker *checker, double temperature) {
@@ -88,48 +117,25 @@ static void check_temperature(AlarmChecker *checker, double temperature) {
         severity = SEVERITY_WARN;
         snprintf(msg, sizeof(msg), "Temperature high: %.1f°C > %.1f°C",
                  temperature, cfg->highTempWarn);
-    } else {
-        checker->high_temp_count = 0;
-        metrics_store_clear_alarm(checker->store, ALARM_HIGH_TEMPERATURE);
-        return;
     }
 
-    if (checker->high_temp_count < checker->debounce_samples) {
-        checker->high_temp_count++;
-    }
-
-    if (checker->high_temp_count == checker->debounce_samples) {
-        metrics_store_set_alarm(checker->store, ALARM_HIGH_TEMPERATURE,
-                                severity, msg);
-        if (severity == SEVERITY_CRITICAL) {
-            alarms_send_notification(cfg, ALARM_HIGH_TEMPERATURE,
-                                     severity, msg);
-        }
-    }
+    update_alarm(checker, ALARM_HIGH_TEMPERATURE, &checker->high_temp_count,
+                 severity, msg);
 }
 
 static void check_fault(AlarmChecker *checker, uint32_t errorCode) {
 
+    Severity severity = SEVERITY_OK;
     char msg[128] = {0};
 
-    if (!errorCode) {
-        checker->fault_count = 0;
-        metrics_store_clear_alarm(checker->store, ALARM_CONTROLLER_FAULT);
-        return;
-    }
-
-    if (checker->fault_count < checker->debounce_samples) {
-        checker->fault_count++;
-    }
-
-    if (checker->fault_count == checker->debounce_samples) {
+    if (errorCode) {
+        severity = SEVERITY_CRITICAL;
         snprintf(msg, sizeof(msg), "Controller error: %s (code %u)",
                  error_code_str(errorCode), errorCode);
-        metrics_store_set_alarm(checker->store, ALARM_CONTROLLER_FAULT,
-                                SEVERITY_CRITICAL, msg);
-        alarms_send_notification(checker->config, ALARM_CONTROLLER_FAULT,
-                                 SEVERITY_CRITICAL, msg);
     }
+
+    update_alarm(checker, ALARM_CONTROLLER_FAULT, &checker->fault_count,
+                 severity, msg);
 }
 
 void alarms_check(AlarmChecker *checker, const ControllerData *data) {
@@ -162,20 +168,6 @@ void alarms_check_comm_failure(AlarmChecker *checker, bool commOk) {
         return;
     }
 
-    if (commOk) {
-        checker->comm_fail_count = 0;
-        metrics_store_clear_alarm(checker->store, ALARM_COMMUNICATION_LOST);
-        return;
-    }
-
-    if (checker->comm_fail_count < checker->debounce_samples) {
-        checker->comm_fail_count++;
-    }
-
-    if (checker->comm_fail_count == checker->debounce_samples) {
-        metrics_store_set_alarm(checker->store, ALARM_COMMUNICATION_LOST,
-                                SEVERITY_CRITICAL, msg);
-        alarms_send_notification(checker->config, ALARM_COMMUNICATION_LOST,
-                                 SEVERITY_CRITICAL, msg);
-    }
+    update_alarm(checker, ALARM_COMMUNICATION_LOST, &checker->comm_fail_count,
+                 commOk ? SEVERITY_OK : SEVERITY_CRITICAL, msg);
 }

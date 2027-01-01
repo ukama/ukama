@@ -59,17 +59,59 @@ static bool get_json_entry(json_t *json, char *key, json_type type,
     return USYS_TRUE;
 }
 
+static bool link_healthy(const MetricsSnapshot *snap, uint64_t nowMs) {
+
+    return snap->data.comm_ok && nowMs >= snap->lastGoodMonoMs &&
+           nowMs - snap->lastGoodMonoMs < CONTROLLER_MAX_AGE_MS;
+}
+
+static const char *link_state(const MetricsSnapshot *snap, uint64_t nowMs) {
+
+    switch (snap->linkState) {
+    case LINK_ONLINE:
+        return link_healthy(snap, nowMs) ? "online" : "stale";
+    case LINK_STALE:
+        return "stale";
+    case LINK_VERIFYING:
+        return "verifying";
+    case LINK_IDENTITY_MISMATCH:
+        return "identity_mismatch";
+    default:
+        return "offline";
+    }
+}
+
 static json_t *sample_info(const MetricsSnapshot *snap, uint64_t nowMs) {
 
     const ControllerData *data = &snap->data;
-    bool connected = data->comm_ok && nowMs >= data->frameMonoMs &&
-                     nowMs - data->frameMonoMs < CONTROLLER_MAX_AGE_MS;
 
     return json_pack("{s:I,s:I,s:I,s:b}",
                      JSON_KEY_TIMESTAMP_MS, (json_int_t)data->timestamp_ms,
                      JSON_KEY_LAST_FRAME_MS, (json_int_t)data->lastFrameMs,
                      JSON_KEY_LAST_ATTEMPT_MS, (json_int_t)snap->lastAttemptMs,
-                     JSON_KEY_COMM_OK, connected);
+                     JSON_KEY_COMM_OK, link_healthy(snap, nowMs));
+}
+
+static void add_diagnostics(json_t *obj, const MetricsSnapshot *snap,
+                            uint64_t nowMs) {
+
+    json_t *info = NULL;
+    json_t *age = json_null();
+
+    if (snap->lastGoodMonoMs && nowMs >= snap->lastGoodMonoMs) {
+        age = json_integer((json_int_t)(nowMs - snap->lastGoodMonoMs));
+    }
+    json_object_set_new(obj, "last_good_age_ms", age);
+
+    info = json_pack("{s:s,s:s,s:s,s:I,s:I,s:I,s:I}",
+                     "link_state", link_state(snap, nowMs),
+                     "device", snap->device,
+                     "last_error", snap->lastError,
+                     "reconnects", (json_int_t)snap->reconnects,
+                     "total_samples", (json_int_t)snap->total_samples,
+                     "failed_samples", (json_int_t)snap->failed_samples,
+                     "consecutive_errors", (json_int_t)snap->consecutive_errors);
+    json_object_set_new(obj, "diagnostics", info);
 }
 
 static json_t *reading(const ControllerData *data, ControllerField field,
@@ -99,6 +141,7 @@ json_t *json_serialize_status(const MetricsSnapshot *snap) {
 
     data = &snap->data;
     obj = sample_info(snap, nowMs);
+    add_diagnostics(obj, snap, nowMs);
     solar = json_object();
     battery = json_object();
     ctrl = json_object();

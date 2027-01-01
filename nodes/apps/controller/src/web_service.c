@@ -12,6 +12,7 @@
 #include <jansson.h>
 
 #include "web_service.h"
+#include "web_client.h"
 #include "jserdes.h"
 #include "http_status.h"
 #include "usys_log.h"
@@ -88,20 +89,30 @@ int web_service_cb_get_version(const URequest *request, UResponse *response,
 
 int web_service_cb_get_status(const URequest *request, UResponse *response,
                               void *user_data) {
-    EpCtx *ctx = (EpCtx *)user_data;
-    MetricsSnapshot snap;
+    EpCtx *ctx = user_data;
+    MetricsSnapshot snap = {0};
+    uint64_t dropped = 0;
+    uint64_t failed = 0;
+    json_t *obj = NULL;
+    json_t *diagnostics = NULL;
 
     (void)request;
 
-    if (!ctx || !ctx->store) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_InternalServerError,
+    if (!ctx || !ctx->store || !ctx->config) {
+        ulfius_set_string_body_response(response, HttpStatus_InternalServerError,
                                         HttpStatusStr(HttpStatus_InternalServerError));
         return U_CALLBACK_CONTINUE;
     }
 
     metrics_store_get(ctx->store, &snap);
-    return respond_json(response, HttpStatus_OK, json_serialize_status(&snap));
+    obj = json_serialize_status(&snap);
+    diagnostics = json_object_get(obj, "diagnostics");
+    notifications_stats(&dropped, &failed);
+    json_object_set_new(diagnostics, "serial_port", json_string(ctx->config->serialPort));
+    json_object_set_new(diagnostics, "notifications_dropped", json_integer(dropped));
+    json_object_set_new(diagnostics, "notifications_failed", json_integer(failed));
+
+    return respond_json(response, HttpStatus_OK, obj);
 }
 
 int web_service_cb_get_metrics(const URequest *request, UResponse *response,
@@ -130,10 +141,12 @@ int web_service_cb_get_metrics(const URequest *request, UResponse *response,
 int web_service_cb_get_alarms(const URequest *request, UResponse *response,
                               void *user_data) {
     EpCtx *ctx = (EpCtx *)user_data;
-    AlarmRecord history[64];
-    MetricsSnapshot snap;
-    json_t *obj, *arr;
-    int count;
+    AlarmRecord history[64] = {0};
+    MetricsSnapshot snap = {0};
+    json_t *obj = NULL;
+    int count = 0;
+    int active = 0;
+    int i = 0;
 
     (void)request;
 
@@ -147,162 +160,73 @@ int web_service_cb_get_alarms(const URequest *request, UResponse *response,
     metrics_store_get(ctx->store, &snap);
     count = metrics_store_get_alarm_history(ctx->store, history, 64);
 
+    for (i = 0; i < ALARM_MAX; i++) {
+        if (snap.alarms[i].active) {
+            snap.alarms[active++] = snap.alarms[i];
+        }
+    }
+
     obj = json_object();
-    json_object_set_new(obj, "active",  json_serialize_alarms(snap.alarms, ALARM_MAX));
-    json_object_set_new(obj, "history", (arr = json_serialize_alarms(history, count), arr));
+    json_object_set_new(obj, "active", json_serialize_alarms(snap.alarms, active));
+    json_object_set_new(obj, "history", json_serialize_alarms(history, count));
 
     return respond_json(response, HttpStatus_OK, obj);
 }
 
-int web_service_cb_put_absorption(const URequest *request, UResponse *response,
-                                  void *user_data) {
-    EpCtx *ctx = (EpCtx *)user_data;
-    json_t *body;
-    json_error_t err;
-    double voltage_v;
+/* Preserve request validation and HTTP 501 without sharing the serial handle. */
+static int unsupported_control(const URequest *request, UResponse *response,
+                               bool relay) {
 
-    if (!ctx || !ctx->driver || !ctx->driver_ctx) {
-        ulfius_set_string_body_response(response, HttpStatus_InternalServerError,
-                                        HttpStatusStr(HttpStatus_InternalServerError));
-        return U_CALLBACK_CONTINUE;
-    }
+    json_t *body = NULL;
+    json_error_t error = {0};
+    double voltage = 0.0;
+    bool state = false;
+    int result = 0;
+    const char *message = NULL;
 
-    body = ulfius_get_json_body_request(request, &err);
+    body = ulfius_get_json_body_request(request, &error);
     if (!body) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_BadRequest,
-                                        "Invalid JSON");
+        ulfius_set_string_body_response(response, HttpStatus_BadRequest, "Invalid JSON");
         return U_CALLBACK_CONTINUE;
     }
 
-    if (json_deserialize_voltage_request(body, &voltage_v) != 0) {
-        json_decref(body);
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_BadRequest,
-                                        "Missing 'voltage_v'");
-        return U_CALLBACK_CONTINUE;
+    if (relay) {
+        result = json_deserialize_relay_request(body, &state);
+        message = "Missing 'state'";
+    } else {
+        result = json_deserialize_voltage_request(body, &voltage);
+        message = "Missing 'voltage_v'";
     }
     json_decref(body);
 
-    if (!ctx->driver->set_absorption_voltage) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_NotImplemented,
+    if (result != 0) {
+        ulfius_set_string_body_response(response, HttpStatus_BadRequest, message);
+    } else {
+        ulfius_set_string_body_response(response, HttpStatus_NotImplemented,
                                         HttpStatusStr(HttpStatus_NotImplemented));
-        return U_CALLBACK_CONTINUE;
     }
-
-    if (ctx->driver->set_absorption_voltage(ctx->driver_ctx, voltage_v) != 0) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_ServiceUnavailable,
-                                        "Driver returned error");
-        return U_CALLBACK_CONTINUE;
-    }
-
-    ulfius_set_string_body_response(response,
-                                    HttpStatus_OK,
-                                    HttpStatusStr(HttpStatus_OK));
     return U_CALLBACK_CONTINUE;
+}
+
+int web_service_cb_put_absorption(const URequest *request, UResponse *response,
+                                  void *user_data) {
+
+    (void)user_data;
+    return unsupported_control(request, response, false);
 }
 
 int web_service_cb_put_float(const URequest *request, UResponse *response,
                              void *user_data) {
-    EpCtx *ctx = (EpCtx *)user_data;
-    json_t *body;
-    json_error_t err;
-    double voltage_v;
 
-    if (!ctx || !ctx->driver || !ctx->driver_ctx) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_InternalServerError,
-                                        HttpStatusStr(HttpStatus_InternalServerError));
-        return U_CALLBACK_CONTINUE;
-    }
-
-    body = ulfius_get_json_body_request(request, &err);
-    if (!body) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_BadRequest,
-                                        "Invalid JSON");
-        return U_CALLBACK_CONTINUE;
-    }
-
-    if (json_deserialize_voltage_request(body, &voltage_v) != 0) {
-        json_decref(body);
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_BadRequest,
-                                        "Missing 'voltage_v'");
-        return U_CALLBACK_CONTINUE;
-    }
-    json_decref(body);
-
-    if (!ctx->driver->set_float_voltage) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_NotImplemented,
-                                        HttpStatusStr(HttpStatus_NotImplemented));
-        return U_CALLBACK_CONTINUE;
-    }
-
-    if (ctx->driver->set_float_voltage(ctx->driver_ctx, voltage_v) != 0) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_ServiceUnavailable,
-                                        "Driver returned error");
-        return U_CALLBACK_CONTINUE;
-    }
-
-    ulfius_set_string_body_response(response,
-                                    HttpStatus_OK,
-                                    HttpStatusStr(HttpStatus_OK));
-    return U_CALLBACK_CONTINUE;
+    (void)user_data;
+    return unsupported_control(request, response, false);
 }
 
 int web_service_cb_post_relay(const URequest *request, UResponse *response,
                               void *user_data) {
-    EpCtx *ctx = (EpCtx *)user_data;
-    json_t *body;
-    json_error_t err;
-    bool state;
 
-    if (!ctx || !ctx->driver || !ctx->driver_ctx) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_InternalServerError,
-                                        HttpStatusStr(HttpStatus_InternalServerError));
-        return U_CALLBACK_CONTINUE;
-    }
-
-    body = ulfius_get_json_body_request(request, &err);
-    if (!body) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_BadRequest,
-                                        "Invalid JSON");
-        return U_CALLBACK_CONTINUE;
-    }
-
-    if (json_deserialize_relay_request(body, &state) != 0) {
-        json_decref(body);
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_BadRequest,
-                                        "Missing 'state'");
-        return U_CALLBACK_CONTINUE;
-    }
-    json_decref(body);
-
-    if (!ctx->driver->set_relay) {
-        ulfius_set_string_body_response(response,
-                                        HttpStatus_NotImplemented,
-                                        HttpStatusStr(HttpStatus_NotImplemented));
-        return U_CALLBACK_CONTINUE;
-    }
-
-    if (ctx->driver->set_relay(ctx->driver_ctx, state) != 0) {
-        ulfius_set_string_body_response(response, HttpStatus_ServiceUnavailable,
-                                        "Driver returned error");
-        return U_CALLBACK_CONTINUE;
-    }
-
-    ulfius_set_string_body_response(response,
-                                    HttpStatus_OK,
-                                    HttpStatusStr(HttpStatus_OK));
-    return U_CALLBACK_CONTINUE;
+    (void)user_data;
+    return unsupported_control(request, response, true);
 }
 
 int web_service_cb_default(const URequest *request,

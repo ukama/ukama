@@ -22,7 +22,8 @@ typedef enum {
     VE_MORE         =  1,
     VE_INVALID      = -1,
     VE_TIMEOUT      = -2,
-    VE_DISCONNECTED = -3
+    VE_DISCONNECTED = -3,
+    VE_STOPPED      = -4
 } VeDirectResult;
 
 typedef struct {
@@ -40,6 +41,9 @@ typedef struct {
 /* Zero-initialize once per connection. Supply VICTRON_MAX_FIELDS entries. */
 VeDirectResult vedirect_next(VeDirectStream *stream, VeDirectField *fields,
                              int *fieldCount);
+VeDirectResult vedirect_read_until(VeDirectStream *stream, int fd, int timeoutMs,
+                                   VeDirectField *fields, int *fieldCount,
+                                   int stopFd, int delayMs);
 VeDirectResult vedirect_read(VeDirectStream *stream, int fd, int timeoutMs,
                              VeDirectField *fields, int *fieldCount);
 

@@ -9,14 +9,17 @@
 #include "peer.h"
 #include "alarms.h"
 
+static int events[SEVERITY_CRITICAL + 1] = {0};
+
 /* Do not contact notify.d from a driver regression. */
 int alarms_send_notification(const Config *cfg, AlarmType type,
                              Severity severity, const char *message) {
 
     (void)cfg;
     (void)type;
-    (void)severity;
     (void)message;
+
+    events[severity]++;
 
     return 0;
 }
@@ -122,10 +125,21 @@ static void alarms(int fd, VictronCtx *ctx, MetricsStore *store) {
     check(snap.active_alarm_count == 3,
           "Unavailable values cannot clear alarms");
 
+    sample(fd, ctx, &data, "\r\nV\t43000\r\nT\t70\r\nERR\t67");
+    alarms_check(&checker, &data);
+    check(events[SEVERITY_CRITICAL] == 3 && events[SEVERITY_OK] == 0,
+          "A repeated fault does not send another notification");
+
+    sample(fd, ctx, &data, "\r\nV\t45000");
+    alarms_check(&checker, &data);
+    check(events[SEVERITY_WARN] == 1,
+          "A change from critical to warning produces one notification");
+
     sample(fd, ctx, &data, "\r\nV\t51000\r\nT\t22\r\nERR\t0");
     alarms_check(&checker, &data);
     metrics_store_get(store, &snap);
     check(!snap.active_alarm_count, "Fresh healthy readings clear alarms");
+    check(events[SEVERITY_OK] == 3, "Each alarm sends one clear");
 }
 
 int main(void) {

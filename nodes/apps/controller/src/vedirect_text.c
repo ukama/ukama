@@ -170,12 +170,16 @@ VeDirectResult vedirect_next(VeDirectStream *stream, VeDirectField *fields,
     return VE_FRAME_OK;
 }
 
-VeDirectResult vedirect_read(VeDirectStream *stream, int fd, int timeoutMs,
-                             VeDirectField *fields, int *fieldCount) {
+VeDirectResult vedirect_read_until(VeDirectStream *stream, int fd, int timeoutMs,
+                                   VeDirectField *fields, int *fieldCount,
+                                   int stopFd, int delayMs) {
 
-    struct pollfd port = {.fd = fd, .events = POLLIN};
-    uint64_t now = time_monotonic_ms();
-    uint64_t deadline = now;
+    struct pollfd ports[] = {
+        {.fd = fd, .events = POLLIN},
+        {.fd = stopFd, .events = POLLIN}
+    };
+    uint64_t now = 0;
+    uint64_t deadline = 0;
     VeDirectResult result = VE_MORE;
     bool invalid = false;
     ssize_t bytesRead = 0;
@@ -186,6 +190,23 @@ VeDirectResult vedirect_read(VeDirectStream *stream, int fd, int timeoutMs,
         return VE_DISCONNECTED;
     }
 
+    /* Wait for the next sample, waking on hangup even if a second block
+     * is already buffered. A zero delay still checks the serial session. */
+    if (stopFd >= 0) {
+        ports[0].events = 0;
+        do {
+            ready = poll(ports, 2, delayMs);
+        } while (ready < 0 && errno == EINTR);
+        if (ready > 0 && ports[1].revents) {
+            return VE_STOPPED;
+        }
+        if (ready < 0 || ports[0].revents) {
+            return VE_DISCONNECTED;
+        }
+        ports[0].events = POLLIN;
+    }
+
+    deadline = time_monotonic_ms();
     if (timeoutMs > 0) {
         deadline += (uint64_t)timeoutMs;
     }
@@ -206,14 +227,18 @@ VeDirectResult vedirect_read(VeDirectStream *stream, int fd, int timeoutMs,
             return invalid ? VE_INVALID : VE_TIMEOUT;
         }
 
-        ready = poll(&port, 1, (int)(deadline - now));
+        ready = poll(ports, 2, (int)(deadline - now));
         if (ready < 0 && errno == EINTR) {
             continue;
         }
         if (ready == 0) {
             return invalid ? VE_INVALID : VE_TIMEOUT;
         }
-        if (ready < 0 || !(port.revents & POLLIN)) {
+        if (ready > 0 && ports[1].revents) {
+            return VE_STOPPED;
+        }
+        if (ready < 0 || (ports[0].revents & (POLLHUP | POLLERR | POLLNVAL)) ||
+            !(ports[0].revents & POLLIN)) {
             return VE_DISCONNECTED;
         }
 
@@ -228,4 +253,10 @@ VeDirectResult vedirect_read(VeDirectStream *stream, int fd, int timeoutMs,
 
         stream->used += (size_t)bytesRead;
     }
+}
+
+VeDirectResult vedirect_read(VeDirectStream *stream, int fd, int timeoutMs,
+                             VeDirectField *fields, int *fieldCount) {
+
+    return vedirect_read_until(stream, fd, timeoutMs, fields, fieldCount, -1, 0);
 }

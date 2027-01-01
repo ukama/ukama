@@ -23,9 +23,8 @@
 
 /* Default configuration */
 #define DEF_LISTEN_ADDR     "0.0.0.0"
-#define DEF_LISTEN_PORT     8095
 #define DEF_SAMPLE_MS       1000
-#define DEF_SERIAL_PORT     "/dev/ttyUSB0"
+#define DEF_SERIAL_PORT     "/dev/vedirect"
 #define DEF_BAUD_RATE       19200
 
 #define DEF_NODED_HOST      "localhost"

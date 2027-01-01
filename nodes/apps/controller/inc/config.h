@@ -20,7 +20,8 @@ typedef struct {
 
     char        *driverName;        /* "victron", "epever", etc. */
 
-    char        *serialPort;        /* e.g., /dev/ttyUSB0 */
+    char        *serialPort;        /* Fixed UART or stable device symlink */
+    char        *expectedSerial;    /* Optional VE.Direct SER# */
     int         baudRate;
 
     char        notifyHost[64];

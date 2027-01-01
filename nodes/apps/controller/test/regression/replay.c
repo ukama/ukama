@@ -97,7 +97,7 @@ static void freshness(void) {
     metrics_store_update(&store, &data);
 
     usleep(50000);
-    metrics_store_set_error(&store, -1, "simulated failure");
+    metrics_store_set_error(&store, LINK_STALE, "simulated failure");
     metrics_store_get(&store, &snap);
     check(!snap.data.comm_ok, "Store reports communication failure");
     check(snap.data.timestamp_ms == data.timestamp_ms &&

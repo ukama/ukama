@@ -28,6 +28,8 @@ typedef struct {
 
 int alarms_init(AlarmChecker *checker, const Config *config, MetricsStore *store);
 
+void alarms_reset_samples(AlarmChecker *checker);
+
 void alarms_check(AlarmChecker *checker, const ControllerData *data);
 
 void alarms_check_comm_failure(AlarmChecker *checker, bool commOk);

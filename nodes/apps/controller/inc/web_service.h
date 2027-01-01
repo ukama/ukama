@@ -26,8 +26,6 @@ typedef struct _u_response  UResponse;
 typedef struct {
     const Config            *config;
     MetricsStore            *store;
-    const ControllerDriver  *driver;
-    void                    *driver_ctx;
 } EpCtx;
 
 int  web_service_start(const Config *config, UInst *inst, EpCtx *ctx);

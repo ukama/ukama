@@ -77,23 +77,35 @@ static double conversion_efficiency(const ControllerData *data) {
 void metrics_store_update(MetricsStore *store, const ControllerData *data) {
 
     MetricsSnapshot *snap = NULL;
+    int i = 0;
 
     if (!store || !data) {
         return;
     }
 
     if (!data->comm_ok) {
-        metrics_store_set_error(store, -1, "Invalid controller sample");
+        metrics_store_set_error(store, LINK_STALE, "Invalid controller sample");
         return;
     }
 
     pthread_mutex_lock(&store->lock);
 
     snap = &store->snapshot;
+    if (!snap->data.comm_ok && snap->lastGoodMonoMs) {
+        snap->reconnects++;
+    }
     snap->data = *data;
+    snap->linkState = LINK_ONLINE;
+    snap->lastError[0] = '\0';
     snap->total_samples++;
     snap->lastAttemptMs = time_now_ms();
     snap->last_successful_read_ms = data->lastFrameMs;
+    for (i = 0; i < FIELD_COUNT; i++) {
+        if (data->fields[i].valid && data->fields[i].frame == data->frame) {
+            snap->lastGoodMonoMs = data->fields[i].monotonicMs;
+            break;
+        }
+    }
     snap->consecutive_errors = 0;
     snap->comm_healthy = true;
     snap->efficiency_pct = conversion_efficiency(data);
@@ -101,8 +113,19 @@ void metrics_store_update(MetricsStore *store, const ControllerData *data) {
     pthread_mutex_unlock(&store->lock);
 }
 
-void metrics_store_set_error(MetricsStore *store, int errCode,
-                             const char *msg) {
+void metrics_store_opened(MetricsStore *store, const char *device) {
+
+    MetricsSnapshot *snap = &store->snapshot;
+
+    pthread_mutex_lock(&store->lock);
+    snap->linkState = LINK_VERIFYING;
+    snap->lastError[0] = '\0';
+    snprintf(snap->device, sizeof(snap->device), "%s", device);
+    pthread_mutex_unlock(&store->lock);
+}
+
+void metrics_store_set_error(MetricsStore *store, LinkState state,
+                             const char *message) {
 
     MetricsSnapshot *snap = NULL;
 
@@ -111,24 +134,22 @@ void metrics_store_set_error(MetricsStore *store, int errCode,
     }
 
     pthread_mutex_lock(&store->lock);
-
     snap = &store->snapshot;
+    snap->linkState = state;
+    if (state == LINK_OFFLINE || state == LINK_IDENTITY_MISMATCH) {
+        snap->device[0] = '\0';
+    }
+    snprintf(snap->lastError, sizeof(snap->lastError), "%s",
+             message ? message : "Unknown error");
     snap->lastAttemptMs = time_now_ms();
     snap->data.comm_ok = false;
+    snap->comm_healthy = false;
     snap->data.comm_errors++;
     snap->consecutive_errors++;
     snap->failed_samples++;
     snap->total_samples++;
     snap->efficiency_pct = NAN;
-
-    if (snap->consecutive_errors > 5) {
-        snap->comm_healthy = false;
-    }
-
     pthread_mutex_unlock(&store->lock);
-
-    usys_log_warn("metrics_store: error %d: %s", errCode,
-                  msg ? msg : "unknown");
 }
 
 void metrics_store_get(MetricsStore *store, MetricsSnapshot *out) {
@@ -139,74 +160,63 @@ void metrics_store_get(MetricsStore *store, MetricsSnapshot *out) {
     pthread_mutex_unlock(&store->lock);
 }
 
-void metrics_store_set_alarm(MetricsStore *store, AlarmType type,
-                             Severity severity, const char *msg) {
-    if (!store || type >= ALARM_MAX) return;
+static void update_alarm_summary(MetricsSnapshot *snap) {
 
-    pthread_mutex_lock(&store->lock);
+    int i = 0;
 
-    AlarmRecord *alarm = &store->snapshot.alarms[type];
-
-    /* Only update if alarm is new or severity changed */
-    if (!alarm->active || alarm->severity != severity) {
-        alarm->type = type;
-        alarm->severity = severity;
-        alarm->timestamp_ms = time_now_ms();
-        alarm->active = true;
-        if (msg) {
-            snprintf(alarm->message, sizeof(alarm->message), "%s", msg);
-        }
-
-        int idx = store->alarm_history_head;
-        memcpy(&store->alarm_history[idx], alarm, sizeof(AlarmRecord));
-        store->alarm_history_head = (store->alarm_history_head + 1) % 64;
-        if (store->alarm_history_count < 64) {
-            store->alarm_history_count++;
-        }
-
-        usys_log_warn("metrics_store: alarm set - type=%s severity=%s msg=%s",
-                      alarm_type_str(type), severity_str(severity), msg ? msg : "");
-    }
-
-    store->snapshot.overall_severity = SEVERITY_OK;
-    store->snapshot.active_alarm_count = 0;
-    for (int i = 0; i < ALARM_MAX; i++) {
-        if (store->snapshot.alarms[i].active) {
-            store->snapshot.active_alarm_count++;
-            if (store->snapshot.alarms[i].severity > store->snapshot.overall_severity) {
-                store->snapshot.overall_severity = store->snapshot.alarms[i].severity;
+    snap->overall_severity = SEVERITY_OK;
+    snap->active_alarm_count = 0;
+    for (i = 0; i < ALARM_MAX; i++) {
+        if (snap->alarms[i].active) {
+            snap->active_alarm_count++;
+            if (snap->alarms[i].severity > snap->overall_severity) {
+                snap->overall_severity = snap->alarms[i].severity;
             }
         }
     }
-
-    pthread_mutex_unlock(&store->lock);
 }
 
-void metrics_store_clear_alarm(MetricsStore *store, AlarmType type) {
-    if (!store || type >= ALARM_MAX) return;
+/* Only the caller that recorded a transition can enqueue its notification. */
+bool metrics_store_set_alarm(MetricsStore *store, AlarmType type,
+                             Severity severity, const char *msg) {
 
-    pthread_mutex_lock(&store->lock);
+    AlarmRecord *alarm = NULL;
+    int index = 0;
 
-    AlarmRecord *alarm = &store->snapshot.alarms[type];
-    if (alarm->active) {
-        alarm->active = false;
-        alarm->severity = SEVERITY_OK;
-
-        usys_log_info("metrics_store: alarm cleared - type=%s", alarm_type_str(type));
-
-            store->snapshot.overall_severity = SEVERITY_OK;
-        store->snapshot.active_alarm_count = 0;
-        for (int i = 0; i < ALARM_MAX; i++) {
-            if (store->snapshot.alarms[i].active) {
-                store->snapshot.active_alarm_count++;
-                if (store->snapshot.alarms[i].severity > store->snapshot.overall_severity) {
-                    store->snapshot.overall_severity = store->snapshot.alarms[i].severity;
-                }
-            }
-        }
+    if (!store || type <= ALARM_NONE || type >= ALARM_MAX) {
+        return false;
     }
 
+    pthread_mutex_lock(&store->lock);
+    alarm = &store->snapshot.alarms[type];
+    if (alarm->severity == severity) {
+        pthread_mutex_unlock(&store->lock);
+        return false;
+    }
+
+    alarm->type = type;
+    alarm->severity = severity;
+    alarm->timestamp_ms = time_now_ms();
+    alarm->active = severity != SEVERITY_OK;
+    snprintf(alarm->message, sizeof(alarm->message), "%s", msg ? msg : "");
+
+    index = store->alarm_history_head;
+    store->alarm_history[index] = *alarm;
+    store->alarm_history_head = (index + 1) % 64;
+    if (store->alarm_history_count < 64) {
+        store->alarm_history_count++;
+    }
+    update_alarm_summary(&store->snapshot);
     pthread_mutex_unlock(&store->lock);
+
+    usys_log_info("metrics_store: %s %s", alarm_type_str(type),
+                  severity_str(severity));
+    return true;
+}
+
+bool metrics_store_clear_alarm(MetricsStore *store, AlarmType type) {
+
+    return metrics_store_set_alarm(store, type, SEVERITY_OK, "Cleared");
 }
 
 int metrics_store_get_alarm_history(MetricsStore *store, AlarmRecord *out,

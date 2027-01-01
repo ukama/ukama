@@ -9,12 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <termios.h>
 #include <math.h>
-#include <pthread.h>
+#include <sys/file.h>
 
 #include "drv_victron.h"
 #include "time_util.h"
@@ -60,7 +61,7 @@ static int configure_serial(int fd, int baud) {
         return -1;
     }
 
-    tcflush(fd, TCIOFLUSH);
+    tcflush(fd, TCIFLUSH);
     return 0;
 }
 
@@ -134,9 +135,39 @@ static void copy_identity(char *dest, size_t size, const char *value) {
 
     size_t length = value ? strlen(value) : 0;
 
+    if (!value) {
+        return;
+    }
     if (length && length < size && strcmp(value, "---") != 0) {
         memcpy(dest, value, length + 1);
+    } else {
+        dest[0] = '\0';
     }
+}
+
+static void update_identity(const VictronCtx *ctx, ControllerData *data) {
+
+    const char *pid = find_field(ctx, VE_LABEL_PRODUCT_ID);
+    const char *serial = find_field(ctx, VE_LABEL_SERIAL);
+
+    /* Do not merge unverified readings into the first identified block. */
+    if ((serial || pid) && (!data->serial[0] || !data->product_id[0])) {
+        memset(data->fields, 0, sizeof(data->fields));
+        data->firmware[0] = '\0';
+    }
+
+    if (pid && (strlen(pid) != 6 || strncasecmp(pid, "0x", 2) ||
+                strspn(pid + 2, "0123456789ABCDEFabcdef") != 4)) {
+        pid = "";
+    }
+    if (serial && strpbrk(serial, " \t")) {
+        serial = "";
+    }
+
+    copy_identity(data->serial, sizeof(data->serial), serial);
+    copy_identity(data->product_id, sizeof(data->product_id), pid);
+    copy_identity(data->firmware, sizeof(data->firmware),
+                  find_field(ctx, VE_LABEL_FIRMWARE));
 }
 
 static bool decode_field(ControllerData *data, ControllerField field,
@@ -235,9 +266,10 @@ static void fields_to_data(VictronCtx *ctx, ControllerData *out) {
     uint64_t nowMs = time_monotonic_ms();
     int field = 0;
 
-    /* A history block must never revive readings from a failed link. */
+    /* A fixed UART can stay open when the remote charger is unplugged.
+     * Reacquire identity as well as measurements after a read failure. */
     if (!data->comm_ok) {
-        memset(data->fields, 0, sizeof(data->fields));
+        memset(data, 0, sizeof(*data));
     }
 
     data->frame = ctx->frames_received;
@@ -247,12 +279,7 @@ static void fields_to_data(VictronCtx *ctx, ControllerData *out) {
     data->comm_errors = 0;
     data->batt_soc_pct = -1;
 
-    copy_identity(data->firmware, sizeof(data->firmware),
-                  find_field(ctx, VE_LABEL_FIRMWARE));
-    copy_identity(data->serial, sizeof(data->serial),
-                  find_field(ctx, VE_LABEL_SERIAL));
-    copy_identity(data->product_id, sizeof(data->product_id),
-                  find_field(ctx, VE_LABEL_PRODUCT_ID));
+    update_identity(ctx, data);
 
     /* An omitted field keeps its own age. An explicit bad value expires it. */
     for (field = 0; field < FIELD_COUNT; field++) {
@@ -290,12 +317,12 @@ static void fields_to_data(VictronCtx *ctx, ControllerData *out) {
     *out = *data;
 }
 
-static int read_frame(VictronCtx *ctx, int timeoutMs) {
+static int read_frame(VictronCtx *ctx, int stopFd, int delayMs) {
 
     VeDirectResult result = VE_MORE;
 
-    result = vedirect_read(&ctx->stream, ctx->fd, timeoutMs,
-                           ctx->fields, &ctx->field_count);
+    result = vedirect_read_until(&ctx->stream, ctx->fd, VICTRON_FRAME_TIMEOUT_MS,
+                                 ctx->fields, &ctx->field_count, stopFd, delayMs);
 
     ctx->checksum_errors = ctx->stream.checksumErrors;
     ctx->parse_errors = ctx->stream.parseErrors;
@@ -314,58 +341,52 @@ static int read_frame(VictronCtx *ctx, int timeoutMs) {
  */
 
 int victron_open(void *vctx, const char *port, int baud) {
-    VictronCtx *ctx = (VictronCtx *)vctx;
 
-    if (!ctx || !port) return -1;
+    VictronCtx *ctx = vctx;
+
+    if (!ctx || !port) {
+        return -1;
+    }
 
     memset(ctx, 0, sizeof(*ctx));
-    ctx->fd = -1;
-
-    if (baud <= 0) baud = VICTRON_BAUD_RATE;
-
-    ctx->fd = open(port, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    ctx->fd = open(port, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (ctx->fd < 0) {
-        usys_log_error("victron: failed to open %s: %s", port, strerror(errno));
         return -1;
     }
 
-    if (configure_serial(ctx->fd, baud) != 0) {
+    if (baud <= 0) {
+        baud = VICTRON_BAUD_RATE;
+    }
+
+    if (flock(ctx->fd, LOCK_EX | LOCK_NB) != 0 ||
+        configure_serial(ctx->fd, baud) != 0) {
         close(ctx->fd);
         ctx->fd = -1;
         return -1;
     }
 
-    strncpy(ctx->port, port, sizeof(ctx->port) - 1);
+    snprintf(ctx->port, sizeof(ctx->port), "%s", port);
     ctx->baud = baud;
-
-    if (pthread_mutex_init(&ctx->lock, NULL) != 0) {
-        close(ctx->fd);
-        ctx->fd = -1;
-        return -1;
-    }
-
     usys_log_info("victron: opened %s at %d baud", port, baud);
     return 0;
 }
 
 void victron_close(void *vctx) {
-    VictronCtx *ctx = (VictronCtx *)vctx;
 
-    if (!ctx) return;
+    VictronCtx *ctx = vctx;
 
-    if (ctx->fd >= 0) {
-        close(ctx->fd);
-        ctx->fd = -1;
+    if (!ctx || ctx->fd < 0) {
+        return;
     }
 
-    pthread_mutex_destroy(&ctx->lock);
-
+    close(ctx->fd);
+    ctx->fd = -1;
     usys_log_info("victron: closed %s (frames=%u, checksum_err=%u, parse_err=%u)",
                   ctx->port, ctx->frames_received,
                   ctx->checksum_errors, ctx->parse_errors);
 }
 
-int victron_read_data(void *vctx, ControllerData *out) {
+static int read_data(void *vctx, ControllerData *out, int stopFd, int delayMs) {
 
     VictronCtx *ctx = vctx;
     int result = VE_INVALID;
@@ -373,39 +394,35 @@ int victron_read_data(void *vctx, ControllerData *out) {
     if (!ctx || !out) {
         return VE_INVALID;
     }
-
     if (ctx->fd < 0) {
         return VE_DISCONNECTED;
     }
 
-    pthread_mutex_lock(&ctx->lock);
-
-    result = read_frame(ctx, VICTRON_FRAME_TIMEOUT_MS);
+    result = read_frame(ctx, stopFd, delayMs);
     if (result == VE_FRAME_OK) {
         fields_to_data(ctx, out);
-    } else {
+    } else if (result != VE_STOPPED) {
+        /* A timed out fragment cannot belong to the next session. */
+        ctx->stream.used = 0;
         ctx->cached_data.comm_ok = false;
         ctx->cached_data.comm_errors++;
         *out = ctx->cached_data;
     }
 
-    pthread_mutex_unlock(&ctx->lock);
-
     return result;
 }
 
-/*
- * Control via VE.Direct HEX protocol (optional feature).
- * Sending a HEX command pauses TEXT frames for a few seconds.
- * Not all MPPT models support all registers via HEX.
- */
+int victron_read_data(void *vctx, ControllerData *out) {
+
+    return read_data(vctx, out, -1, 0);
+}
 
 const ControllerDriver victron_driver = {
     .name        = "victron",
     .description = "Victron VE.Direct (MPPT SmartSolar/BlueSolar)",
     .open        = victron_open,
     .close       = victron_close,
-    .read_data   = victron_read_data,
+    .read_data   = read_data,
     .set_absorption_voltage = NULL,
     .set_float_voltage      = NULL,
     .set_charge_mode        = NULL,

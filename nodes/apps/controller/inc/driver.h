@@ -15,6 +15,9 @@
 
 #include "controllerd.h"
 
+#define CONTROLLER_SERIAL_SIZE 32
+#define CONTROLLER_PID_SIZE    16
+
 /* Several blocks can arrive in one millisecond. Match derived readings
  * by frame number so their inputs come from the same block. */
 typedef enum {
@@ -53,8 +56,8 @@ typedef struct {
     ChargeState charge_state;       /* Current charge state */
 
     char        firmware[32];       /* Firmware version string */
-    char        serial[32];         /* Serial number */
-    char        product_id[16];     /* Product ID (hex string) */
+    char        serial[CONTROLLER_SERIAL_SIZE];         /* Serial number */
+    char        product_id[CONTROLLER_PID_SIZE];     /* Product ID (hex string) */
     double      temperature_c;      /* VE.Direct T, NAN if unavailable */
     uint32_t    error_code;         /* Error/fault code */
 
@@ -86,7 +89,7 @@ typedef struct ControllerDriver {
     int  (*open)(void *ctx, const char *port, int baud);
     void (*close)(void *ctx);
 
-    int  (*read_data)(void *ctx, ControllerData *out);
+    int  (*read_data)(void *ctx, ControllerData *out, int stopFd, int delayMs);
 
     int  (*set_absorption_voltage)(void *ctx, double voltage_v);
     int  (*set_float_voltage)(void *ctx, double voltage_v);
