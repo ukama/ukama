@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "config.h"
 #include "server.h"
@@ -449,12 +450,16 @@ static char **read_labels(int *count, toml_table_t *tabKpi) {
 }
 
 static int toml_parse_kpi_table(char *category,
-                                char *source,
+                                const MetricsCatConfig *stat,
                                 int range,
                                 KPIConfig *kpi,
                                 toml_table_t *tabKpi) {
 
     int ret = RETURN_NOTOK;
+    const KPIConfig *previous = NULL;
+    bool controller = stat->agent &&
+                      (!strcmp(stat->agent, "controllerd_agent") ||
+                       !strcmp(stat->agent, "controller_agent"));
 
     kpi->name   = read_str_value(tabKpi, TAG_NAME);
     kpi->ext    = read_opt_str_value(tabKpi, TAG_EXT);
@@ -463,8 +468,35 @@ static int toml_parse_kpi_table(char *category,
     kpi->type   = read_metric_type(tabKpi);
     kpi->labels = read_labels(&kpi->numLabels, tabKpi);
 
-    kpi->fqname = set_fqkname(gNode, category, source, range, kpi->name,
+    /* Old cNode configs call MPPT output battery_current. Only migrate
+     * the controller entry. A BMS owns net battery current. */
+    if (controller && kpi->name && !strcasecmp(kpi->name, "battery_current")) {
+        free(kpi->name);
+        free(kpi->desc);
+        free(kpi->unit);
+        kpi->name = strdup("mppt_output_current_a");
+        kpi->desc = strdup("MPPT output current (A)");
+        kpi->unit = NULL;
+        if (!kpi->name || !kpi->desc) {
+            return RETURN_NOTOK;
+        }
+    }
+
+    kpi->fqname = set_fqkname(gNode, category, stat->source, range, kpi->name,
                               kpi->unit, kpi->ext);
+    if (!kpi->fqname) {
+        return RETURN_NOTOK;
+    }
+
+    /* A transition config may contain both spellings. Register only one. */
+    if (controller && kpi->name &&
+        !strcasecmp(kpi->name, "mppt_output_current_a")) {
+        for (previous = stat->kpi; previous < kpi; previous++) {
+            if (!strcmp(previous->fqname, kpi->fqname)) {
+                return RETURN_OK;
+            }
+        }
+    }
 
     ret = metric_server_register_kpi(kpi);
 
@@ -537,7 +569,7 @@ static int toml_parse_stat_table(char *category,
                 rangeValue = stat->range[inst];
             }
 
-            ret = toml_parse_kpi_table(category, stat->source, rangeValue,
+            ret = toml_parse_kpi_table(category, stat, rangeValue,
                                        &(stat->kpi[idx +
                                          (inst * stat->kpiCount)]),
                                        tabKpi);
