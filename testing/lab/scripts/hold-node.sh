@@ -49,16 +49,27 @@ if [ -f "$HOLD_FILE" ]; then
     exit 0
 fi
 
-container_running() {
-    [ "$(podman inspect --format '{{.State.Running}}' \
-        "$CONTAINER_NAME" 2>/dev/null || true)" = "true" ]
+container_state() {
+    STATE="$(podman inspect \
+        --format '{{.State.Running}} {{.State.StartedAt}}' \
+        "$CONTAINER_NAME" 2>&1)" || {
+        echo "hold-node: podman inspect failed for $CONTAINER_NAME: $STATE" >&2
+        exit 1
+    }
 }
 
 case "$TARGET" in
     node_restart|site_restart)
         # A node stopped before it reboots fails the restart with a mesh 404.
+        container_state
+        BOOTED_AT="${STATE#* }"
         WAITED=0
-        while container_running; do
+        while [ "${STATE%% *}" = "true" ]; do
+            if [ "${STATE#* }" != "$BOOTED_AT" ]; then
+                echo "hold-node: node=$NODE_KEY rebooted and came back" \
+                    "before the hold; raise ULAB_VNODE_RESTART_DELAY_SEC" >&2
+                exit 1
+            fi
             if [ "$WAITED" -ge "$REBOOT_WAIT" ]; then
                 echo "hold-node: node=$NODE_KEY still running after" \
                     "${REBOOT_WAIT}s; the restart never reached it" >&2
@@ -66,6 +77,7 @@ case "$TARGET" in
             fi
             sleep 1
             WAITED=$((WAITED + 1))
+            container_state
         done
         echo "hold-node: node=$NODE_KEY went down for reboot after ${WAITED}s"
         ;;
