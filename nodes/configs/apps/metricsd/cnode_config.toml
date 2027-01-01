@@ -666,3 +666,128 @@ port = "7001"
             unit   = "celsius"
             type   = "METRICTYPE_GAUGE"
             labels = []
+
+[[stats]]
+    [[stats.bms]]
+        source = "can"
+        agent  = "battery_agent"
+        url    = "/v1/metrics"
+
+        [[stats.bms.can.kpi]]
+            name   = "battery_voltage"
+            ext    = ""
+            desc   = "Pack voltage from the BMS (V)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "battery_current"
+            ext    = "raw"
+            desc   = "Signed pack current as reported on CAN (A), direction unverified"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "battery_power"
+            ext    = "raw"
+            desc   = "Pack voltage times raw CAN current (W), direction unverified"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "battery_temperature"
+            ext    = ""
+            desc   = "Battery temperature (C)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "battery_soc"
+            ext    = ""
+            desc   = "State of charge (percent)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "battery_soh"
+            ext    = ""
+            desc   = "State of health (percent)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "module_count"
+            ext    = ""
+            desc   = "Module count reported by the battery master"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "protection_mask"
+            ext    = ""
+            desc   = "BMS protection flags"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "warning_mask"
+            ext    = ""
+            desc   = "BMS warning flags"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "charge_voltage_limit"
+            ext    = ""
+            desc   = "BMS charge voltage limit (V)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "charge_current_limit"
+            ext    = ""
+            desc   = "BMS charge current limit (A)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "discharge_current_limit"
+            ext    = ""
+            desc   = "BMS discharge current limit (A)"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "charge_enabled"
+            ext    = ""
+            desc   = "Charge enable bit reported by the BMS"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "discharge_enabled"
+            ext    = ""
+            desc   = "Discharge enable bit reported by the BMS"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "force_charge_i"
+            ext    = ""
+            desc   = "BMS force charge request I"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "force_charge_ii"
+            ext    = ""
+            desc   = "BMS force charge request II"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
+
+        [[stats.bms.can.kpi]]
+            name   = "full_charge_requested"
+            ext    = ""
+            desc   = "BMS full charge request"
+            type   = "METRICTYPE_GAUGE"
+            labels = []
