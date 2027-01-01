@@ -290,6 +290,8 @@ typedef struct {
     char klass[SWITCHD_NAME_LEN];
     SwitchPortPolicyType policy;
     bool present;
+    bool desiredOn;
+    bool manualHold;
 } SwitchPortPolicy;
 
 typedef struct {
@@ -300,6 +302,9 @@ typedef struct {
     char path[SWITCHD_STAGE_PATH_LEN];
     char error[SWITCHD_OP_DETAIL_LEN];
     char hash[SWITCHD_SHA256_LEN];
+    bool startupEnabled;
+    bool maintenanceHold;
+    bool energyHold;
     SwitchPortPolicy ports[SWITCHD_MAX_PORTS];
     time_t loadedAt;
     time_t fileMtime;
@@ -337,7 +342,6 @@ typedef struct {
     char tftpRoot[SWITCHD_STAGE_PATH_LEN];
 
     bool strictLinkAlarms;
-    bool saveAfterWrite;
     char policyPath[SWITCHD_STAGE_PATH_LEN];
 } SwitchdConfig;
 
@@ -368,6 +372,31 @@ typedef struct {
     time_t lastPollerAt;
     char stage[32];
 } SwitchSnapshot;
+
+typedef struct {
+    char result[32];
+    char reason[SWITCHD_OP_DETAIL_LEN];
+    char revision[SWITCHD_SHA256_LEN];
+    char serial[SWITCHD_NAME_LEN];
+    uint32_t port;
+    uint32_t ticks;
+    uint32_t holds;
+    int64_t lastCycle;
+} SwitchDecision;
+
+typedef struct {
+    bool finished;
+    uint32_t waiting;
+    uint32_t completed;
+    uint32_t ticks;
+    uint64_t deadlineMs;
+    uint64_t stableMs;
+    uint64_t checkpointMs;
+    uint64_t retryMs;
+    unsigned int backoff;
+    char revision[SWITCHD_SHA256_LEN];
+    char serial[SWITCHD_NAME_LEN];
+} SwitchStartup;
 
 struct SwitchDriver;
 typedef struct SwitchDriver SwitchDriver;
@@ -403,6 +432,8 @@ typedef struct {
     size_t alarmCount;
 
     SwitchPolicy policy;
+    SwitchDecision decision; /* stateMutex */
+    SwitchStartup startup;   /* opMutex */
 
     SwitchDriver *driver;
 } SwitchdContext;

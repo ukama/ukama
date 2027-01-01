@@ -7,14 +7,44 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "model.h"
 
+typedef struct {
+    const char *name;
+    int loadMw;
+    int poeClass;
+} PortProfile;
+
+/* Whole watts keep the summed output equal to the Integer32 aggregate. */
+static const PortProfile profile[EMU_MAX_PORTS] = {
+    {"cnode-poe",   6000, 3},
+    {"spare-poe",      0, 0},
+    {"tnode-poe",  12000, 4},
+    {"anode-poe",   8000, 4},
+    {"external-5",     0, 0},
+    {"external-6",     0, 0},
+    {"external-7",     0, 0},
+    {"uplink",         0, 0},
+    {"sfp-9",          0, 0},
+    {"sfp-10",         0, 0}
+};
+
+static int current_ma(int powerMw, int voltageMv) {
+
+    if (voltageMv <= 0) {
+        return 0;
+    }
+
+    return (int)(((int64_t)powerMw * 1000 + voltageMv / 2) / voltageMv);
+}
+
 static void model_update_port_counters(EmuPortState *port) {
 
-    uint64_t base;
+    uint64_t base = 0;
 
     if (!port || !port->present || !port->linkUp) {
         return;
@@ -39,71 +69,36 @@ static void model_update_port_counters(EmuPortState *port) {
 
 void model_recompute(EmuModel *model) {
 
-    size_t i;
-    int poeUsed;
-    int poeAlarm;
-    int linkAlarm;
-
-    i = 0;
-    poeUsed = 0;
-    poeAlarm = 0;
-    linkAlarm = 0;
+    EmuPortState *port = NULL;
+    size_t i = 0;
+    int poeUsed = 0;
+    int poeAlarm = 0;
+    int linkAlarm = 0;
+    int empty = 0;
 
     for (i = 0; i < model->portCount; i++) {
-        EmuPortState *port;
-
         port = &model->ports[i];
+        empty = model->faults.emptyPortId == (int)port->id;
+        port->poeOperStatus = port->poeSupported && port->poeAdminEnabled &&
+                              !port->faultPoe && !empty && profile[i].loadMw > 0;
+        port->poePowerMw = port->poeOperStatus ? profile[i].loadMw : 0;
+        port->poeVoltageMv = port->poeOperStatus ? 52000 : 0;
+        port->poeCurrentMa = current_ma(port->poePowerMw, port->poeVoltageMv);
+        poeUsed += port->poePowerMw;
 
-        if (!port->adminUp) {
+        if (!port->adminUp || port->faultLink) {
             port->linkUp = 0;
-            port->speedMbps = 0;
-        } else if (!port->faultLink &&
-                   (port->id <= 3 || port->id == 9)) {
+        } else if (profile[i].loadMw > 0) {
+            port->linkUp = port->poeOperStatus;
+        } else if (port->id == 8) {
             port->linkUp = 1;
-            port->speedMbps = 1000U;
         }
-
-        if (port->poeSupported && port->poeAdminEnabled &&
-            !port->faultPoe) {
-            port->poeOperStatus = 1;
-
-            switch (port->id) {
-            case 1:
-                port->poePowerMw = 11500;
-                port->poeCurrentMa = 221;
-                break;
-
-            case 2:
-                port->poePowerMw = 6500;
-                port->poeCurrentMa = 125;
-                break;
-
-            case 3:
-                port->poePowerMw = 8000;
-                port->poeCurrentMa = 154;
-                break;
-
-            default:
-                port->poePowerMw = 0;
-                port->poeCurrentMa = 0;
-                break;
-            }
-
-            port->poeVoltageMv = 52000;
-            poeUsed += port->poePowerMw;
-        } else {
-            port->poeOperStatus = port->faultPoe ? 2 : 0;
-            port->poePowerMw = 0;
-            port->poeCurrentMa = 0;
-            port->poeVoltageMv = port->poeSupported ? 52000 : 0;
-        }
+        port->speedMbps = port->linkUp ? 1000U : 0U;
 
         model_update_port_counters(port);
-
         if (port->faultPoe) {
             poeAlarm = 1;
         }
-
         if (port->faultLink) {
             linkAlarm = 1;
         }
@@ -116,96 +111,66 @@ void model_recompute(EmuModel *model) {
         poeAlarm || (poeUsed > model->info.poeBudgetMw);
     model->info.alarmLinkFailure = linkAlarm;
     model->info.systemPowerMw = 25000 + poeUsed;
-    model->info.systemCurrentMa = model->info.systemPowerMw / 48;
+    model->info.systemCurrentMa = current_ma(model->info.systemPowerMw,
+                                             model->info.inputVoltageMv);
     model->info.updatedAt = time(NULL);
 }
 
 static void model_init_default_port(EmuPortState *port, uint32_t id) {
 
+    const PortProfile *config = &profile[id - 1];
+
     memset(port, 0, sizeof(*port));
-
     port->id = id;
-    snprintf(port->name, sizeof(port->name), "port%u", id);
-    snprintf(port->media,
-             sizeof(port->media),
-             "%s",
-             (id <= 8) ? "copper" : "sfp");
+    snprintf(port->name, sizeof(port->name), "%s", config->name);
+    snprintf(port->media, sizeof(port->media), "%s",
+             id <= 8 ? "copper" : "sfp");
 
+    /* Only cNode has power before switch.d applies the site policy. */
     port->present = 1;
-    port->adminUp = 1;
-    port->linkUp = 0;
-    port->speedMbps = 0;
+    port->adminUp = id <= 8;
     port->fullDuplex = 1;
-    port->poeSupported = (id <= 8);
-    port->poeAdminEnabled = 0;
-    port->poeClassId = 0;
+    port->poeSupported = id <= 8;
+    port->poeAdminEnabled = id == 1;
+    port->poeClassId = config->poeClass;
     port->updatedAt = time(NULL);
 }
 
-static void model_apply_ukama_profile(EmuModel *model) {
+static uint64_t monotonic_ticks(void) {
 
-    if (model->portCount >= 1) {
-        snprintf(model->ports[0].name,
-                 sizeof(model->ports[0].name),
-                 "tnode-poe");
-        model->ports[0].linkUp = 1;
-        model->ports[0].speedMbps = 1000U;
-        model->ports[0].poeSupported = 1;
-        model->ports[0].poeAdminEnabled = 1;
-        model->ports[0].poeClassId = 4;
+    struct timespec now = {0};
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return 0;
     }
 
-    if (model->portCount >= 2) {
-        snprintf(model->ports[1].name,
-                 sizeof(model->ports[1].name),
-                 "cnode-poe");
-        model->ports[1].linkUp = 1;
-        model->ports[1].speedMbps = 1000U;
-        model->ports[1].poeSupported = 1;
-        model->ports[1].poeAdminEnabled = 1;
-        model->ports[1].poeClassId = 3;
-    }
+    return (uint64_t)now.tv_sec * 100 + now.tv_nsec / 10000000;
+}
 
-    if (model->portCount >= 3) {
-        snprintf(model->ports[2].name,
-                 sizeof(model->ports[2].name),
-                 "anode-poe");
-        model->ports[2].linkUp = 1;
-        model->ports[2].speedMbps = 1000U;
-        model->ports[2].poeSupported = 1;
-        model->ports[2].poeAdminEnabled = 1;
-        model->ports[2].poeClassId = 4;
-    }
+uint32_t model_uptime_ticks(const EmuModel *model) {
 
-    if (model->portCount >= 4) {
-        snprintf(model->ports[3].name,
-                 sizeof(model->ports[3].name),
-                 "spare-poe");
-        model->ports[3].linkUp = 0;
-        model->ports[3].speedMbps = 0;
-        model->ports[3].poeSupported = 1;
-        model->ports[3].poeAdminEnabled = 0;
-        model->ports[3].poeClassId = 0;
-    }
+    return model->initialTicks +
+           (uint32_t)(monotonic_ticks() - model->startedTicks);
+}
 
-    if (model->portCount >= 9) {
-        snprintf(model->ports[8].name,
-                 sizeof(model->ports[8].name),
-                 "uplink-sfp");
-        snprintf(model->ports[8].media,
-                 sizeof(model->ports[8].media),
-                 "sfp");
-        model->ports[8].linkUp = 1;
-        model->ports[8].speedMbps = 1000U;
-        model->ports[8].poeSupported = 0;
-        model->ports[8].poeAdminEnabled = 0;
-        model->ports[8].poeClassId = 0;
+void model_cold_start(EmuModel *model) {
+
+    size_t i = 0;
+
+    model->startedTicks = monotonic_ticks();
+    model->initialTicks = 0;
+    for (i = 0; i < model->portCount; i++) {
+        model_init_default_port(&model->ports[i], (uint32_t)(i + 1));
     }
+    model_recompute(model);
 }
 
 void model_init(EmuModel *model, const EmuConfig *cfg) {
 
-    size_t i;
+    const char *serial = getenv("SWITCHEMU_SERIAL");
+    const char *uptime = getenv("SWITCHEMU_UPTIME_SEC");
+    unsigned long seconds = 0;
+    char *end = NULL;
 
     memset(model, 0, sizeof(*model));
     pthread_mutex_init(&model->lock, NULL);
@@ -226,7 +191,7 @@ void model_init(EmuModel *model, const EmuConfig *cfg) {
              "Tycon Systems");
     snprintf(model->info.serial,
              sizeof(model->info.serial),
-             "EMU-TYCON-0001");
+             "%s", serial && *serial ? serial : "EMU-TYCON-0001");
     snprintf(model->info.hardwareVersion,
              sizeof(model->info.hardwareVersion),
              "HW-EMU-1.0");
@@ -245,12 +210,13 @@ void model_init(EmuModel *model, const EmuConfig *cfg) {
     model->firmware.state = FW_IDLE;
     model->firmware.stateSince = time(NULL);
 
-    for (i = 0; i < model->portCount; i++) {
-        model_init_default_port(&model->ports[i], (uint32_t)(i + 1));
+    model_cold_start(model);
+    if (uptime && *uptime) {
+        seconds = strtoul(uptime, &end, 10);
+        if (!*end && seconds <= UINT32_MAX / 100) {
+            model->initialTicks = (uint32_t)seconds * 100;
+        }
     }
-
-    model_apply_ukama_profile(model);
-    model_recompute(model);
 }
 
 void model_set_reachable(EmuModel *model, int reachable) {
@@ -295,7 +261,8 @@ int model_set_port_admin(EmuModel *model, unsigned int portId, int up) {
 
 int model_set_port_poe(EmuModel *model, unsigned int portId, int on) {
 
-    if (portId < 1 || portId > 8) {
+    if (portId < 1 || portId > model->portCount ||
+        !model->ports[portId - 1].poeSupported) {
         return STATUS_NOK;
     }
 

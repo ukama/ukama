@@ -80,7 +80,9 @@ void config_print_env_help(void) {
     usys_puts("  SWITCHD_TFTP_PORT              TFTP port");
     usys_puts("  SWITCHD_TFTP_ROOT              TFTP root directory");
     usys_puts("  SWITCHD_STRICT_LINK_ALARMS     true|false");
-    usys_puts("  SWITCHD_SAVE_AFTER_WRITE       true|false");
+    usys_puts("  SWITCHD_PROFILE_PATH           Local commissioning JSON");
+    usys_puts("  SWITCHD_DATA_DIR               Persistent switch state directory");
+    usys_puts("  SWITCHD_CONTROL_TOKEN          Local port and policy API token");
     usys_puts("  SWITCHD_POLICY_PATH            Port policy path");
 }
 
@@ -181,7 +183,6 @@ int config_load(SwitchdConfig *cfg) {
             DEF_TFTP_ROOT);
 
     cfg->strictLinkAlarms = env_bool(ENV_SWITCHD_STRICT_LINK_ALARMS, false);
-    cfg->saveAfterWrite = env_bool(ENV_SWITCHD_SAVE_AFTER_WRITE, true);
     env_str(ENV_SWITCHD_POLICY_PATH,
             cfg->policyPath,
             sizeof(cfg->policyPath),

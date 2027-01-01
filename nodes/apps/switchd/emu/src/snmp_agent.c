@@ -260,11 +260,30 @@ static int parse_request(const uint8_t *buf, size_t len, SnmpRequest *req) {
     return 0;
 }
 
-static int build_response(int32_t reqId, int errStatus,
-                          const uint32_t *oid, size_t oidLen,
-                          int isString, int intVal,
-                          const char *strVal,
-                          uint8_t *out, size_t outLen, size_t *written) {
+static int ber_encode_unsigned(const EmuUnsigned *number, uint8_t *buf,
+                               size_t bufLen, size_t *written) {
+
+    uint8_t bytes[9] = {0};
+    size_t i = sizeof(bytes);
+    uint64_t value = number->value;
+
+    do {
+        bytes[--i] = (uint8_t)value;
+        value >>= 8;
+    } while (value);
+
+    if (bytes[i] & 0x80) {
+        bytes[--i] = 0;
+    }
+    return ber_put_tlv(number->type, bytes + i, sizeof(bytes) - i,
+                       buf, bufLen, written);
+}
+
+static int build_typed_response(int32_t reqId, int errStatus,
+                                const uint32_t *oid, size_t oidLen,
+                                int isString, int intVal, const char *strVal,
+                                const EmuUnsigned *number, uint8_t *out,
+                                size_t outLen, size_t *written) {
     uint8_t oidTlv[256], valTlv[300];
     uint8_t vbContent[600], vbSeq[700], vblSeq[800];
     uint8_t pduContent[900], pdu[1000];
@@ -280,6 +299,10 @@ static int build_response(int32_t reqId, int errStatus,
     if (errStatus != 0) {
         if (ber_put_tlv(ASN_NULL, NULL, 0, valTlv, sizeof(valTlv), &nVal) != 0)
             return -1;
+    } else if (number && number->type) {
+        if (ber_encode_unsigned(number, valTlv, sizeof(valTlv), &nVal) != 0) {
+            return -1;
+        }
     } else if (isString) {
         size_t slen = strVal ? strlen(strVal) : 0;
         if (ber_encode_string(ASN_OCTET_STR, strVal, slen,
@@ -341,90 +364,107 @@ static int build_response(int32_t reqId, int errStatus,
     return 0;
 }
 
+static int build_response(int32_t reqId, int errStatus,
+                          const uint32_t *oid, size_t oidLen,
+                          int isString, int intVal, const char *strVal,
+                          uint8_t *out, size_t outLen, size_t *written) {
+
+    return build_typed_response(reqId, errStatus, oid, oidLen, isString,
+                                intVal, strVal, NULL, out, outLen, written);
+}
+
+static int read_oid(EmuModel *model, const char *oid, EmuUnsigned *number,
+                    int *intVal, int *isString, char *text, size_t size) {
+
+    if (oid_get_unsigned(model, oid, number) == STATUS_OK ||
+        oid_get_int(model, oid, intVal) == STATUS_OK) {
+        return SNMP_ERR_NONE;
+    }
+    if (oid_get_string(model, oid, text, size) == STATUS_OK) {
+        *isString = 1;
+        return SNMP_ERR_NONE;
+    }
+    return SNMP_ERR_NOSUCHNAME;
+}
+
 static void *snmp_main(void *arg) {
-    EmuModel *model = (EmuModel *)arg;
-    uint8_t buf[EMU_SNMP_BUF];
+
+    EmuModel *model = arg;
+    uint8_t buf[EMU_SNMP_BUF] = {0};
 
     while (model->running) {
-        struct sockaddr_in cli;
+        struct sockaddr_in cli = {0};
         socklen_t slen = sizeof(cli);
+        ssize_t bytes = 0;
+        int unreachable = 0;
+        int delayMs = 0;
+        struct timespec ts = {0};
+        SnmpRequest req = {0};
+        char oidStr[256] = {0};
+        char nextStr[256] = {0};
+        uint8_t resp[1500] = {0};
+        size_t respLen = 0;
+        int intVal = 0;
+        char strVal[256] = {0};
+        int isString = 0;
+        int errStatus = SNMP_ERR_NONE;
+        EmuUnsigned number = {0};
+        int result = STATUS_NOK;
+        const char *outcome = "rejected";
+        uint32_t respOid[64] = {0};
+        size_t respOidLen = 0;
 
-        ssize_t bytes = recvfrom(model->snmpFd, buf, sizeof(buf), 0,
-                                 (struct sockaddr *)&cli, &slen);
+        bytes = recvfrom(model->snmpFd, buf, sizeof(buf), 0,
+                         (struct sockaddr *)&cli, &slen);
         if (bytes < 0) {
             if (errno == EINTR) continue;
             if (!model->running) break;
             continue;
         }
 
-        if (model->faults.unreachable || !model->info.reachable) {
+        pthread_mutex_lock(&model->lock);
+        unreachable = model->faults.unreachable || !model->info.reachable;
+        delayMs = model->faults.snmpDelayMs;
+        pthread_mutex_unlock(&model->lock);
+
+        if (unreachable) {
             continue;
         }
-
-        if (model->faults.snmpDelayMs > 0) {
-            struct timespec ts;
-            ts.tv_sec  = model->faults.snmpDelayMs / 1000;
-            ts.tv_nsec = (long)(model->faults.snmpDelayMs % 1000) * 1000000L;
+        if (delayMs > 0) {
+            ts.tv_sec = delayMs / 1000;
+            ts.tv_nsec = (long)(delayMs % 1000) * 1000000L;
             nanosleep(&ts, NULL);
         }
 
-        SnmpRequest req;
         if (parse_request(buf, (size_t)bytes, &req) != 0) {
             continue;
         }
 
-        char oidStr[256];
         oid_to_str(req.oid, req.oidLen, oidStr, sizeof(oidStr));
-
-        uint8_t resp[1500];
-        size_t respLen = 0;
-        int intVal = 0;
-        char strVal[256] = {0};
-        int isString = 0;
-        int errStatus = SNMP_ERR_NONE;
-
-        uint32_t respOid[64];
-        size_t respOidLen = req.oidLen;
+        respOidLen = req.oidLen;
         memcpy(respOid, req.oid, req.oidLen * sizeof(uint32_t));
 
         pthread_mutex_lock(&model->lock);
 
         if (req.pduType == SNMP_GET) {
-            if (oid_get_int(model, oidStr, &intVal) == STATUS_OK) {
-                isString = 0;
-            } else if (oid_get_string(model, oidStr, strVal,
-                                       sizeof(strVal)) == STATUS_OK) {
-                isString = 1;
-            } else {
-                errStatus = SNMP_ERR_NOSUCHNAME;
-            }
-
+            errStatus = read_oid(model, oidStr, &number, &intVal, &isString,
+                                 strVal, sizeof(strVal));
         } else if (req.pduType == SNMP_GETNEXT) {
-            char nextStr[256];
             if (oid_get_next(model, oidStr, nextStr,
                              sizeof(nextStr)) == STATUS_OK) {
                 respOidLen = sizeof(respOid) / sizeof(respOid[0]);
                 str_to_oid(nextStr, respOid, &respOidLen);
-
-                if (oid_get_int(model, nextStr, &intVal) == STATUS_OK) {
-                    isString = 0;
-                } else if (oid_get_string(model, nextStr, strVal,
-                                           sizeof(strVal)) == STATUS_OK) {
-                    isString = 1;
-                } else {
-                    errStatus = SNMP_ERR_NOSUCHNAME;
-                }
+                errStatus = read_oid(model, nextStr, &number, &intVal,
+                                     &isString, strVal, sizeof(strVal));
             } else {
                 errStatus = SNMP_ERR_NOSUCHNAME;
             }
-
         } else if (req.pduType == SNMP_SET) {
-            if (req.hasSetValue) {
-                if (oid_set_int(model, oidStr,
-                                (int)req.setValue) != STATUS_OK) {
-                    errStatus = SNMP_ERR_NOSUCHNAME;
-                }
+            if (req.hasSetValue && req.setValue >= INT32_MIN &&
+                req.setValue <= INT32_MAX &&
+                oid_set_int(model, oidStr, (int)req.setValue) == STATUS_OK) {
                 intVal = (int)req.setValue;
+                outcome = model->faults.ignoreSet ? "ignored" : "ok";
             } else {
                 errStatus = SNMP_ERR_NOSUCHNAME;
             }
@@ -432,10 +472,21 @@ static void *snmp_main(void *arg) {
 
         pthread_mutex_unlock(&model->lock);
 
-        if (build_response(req.reqId, errStatus,
-                           respOid, respOidLen,
-                           isString, intVal, strVal,
-                           resp, sizeof(resp), &respLen) == 0) {
+        if (req.pduType == SNMP_SET) {
+            fprintf(stderr, "SET oid=%s value=%lld result=%s\n",
+                    oidStr, (long long)req.setValue, outcome);
+        }
+
+        if (number.type) {
+            result = build_typed_response(req.reqId, errStatus, respOid,
+                                          respOidLen, 0, 0, NULL, &number,
+                                          resp, sizeof(resp), &respLen);
+        } else {
+            result = build_response(req.reqId, errStatus, respOid, respOidLen,
+                                    isString, intVal, strVal,
+                                    resp, sizeof(resp), &respLen);
+        }
+        if (result == 0) {
             sendto(model->snmpFd, resp, respLen, 0,
                    (struct sockaddr *)&cli, slen);
         }

@@ -17,6 +17,7 @@
 #include "config.h"
 #include "driver.h"
 #include "policy.h"
+#include "reconcile.h"
 #include "switchd.h"
 #include "snapshot.h"
 #include "jserdes.h"
@@ -156,6 +157,7 @@ static void *poller_main(void *arg) {
             }
             groups = 0;
         }
+        reconcile_tick(ctx);
         sleep(1);
     }
 
@@ -395,125 +397,27 @@ SwitchPortState *switchd_get_port(SwitchdContext *ctx, uint32_t portId) {
     return NULL;
 }
 
-static int check_port(SwitchdContext *ctx, uint32_t portId, bool requirePoe) {
+int switchd_control(SwitchdContext *ctx, uint32_t portId,
+                    SwitchPolicyAction action, int offMs, int64_t cycleId,
+                    char *detail, size_t size) {
 
-    SwitchdContext *view = snapshot_read(ctx);
-    SwitchPortState *port = NULL;
-    uint32_t field = requirePoe ? SWITCH_PORT_POE_SUPPORT : SWITCH_PORT_ADMIN;
+    SwitchdOperationType type = SWITCHD_OP_PORT_POE_SET;
     int ret = SWITCHD_OK;
 
-    if (!view) {
-        return SWITCHD_ERR_NOMEM;
+    if (action == SWITCH_POLICY_ACTION_ADMIN_UP ||
+        action == SWITCH_POLICY_ACTION_ADMIN_DOWN) {
+        type = SWITCHD_OP_PORT_ADMIN_SET;
+    } else if (action == SWITCH_POLICY_ACTION_POE_CYCLE) {
+        type = SWITCHD_OP_PORT_POE_CYCLE;
     }
-    port = switchd_get_port(view, portId);
-    if (!view->snapshot.ports.fresh) {
-        ret = SWITCHD_ERR_STATE;
-    } else if (!port) {
-        ret = SWITCHD_ERR_NOTFOUND;
-    } else if (!port->present || !(port->quality.valid & field)) {
-        ret = SWITCHD_ERR_STATE;
-    } else if (requirePoe && !port->poeSupported) {
-        ret = SWITCHD_ERR_UNSUPPORTED;
-    }
-    free(view);
-    return ret;
-}
-
-int switchd_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up) {
-    int ret = check_port(ctx, portId, false);
-
+    ret = op_begin(ctx, type, portId, policy_action_to_str(action));
     if (ret != SWITCHD_OK) {
+        snprintf(detail, size, "another operation is in progress");
         return ret;
     }
 
-    ret = op_begin(ctx,
-                   SWITCHD_OP_PORT_ADMIN_SET,
-                   portId,
-                   up ? "admin up" : "admin down");
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.set_port_admin(ctx, portId, up);
-    if (ret == SWITCHD_OK && ctx->config.saveAfterWrite &&
-        ctx->driver->ops.save_config) {
-        (void)ctx->driver->ops.save_config(ctx);
-    }
-    pthread_mutex_unlock(&ctx->driverMutex);
-
-    if (ret == SWITCHD_OK) {
-        (void)switchd_refresh_ports(ctx);
-    }
-    op_end(ctx, ret, (ret == SWITCHD_OK) ? "ok" : "set admin failed");
-    return ret;
-}
-
-int switchd_set_port_poe(SwitchdContext *ctx, uint32_t portId, bool on) {
-    int ret = check_port(ctx, portId, true);
-
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    ret = op_begin(ctx,
-                   SWITCHD_OP_PORT_POE_SET,
-                   portId,
-                   on ? "poe on" : "poe off");
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.set_port_poe(ctx, portId, on);
-    if (ret == SWITCHD_OK && ctx->config.saveAfterWrite &&
-        ctx->driver->ops.save_config) {
-        (void)ctx->driver->ops.save_config(ctx);
-    }
-    pthread_mutex_unlock(&ctx->driverMutex);
-
-    if (ret == SWITCHD_OK) {
-        (void)switchd_refresh_ports(ctx);
-    }
-    op_end(ctx, ret, (ret == SWITCHD_OK) ? "ok" : "set poe failed");
-    return ret;
-}
-
-int switchd_cycle_port_poe(SwitchdContext *ctx, uint32_t portId, int offMs) {
-    struct timespec ts = {0};
-    int ret = check_port(ctx, portId, true);
-
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    ret = op_begin(ctx, SWITCHD_OP_PORT_POE_CYCLE, portId, "poe cycle");
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.set_port_poe(ctx, portId, false);
-    pthread_mutex_unlock(&ctx->driverMutex);
-
-    if (ret == SWITCHD_OK) {
-        ts.tv_sec = offMs / 1000;
-        ts.tv_nsec = (long)(offMs % 1000) * 1000000L;
-        nanosleep(&ts, NULL);
-
-        pthread_mutex_lock(&ctx->driverMutex);
-        ret = ctx->driver->ops.set_port_poe(ctx, portId, true);
-        if (ret == SWITCHD_OK && ctx->config.saveAfterWrite &&
-            ctx->driver->ops.save_config) {
-            (void)ctx->driver->ops.save_config(ctx);
-        }
-        pthread_mutex_unlock(&ctx->driverMutex);
-    }
-
-    if (ret == SWITCHD_OK) {
-        (void)switchd_refresh_ports(ctx);
-    }
-    op_end(ctx, ret, (ret == SWITCHD_OK) ? "ok" : "poe cycle failed");
+    ret = reconcile_manual(ctx, portId, action, offMs, cycleId, detail, size);
+    op_end(ctx, ret, detail);
     return ret;
 }
 

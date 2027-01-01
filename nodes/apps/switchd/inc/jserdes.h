@@ -11,13 +11,10 @@
 
 #include "switchd.h"
 
-bool json_deserialize_bool_request(const URequest *request,
-                                   const char *key,
-                                   bool *value);
-
-bool json_deserialize_int_request(const URequest *request,
-                                  const char *key,
-                                  int *value);
+bool json_deserialize_port_request(const URequest *request,
+                                   SwitchdOperationType type,
+                                   SwitchPolicyAction *action,
+                                   int *offMs, int64_t *cycleId);
 
 bool json_deserialize_firmware_stage_request(const URequest *request,
                                              char *path,

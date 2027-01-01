@@ -52,6 +52,7 @@ typedef struct {
     const uint32_t *oid;
     size_t oidLen;
     size_t baseLen;
+    const SnmpValue *setValue;
 } SnmpRequest;
 
 static size_t ber_put_len(uint8_t *buf, size_t len) {
@@ -589,12 +590,8 @@ static int decode_binding(const SnmpRequest *request, BerCursor binding,
         return SWITCHD_ERR_PROTOCOL;
     }
 
-    if (request->type == SNMP_SET) {
-        return SWITCHD_OK;
-    }
-
     order = compare_oid(vb.oid, vb.oidLen, request->oid, request->oidLen);
-    if (request->type == SNMP_GET && order != 0) {
+    if (request->type != SNMP_GETNEXT && order != 0) {
         return SWITCHD_ERR_PROTOCOL;
     }
 
@@ -628,6 +625,22 @@ static int decode_binding(const SnmpRequest *request, BerCursor binding,
         return SWITCHD_ERR_PROTOCOL;
     }
 
+    /* A successful SET echoes the requested varbind. It is not readback. */
+    if (request->type == SNMP_SET) {
+        if (!request->setValue || vb.value.type != request->setValue->type) {
+            return SWITCHD_ERR_PROTOCOL;
+        }
+        if (vb.value.type == SNMP_VALUE_INT) {
+            return vb.value.intValue == request->setValue->intValue ?
+                   SWITCHD_OK : SWITCHD_ERR_PROTOCOL;
+        }
+        if (vb.value.type == SNMP_VALUE_STRING &&
+            !strcmp(vb.value.stringValue, request->setValue->stringValue)) {
+            return SWITCHD_OK;
+        }
+        return SWITCHD_ERR_PROTOCOL;
+    }
+
     *out = vb;
     return SWITCHD_OK;
 }
@@ -656,9 +669,8 @@ static int parse_response(const uint8_t *buf, size_t len,
         return SWITCHD_ERR_PROTOCOL;
     }
 
-    if (request->type != SNMP_SET &&
-        (version != 1 || community.len != strlen(request->community) ||
-         memcmp(community.data, request->community, community.len))) {
+    if (version != 1 || community.len != strlen(request->community) ||
+        memcmp(community.data, request->community, community.len)) {
         return SWITCHD_ERR_PROTOCOL;
     }
 
@@ -778,6 +790,7 @@ static int snmp_request(SnmpSession *s,
     ssize_t n = 0;
     int sockFd = -1;
     int attempt = 0;
+    int retries = 0;
     int timeoutMs = 0;
     int ret = SWITCHD_OK;
 
@@ -795,6 +808,7 @@ static int snmp_request(SnmpSession *s,
     request.oid = oid;
     request.oidLen = oidLen;
     request.baseLen = baseLen;
+    request.setValue = setVal;
 
     if (build_request(pduType,
                       s->community,
@@ -834,7 +848,9 @@ static int snmp_request(SnmpSession *s,
         return SWITCHD_ERR_INVAL;
     }
 
-    for (attempt = 0; attempt <= s->retries; attempt++) {
+    /* A lost reply does not tell us whether a SET took effect. */
+    retries = pduType == SNMP_SET ? 0 : s->retries;
+    for (attempt = 0; attempt <= retries; attempt++) {
         timeoutMs = s->timeoutMs > 0 ? s->timeoutMs : 500;
         ret = limit_timeout(deadlineMs, &timeoutMs);
         if (ret != SWITCHD_OK) {
@@ -884,7 +900,7 @@ static int snmp_request(SnmpSession *s,
                       s->port,
                       oidStr,
                       attempt + 1,
-                      s->retries + 1);
+                      retries + 1);
             continue;
         }
 
@@ -897,9 +913,6 @@ static int snmp_request(SnmpSession *s,
                       s->port,
                       oidStr,
                       errno);
-            if (pduType == SNMP_SET) {
-                continue;
-            }
             close(sockFd);
             return SWITCHD_ERR_IO;
         }
@@ -910,11 +923,10 @@ static int snmp_request(SnmpSession *s,
             return ret;
         }
 
-        if ((size_t)n > sizeof(resp) ||
-            (pduType != SNMP_SET &&
-             (peerLen != sizeof(peer) || peer.sin_family != AF_INET ||
-              peer.sin_addr.s_addr != addr.sin_addr.s_addr ||
-              peer.sin_port != addr.sin_port))) {
+        if ((size_t)n > sizeof(resp) || peerLen != sizeof(peer) ||
+            peer.sin_family != AF_INET ||
+            peer.sin_addr.s_addr != addr.sin_addr.s_addr ||
+            peer.sin_port != addr.sin_port) {
             return SWITCHD_ERR_PROTOCOL;
         }
 
@@ -932,7 +944,7 @@ static int snmp_request(SnmpSession *s,
                   oidStr,
                   n,
                   ret);
-        return pduType == SNMP_SET ? SWITCHD_ERR_SNMP : ret;
+        return ret;
     }
 
     close(sockFd);

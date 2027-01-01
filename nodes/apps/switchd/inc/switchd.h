@@ -69,7 +69,6 @@
 #define ENV_SWITCHD_TFTP_PORT              "SWITCHD_TFTP_PORT"
 #define ENV_SWITCHD_TFTP_ROOT              "SWITCHD_TFTP_ROOT"
 #define ENV_SWITCHD_STRICT_LINK_ALARMS     "SWITCHD_STRICT_LINK_ALARMS"
-#define ENV_SWITCHD_SAVE_AFTER_WRITE       "SWITCHD_SAVE_AFTER_WRITE"
 #define ENV_SWITCHD_POLICY_PATH            "SWITCHD_POLICY_PATH"
 
 typedef struct _u_instance UInst;
@@ -91,9 +90,9 @@ int switchd_refresh_info(SwitchdContext *ctx);
 int switchd_refresh_ports(SwitchdContext *ctx);
 int switchd_refresh_kpis(SwitchdContext *ctx);
 
-int switchd_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up);
-int switchd_set_port_poe(SwitchdContext *ctx, uint32_t portId, bool on);
-int switchd_cycle_port_poe(SwitchdContext *ctx, uint32_t portId, int offMs);
+int switchd_control(SwitchdContext *ctx, uint32_t portId,
+                    SwitchPolicyAction action, int offMs, int64_t cycleId,
+                    char *detail, size_t size);
 int switchd_stage_firmware(SwitchdContext *ctx,
                            const char *path,
                            const char *version,

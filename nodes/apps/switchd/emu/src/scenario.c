@@ -18,12 +18,7 @@ int scenario_apply(EmuModel *model, const char *name) {
     snprintf(model->activeScenario, sizeof(model->activeScenario), "%s",
              (name != NULL) ? name : DEF_SCENARIO);
 
-    model->faults.snmpDelayMs = 0;
-    model->faults.unreachable = 0;
-    model->faults.flapPortId  = 0;
-    model->faults.flapPeriodSec = 0;
-    model->faults.tftpFail    = 0;
-    model->faults.snmpSetFail = 0;
+    memset(&model->faults, 0, sizeof(model->faults));
     model->firmware.applyShouldFail = 0;
     model->info.systemTempC = 40;
     model_set_reachable(model, 1);
@@ -33,8 +28,21 @@ int scenario_apply(EmuModel *model, const char *name) {
         model->ports[i].faultLink = 0;
     }
 
+    model->ports[2].poeSupported = 1;
     if (name == NULL || strcmp(name, "normal") == 0) {
-        ;
+        /* Preserve the current port settings when clearing a fault. */
+    } else if (strcmp(name, "switch_reboot") == 0) {
+        model_cold_start(model);
+    } else if (strcmp(name, "read_only") == 0) {
+        model->faults.snmpSetFail = 1;
+    } else if (strcmp(name, "empty_port3") == 0) {
+        model->faults.emptyPortId = 3;
+    } else if (strcmp(name, "set_ignored") == 0) {
+        model->faults.ignoreSet = 1;
+    } else if (strcmp(name, "readback_fail") == 0) {
+        model->faults.readbackFail = 1;
+    } else if (strcmp(name, "wrong_profile") == 0) {
+        model->ports[2].poeSupported = 0;
     } else if (strcmp(name, "high_temp") == 0) {
         model->info.systemTempC = 78;
     } else if (strcmp(name, "poe_fault_port4") == 0) {

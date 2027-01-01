@@ -35,60 +35,75 @@ static bool load_request_json(const URequest *request, JsonObj **json) {
     return (*json != NULL);
 }
 
-bool json_deserialize_bool_request(const URequest *request,
-                                   const char *key,
-                                   bool *value) {
+bool json_deserialize_port_request(const URequest *request,
+                                   SwitchdOperationType type,
+                                   SwitchPolicyAction *action,
+                                   int *offMs, int64_t *cycleId) {
 
-    JsonObj *json;
-    JsonObj *entry;
+    JsonObj *json = NULL;
+    JsonObj *source = NULL;
+    JsonObj *value = NULL;
+    JsonObj *duration = NULL;
+    json_int_t delay = 0;
+    json_int_t id = 0;
+    size_t fields = 1;
+    bool valid = false;
 
-    if (key == NULL || value == NULL) {
+    if (!request || !request->binary_body || !action || !offMs || !cycleId) {
         return false;
     }
-
-    json = NULL;
-    if (!load_request_json(request, &json)) {
-        return false;
+    json = json_loadb((const char *)request->binary_body,
+                      request->binary_body_length, JSON_REJECT_DUPLICATES, NULL);
+    if (!json_is_object(json)) {
+        goto done;
     }
 
-    entry = json_object_get(json, key);
-    if (entry == NULL || !json_is_boolean(entry)) {
-        json_free(&json);
-        return false;
+    /* Accept legacy source metadata. It never authorizes a command. */
+    source = json_object_get(json, JTAG_SOURCE);
+    if (source) {
+        if (!json_is_string(source)) {
+            goto done;
+        }
+        fields++;
     }
 
-    *value = json_is_true(entry);
-    json_free(&json);
-
-    return true;
-}
-
-bool json_deserialize_int_request(const URequest *request,
-                                  const char *key,
-                                  int *value) {
-
-    JsonObj *json;
-    JsonObj *entry;
-
-    if (key == NULL || value == NULL) {
-        return false;
+    switch (type) {
+    case SWITCHD_OP_PORT_ADMIN_SET:
+        value = json_object_get(json, JTAG_UP);
+        if (!json_is_boolean(value)) {
+            goto done;
+        }
+        *action = json_is_true(value) ? SWITCH_POLICY_ACTION_ADMIN_UP :
+                                        SWITCH_POLICY_ACTION_ADMIN_DOWN;
+        break;
+    case SWITCHD_OP_PORT_POE_SET:
+        value = json_object_get(json, JTAG_ON);
+        if (!json_is_boolean(value)) {
+            goto done;
+        }
+        *action = json_is_true(value) ? SWITCH_POLICY_ACTION_POE_ON :
+                                        SWITCH_POLICY_ACTION_POE_OFF;
+        break;
+    case SWITCHD_OP_PORT_POE_CYCLE:
+        duration = json_object_get(json, JTAG_OFF_MS);
+        id = json_integer_value(json_object_get(json, "request_id"));
+        delay = duration ? json_integer_value(duration) : *offMs;
+        if (id <= 0 || delay < 100 || delay > 30000) {
+            goto done;
+        }
+        fields += duration ? 1 : 0;
+        *action = SWITCH_POLICY_ACTION_POE_CYCLE;
+        *cycleId = id;
+        *offMs = (int)delay;
+        break;
+    default:
+        goto done;
     }
+    valid = json_object_size(json) == fields;
 
-    json = NULL;
-    if (!load_request_json(request, &json)) {
-        return false;
-    }
-
-    entry = json_object_get(json, key);
-    if (entry == NULL || !json_is_integer(entry)) {
-        json_free(&json);
-        return false;
-    }
-
-    *value = (int)json_integer_value(entry);
-    json_free(&json);
-
-    return true;
+done:
+    json_decref(json);
+    return valid;
 }
 
 bool json_deserialize_firmware_stage_request(const URequest *request,

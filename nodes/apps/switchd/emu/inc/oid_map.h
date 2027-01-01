@@ -5,6 +5,19 @@
 
 #include "types.h"
 
+enum {
+    EMU_COUNTER32 = 0x41,
+    EMU_GAUGE32 = 0x42,
+    EMU_TIMETICKS = 0x43,
+    EMU_COUNTER64 = 0x46
+};
+
+typedef struct {
+    uint8_t type;
+    uint64_t value;
+} EmuUnsigned;
+
+int oid_get_unsigned(EmuModel *model, const char *oid, EmuUnsigned *number);
 int oid_get_string(EmuModel *model, const char *oid, char *buf, size_t len);
 int oid_get_int(EmuModel *model, const char *oid, int *value);
 int oid_set_int(EmuModel *model, const char *oid, int value);

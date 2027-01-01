@@ -23,6 +23,10 @@
 #include "usys_log.h"
 
 /* Standard IF-MIB/MIB-II */
+static const uint32_t OID_sysUpTime[] = {
+    1, 3, 6, 1, 2, 1, 1, 3, 0
+};
+
 static const uint32_t OID_ifNumber[] = {
     1, 3, 6, 1, 2, 1, 2, 1, 0
 };
@@ -733,38 +737,118 @@ static int tycon_refresh_kpis(SwitchdContext *ctx, SwitchKpis *kpis) {
     return SWITCHD_OK;
 }
 
-static int tycon_set_port_admin(SwitchdContext *ctx,
-                                uint32_t portId,
-                                bool up) {
+/* Bound direct GETs independently of the column walk configuration.
+ * The transport never retries a SET. */
+#define CONTROL_MAX_RETRIES 2
 
-    TyconPriv *priv;
-    uint32_t oid[32];
-    size_t n;
+static int control_get(SnmpSession *session, const uint32_t *oid,
+                       size_t oidLen, SnmpVarBind *vb) {
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    n    = sizeof(OID_ifAdminStatus) / sizeof(OID_ifAdminStatus[0]);
+    SnmpSession readSession = *session;
 
-    memcpy(oid, OID_ifAdminStatus, n * sizeof(uint32_t));
-    oid[n++] = portId;
-
-    return snmp_set_integer(&priv->session, oid, n, up ? 1 : 2);
+    if (readSession.retries > CONTROL_MAX_RETRIES) {
+        readSession.retries = CONTROL_MAX_RETRIES;
+    }
+    return snmp_get(&readSession, oid, oidLen, vb);
 }
 
-static int tycon_set_port_poe(SwitchdContext *ctx,
-                              uint32_t portId,
-                              bool on) {
+static int tycon_get_uptime(SwitchdContext *ctx, uint32_t *ticks) {
 
-    TyconPriv *priv;
-    uint32_t oid[32];
-    size_t n;
+    TyconPriv *priv = NULL;
+    SnmpVarBind vb = {0};
+    int ret = SWITCHD_OK;
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    n    = sizeof(OID_poeAdmin) / sizeof(OID_poeAdmin[0]);
+    if (!ctx || !ctx->driver || !ctx->driver->priv || !ticks) {
+        return SWITCHD_ERR_INVAL;
+    }
+    priv = ctx->driver->priv;
+    ret = control_get(&priv->session, OID_sysUpTime,
+                      OID_SIZE(OID_sysUpTime), &vb);
+    if (ret != SWITCHD_OK) {
+        return ret;
+    }
 
-    memcpy(oid, OID_poeAdmin, n * sizeof(uint32_t));
-    oid[n++] = portId;
+    /* The SNMP decoder reserves SNMP_VALUE_UINT for TimeTicks. */
+    if (vb.value.type != SNMP_VALUE_UINT || vb.value.uintValue > UINT32_MAX) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    *ticks = (uint32_t)vb.value.uintValue;
+    return SWITCHD_OK;
+}
 
-    return snmp_set_integer(&priv->session, oid, n, on ? 1 : 0);
+/* ifAdminStatus is up(1)/down(2). Tycon PoE admin is on(1)/off(0).
+ * Read the configured state, never infer it from link or PoE delivery. */
+static int port_control(SwitchdContext *ctx, uint32_t portId,
+                        SwitchPortField field, bool write, bool *enabled) {
+
+    TyconPriv *priv = NULL;
+    SnmpVarBind vb = {0};
+    uint32_t oid[32] = {0};
+    size_t len = 0;
+    int32_t off = 0;
+    bool actual = false;
+    int ret = SWITCHD_OK;
+
+    if (!ctx || !ctx->driver || !ctx->driver->priv || !enabled ||
+        !portId || portId > INT32_MAX) {
+        return SWITCHD_ERR_INVAL;
+    }
+    priv = ctx->driver->priv;
+    if (field == SWITCH_PORT_ADMIN) {
+        memcpy(oid, OID_ifAdminStatus, sizeof(OID_ifAdminStatus));
+        len = OID_SIZE(OID_ifAdminStatus);
+        off = 2;
+    } else if (field == SWITCH_PORT_POE_ADMIN) {
+        memcpy(oid, OID_poeAdmin, sizeof(OID_poeAdmin));
+        len = OID_SIZE(OID_poeAdmin);
+    } else {
+        return SWITCHD_ERR_INVAL;
+    }
+    oid[len++] = portId;
+
+    if (write) {
+        ret = snmp_set_integer(&priv->session, oid, len, *enabled ? 1 : off);
+        if (ret != SWITCHD_OK) {
+            return ret;
+        }
+    }
+
+    /* snmp_get checks the exact response OID, including the port index. */
+    ret = control_get(&priv->session, oid, len, &vb);
+    if (ret != SWITCHD_OK) {
+        return ret;
+    }
+    if (vb.value.type != SNMP_VALUE_INT ||
+        (vb.value.intValue != 1 && vb.value.intValue != off)) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    actual = vb.value.intValue == 1;
+    if (write && actual != *enabled) {
+        return SWITCHD_ERR_STATE;
+    }
+    *enabled = actual;
+    return SWITCHD_OK;
+}
+
+static int tycon_get_port_admin(SwitchdContext *ctx, uint32_t portId,
+                                bool *up) {
+
+    return port_control(ctx, portId, SWITCH_PORT_ADMIN, false, up);
+}
+
+static int tycon_get_port_poe(SwitchdContext *ctx, uint32_t portId, bool *on) {
+
+    return port_control(ctx, portId, SWITCH_PORT_POE_ADMIN, false, on);
+}
+
+static int tycon_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up) {
+
+    return port_control(ctx, portId, SWITCH_PORT_ADMIN, true, &up);
+}
+
+static int tycon_set_port_poe(SwitchdContext *ctx, uint32_t portId, bool on) {
+
+    return port_control(ctx, portId, SWITCH_PORT_POE_ADMIN, true, &on);
 }
 
 static int tycon_save_config(SwitchdContext *ctx) {
@@ -881,6 +965,9 @@ int tycon_driver_attach(SwitchdContext *ctx) {
     driver->ops.refresh_info   = tycon_refresh_info;
     driver->ops.refresh_ports  = tycon_refresh_ports;
     driver->ops.refresh_kpis   = tycon_refresh_kpis;
+    driver->ops.get_uptime     = tycon_get_uptime;
+    driver->ops.get_port_admin = tycon_get_port_admin;
+    driver->ops.get_port_poe   = tycon_get_port_poe;
     driver->ops.set_port_admin = tycon_set_port_admin;
     driver->ops.set_port_poe   = tycon_set_port_poe;
     driver->ops.save_config    = tycon_save_config;

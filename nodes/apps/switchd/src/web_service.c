@@ -6,6 +6,7 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <arpa/inet.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -15,6 +16,7 @@
 #include "jserdes.h"
 #include "json_types.h"
 #include "policy.h"
+#include "reconcile.h"
 #include "switchd.h"
 #include "snapshot.h"
 #include "utils.h"
@@ -28,23 +30,25 @@ static void ws_setup_unsupported_methods(UInst *serviceInst,
                                          const char *allowed,
                                          const char *prefix,
                                          const char *resource) {
+    unsigned int priority = !strcmp(resource, "ports/:id") ? 1 : 0;
+
     if (strcmp(allowed, "GET") != 0) {
-        ulfius_add_endpoint_by_val(serviceInst, "GET", prefix, resource, 0,
+        ulfius_add_endpoint_by_val(serviceInst, "GET", prefix, resource, priority,
                                    &web_service_cb_not_allowed,
                                    (void *)allowed);
     }
     if (strcmp(allowed, "POST") != 0) {
-        ulfius_add_endpoint_by_val(serviceInst, "POST", prefix, resource, 0,
+        ulfius_add_endpoint_by_val(serviceInst, "POST", prefix, resource, priority,
                                    &web_service_cb_not_allowed,
                                    (void *)allowed);
     }
     if (strcmp(allowed, "PUT") != 0) {
-        ulfius_add_endpoint_by_val(serviceInst, "PUT", prefix, resource, 0,
+        ulfius_add_endpoint_by_val(serviceInst, "PUT", prefix, resource, priority,
                                    &web_service_cb_not_allowed,
                                    (void *)allowed);
     }
     if (strcmp(allowed, "DELETE") != 0) {
-        ulfius_add_endpoint_by_val(serviceInst, "DELETE", prefix, resource, 0,
+        ulfius_add_endpoint_by_val(serviceInst, "DELETE", prefix, resource, priority,
                                    &web_service_cb_not_allowed,
                                    (void *)allowed);
     }
@@ -90,51 +94,64 @@ static SwitchdContext *ws_ctx(void *epConfig) {
     return (SwitchdContext *)epConfig;
 }
 
-static void ws_get_source(const URequest *request, char *source, size_t len) {
-    JsonErrObj err;
-    JsonObj *json;
-    JsonObj *entry;
-    const char *value;
+static bool ws_loopback(const struct sockaddr *peer) {
 
-    if (source == NULL || len == 0) {
-        return;
+    const struct sockaddr_in *v4 = (const struct sockaddr_in *)peer;
+    const struct sockaddr_in6 *v6 = (const struct sockaddr_in6 *)peer;
+
+    if (!peer) {
+        return false;
     }
-
-    source[0] = '\0';
-    if (request == NULL || request->binary_body == NULL ||
-        request->binary_body_length == 0) {
-        return;
+    if (peer->sa_family == AF_INET) {
+        return (ntohl(v4->sin_addr.s_addr) >> 24) == 127;
     }
+    return peer->sa_family == AF_INET6 &&
+           (IN6_IS_ADDR_LOOPBACK(&v6->sin6_addr) ||
+            (IN6_IS_ADDR_V4MAPPED(&v6->sin6_addr) &&
+             v6->sin6_addr.s6_addr[12] == 127));
+}
 
-    memset(&err, 0, sizeof(err));
-    json = json_loadb((const char *)request->binary_body,
-                      request->binary_body_length,
-                      0,
-                      &err);
-    if (json == NULL) {
-        return;
+static bool ws_control_authorized(const URequest *request) {
+
+    const char *token = getenv("SWITCHD_CONTROL_TOKEN");
+    const char *auth = NULL;
+    size_t len = token ? strlen(token) : 0;
+    size_t i = 0;
+    volatile unsigned char diff = 0;
+
+    if (len < 32 || !request || !request->map_header ||
+        !ws_loopback(request->client_address)) {
+        return false;
     }
-
-    entry = json_object_get(json, JTAG_SOURCE);
-    if (entry != NULL && json_is_string(entry)) {
-        value = json_string_value(entry);
-        snprintf(source, len, "%s", value ? value : "");
+    auth = u_map_get_case(request->map_header, "Authorization");
+    if (!auth || strncmp(auth, "Bearer ", 7) || strlen(auth + 7) != len) {
+        return false;
     }
-
-    json_decref(json);
+    for (i = 0; i < len; i++) {
+        diff |= (unsigned char)(auth[7 + i] ^ token[i]);
+    }
+    return diff == 0;
 }
 
 static int ws_policy_reply(UResponse *response,
                            int ret,
                            const char *detail) {
-    JsonObj *json;
+    JsonObj *json = json_object();
 
-    json = json_object();
     json_object_set_new(json,
                         JTAG_ERROR,
                         json_string(switch_error_to_str(ret)));
     json_object_set_new(json, JTAG_DETAIL, json_string(detail ? detail : ""));
 
+    if (ret == SWITCHD_ERR_STATE) {
+        return ws_reply_json(response, HttpStatus_ServiceUnavailable, json);
+    }
+    if (ret == SWITCHD_ERR_BUSY) {
+        return ws_reply_json(response, HttpStatus_Conflict, json);
+    }
+    if (ret == SWITCHD_ERR_UNSUPPORTED) {
+        return ws_reply_json(response, HttpStatus_NotImplemented, json);
+    }
     if (ret == SWITCHD_ERR_AUTH) {
         return ws_reply_json(response, HttpStatus_Forbidden, json);
     }
@@ -170,15 +187,28 @@ static int ws_cached(SwitchdContext *ctx, UResponse *response, int status,
 }
 
 static int ws_get_port_id(const URequest *request, uint32_t *portId) {
-    const char *value;
 
-    value = u_map_get(request->map_url, "id");
-    if (value == NULL || *value == '\0') {
+    const char *value = NULL;
+    uint32_t id = 0;
+
+    if (!request || !request->map_url || !portId) {
         return STATUS_NOK;
     }
-
-    *portId = (uint32_t)strtoul(value, NULL, 10);
-    return (*portId > 0) ? STATUS_OK : STATUS_NOK;
+    value = u_map_get(request->map_url, "id");
+    if (!value || !*value || *value == '0') {
+        return STATUS_NOK;
+    }
+    while (*value) {
+        if (*value < '0' || *value > '9') {
+            return STATUS_NOK;
+        }
+        id = id * 10 + (uint32_t)(*value++ - '0');
+        if (id > SWITCHD_MAX_PORTS) {
+            return STATUS_NOK;
+        }
+    }
+    *portId = id;
+    return STATUS_OK;
 }
 
 int web_service_cb_ping(const URequest *request,
@@ -216,7 +246,10 @@ int web_service_cb_ready(const URequest *request,
     if (ctx == NULL) {
         status = HttpStatus_ServiceUnavailable;
         reason = "switchd context unavailable";
-    } else if (ctx->op.state == SWITCHD_OP_STATE_FAILED) {
+    } else if (ctx->op.state == SWITCHD_OP_STATE_FAILED &&
+               ctx->op.error != SWITCHD_ERR_AUTH &&
+               ctx->op.error != SWITCHD_ERR_BUSY &&
+               ctx->op.error != SWITCHD_ERR_INVAL) {
         status = HttpStatus_ServiceUnavailable;
         reason = ctx->op.detail[0] ?
                  ctx->op.detail : "switch operation failed";
@@ -346,41 +379,43 @@ int web_service_cb_get_ports_policy(const URequest *request,
     (void)policy_reload_if_changed(ctx);
     json = policy_serialize(ctx);
     pthread_mutex_unlock(&ctx->policyMutex);
+    reconcile_status(ctx, json);
     return ws_reply_json(response, HttpStatus_OK, json);
 }
 
 int web_service_cb_put_ports_policy(const URequest *request,
                                     UResponse *response,
                                     void *epConfig) {
-    SwitchdContext *ctx;
+
+    SwitchdContext *ctx = ws_ctx(epConfig);
     char err[SWITCHD_OP_DETAIL_LEN] = {0};
     JsonObj *json = NULL;
     int ret = SWITCHD_OK;
 
-    ctx = ws_ctx(epConfig);
-    memset(err, 0, sizeof(err));
-
-    if (ctx == NULL || request == NULL || request->binary_body == NULL ||
-        request->binary_body_length == 0) {
-        return ws_reply_text(response,
-                             HttpStatus_BadRequest,
-                             "empty policy body");
+    if (!ws_control_authorized(request)) {
+        return ws_policy_reply(response, SWITCHD_ERR_AUTH,
+                               "trusted local caller required");
     }
-
+    if (!ctx || !request->http_url ||
+        strcmp(request->http_url, "/v1/ports/policy")) {
+        return ws_policy_reply(response, SWITCHD_ERR_INVAL, "bad policy path");
+    }
+    if (pthread_mutex_trylock(&ctx->opMutex) != 0) {
+        return ws_policy_reply(response, SWITCHD_ERR_BUSY, "operation busy");
+    }
     pthread_mutex_lock(&ctx->policyMutex);
-    ret = policy_apply_body(ctx,
-                            (const char *)request->binary_body,
-                            request->binary_body_length,
-                            err,
-                            sizeof(err));
+    ret = policy_apply_body(ctx, (const char *)request->binary_body,
+                            request->binary_body_length, err, sizeof(err));
     if (ret == SWITCHD_OK) {
         json = policy_serialize(ctx);
     }
     pthread_mutex_unlock(&ctx->policyMutex);
+    pthread_mutex_unlock(&ctx->opMutex);
     if (ret != SWITCHD_OK) {
         return ws_policy_reply(response, ret, err);
     }
 
+    reconcile_status(ctx, json);
     return ws_reply_json(response, HttpStatus_OK, json);
 }
 
@@ -431,178 +466,63 @@ int web_service_cb_get_port_kpis(const URequest *request,
     return web_service_cb_get_port(request, response, epConfig);
 }
 
+static int ws_control(const URequest *request, UResponse *response,
+                      SwitchdContext *ctx, SwitchdOperationType type,
+                      const char *suffix) {
+
+    SwitchPolicyAction action = SWITCH_POLICY_ACTION_ADMIN_UP;
+    char detail[SWITCHD_OP_DETAIL_LEN] = {0};
+    char path[SWITCHD_NAME_LEN] = {0};
+    int offMs = ctx ? ctx->config.poeCycleMs : 0;
+    int64_t cycleId = 0;
+    uint32_t portId = 0;
+    int ret = SWITCHD_OK;
+
+    if (!ws_control_authorized(request)) {
+        return ws_policy_reply(response, SWITCHD_ERR_AUTH,
+                               "trusted local caller required");
+    }
+    if (!ctx || ws_get_port_id(request, &portId) != STATUS_OK) {
+        return ws_policy_reply(response, SWITCHD_ERR_INVAL, "bad port id");
+    }
+    snprintf(path, sizeof(path), "/v1/ports/%u/%s", portId, suffix);
+    if (!request->http_url || strcmp(request->http_url, path) ||
+        !json_deserialize_port_request(request, type, &action, &offMs,
+                                       &cycleId)) {
+        return ws_policy_reply(response, SWITCHD_ERR_INVAL,
+                               "invalid port request");
+    }
+
+    ret = switchd_control(ctx, portId, action, offMs, cycleId,
+                          detail, sizeof(detail));
+    if (ret != SWITCHD_OK) {
+        return ws_policy_reply(response, ret, detail);
+    }
+    return ws_reply_text(response, HttpStatus_OK, HttpStatusStr(HttpStatus_OK));
+}
+
 int web_service_cb_post_port_admin(const URequest *request,
                                    UResponse *response,
                                    void *epConfig) {
-    SwitchdContext *ctx;
-    uint32_t portId;
-    bool up;
-    int ret;
-    char source[SWITCHD_NAME_LEN];
-    char err[SWITCHD_OP_DETAIL_LEN];
 
-    ctx = ws_ctx(epConfig);
-    if (ws_get_port_id(request, &portId) != STATUS_OK ||
-        !json_deserialize_bool_request(request, JTAG_UP, &up)) {
-        return ws_reply_text(response,
-                             HttpStatus_BadRequest,
-                             "expected {\"up\":true|false}");
-    }
-
-    ws_get_source(request, source, sizeof(source));
-    memset(err, 0, sizeof(err));
-    pthread_mutex_lock(&ctx->policyMutex);
-    ret = policy_check_action(ctx,
-                              portId,
-                              up ? SWITCH_POLICY_ACTION_ADMIN_UP :
-                                   SWITCH_POLICY_ACTION_ADMIN_DOWN,
-                              source,
-                              err,
-                              sizeof(err));
-    pthread_mutex_unlock(&ctx->policyMutex);
-    if (ret != SWITCHD_OK) {
-        return ws_policy_reply(response, ret, err);
-    }
-
-    ret = switchd_set_port_admin(ctx, portId, up);
-    if (ret == SWITCHD_ERR_STATE) {
-        return ws_reply_text(response, HttpStatus_ServiceUnavailable,
-                             "current port status unavailable");
-    }
-    if (ret == SWITCHD_ERR_BUSY) {
-        return ws_reply_text(response,
-                             HttpStatus_Conflict,
-                             "operation in progress");
-    } else if (ret == SWITCHD_ERR_NOTFOUND) {
-        return ws_reply_text(response,
-                             HttpStatus_NotFound,
-                             "port not found");
-    } else if (ret != SWITCHD_OK) {
-        return ws_reply_text(response,
-                             HttpStatus_InternalServerError,
-                             switch_error_to_str(ret));
-    }
-
-    return ws_reply_text(response, HttpStatus_OK, HttpStatusStr(HttpStatus_OK));
+    return ws_control(request, response, ws_ctx(epConfig),
+                      SWITCHD_OP_PORT_ADMIN_SET, "admin");
 }
 
 int web_service_cb_post_port_poe(const URequest *request,
                                  UResponse *response,
                                  void *epConfig) {
-    SwitchdContext *ctx;
-    uint32_t portId;
-    bool on;
-    int ret;
-    char source[SWITCHD_NAME_LEN];
-    char err[SWITCHD_OP_DETAIL_LEN];
 
-    ctx = ws_ctx(epConfig);
-    if (ws_get_port_id(request, &portId) != STATUS_OK ||
-        !json_deserialize_bool_request(request, JTAG_ON, &on)) {
-        return ws_reply_text(response,
-                             HttpStatus_BadRequest,
-                             "expected {\"on\":true|false}");
-    }
-
-    ws_get_source(request, source, sizeof(source));
-    memset(err, 0, sizeof(err));
-    pthread_mutex_lock(&ctx->policyMutex);
-    ret = policy_check_action(ctx,
-                              portId,
-                              on ? SWITCH_POLICY_ACTION_POE_ON :
-                                   SWITCH_POLICY_ACTION_POE_OFF,
-                              source,
-                              err,
-                              sizeof(err));
-    pthread_mutex_unlock(&ctx->policyMutex);
-    if (ret != SWITCHD_OK) {
-        return ws_policy_reply(response, ret, err);
-    }
-
-    ret = switchd_set_port_poe(ctx, portId, on);
-    if (ret == SWITCHD_ERR_STATE) {
-        return ws_reply_text(response, HttpStatus_ServiceUnavailable,
-                             "current port status unavailable");
-    }
-    if (ret == SWITCHD_ERR_BUSY) {
-        return ws_reply_text(response,
-                             HttpStatus_Conflict,
-                             "operation in progress");
-    } else if (ret == SWITCHD_ERR_NOTFOUND) {
-        return ws_reply_text(response,
-                             HttpStatus_NotFound,
-                             "port not found");
-    } else if (ret == SWITCHD_ERR_UNSUPPORTED) {
-        return ws_reply_text(response,
-                             HttpStatus_NotImplemented,
-                             "PoE not supported on this port");
-    } else if (ret != SWITCHD_OK) {
-        return ws_reply_text(response,
-                             HttpStatus_InternalServerError,
-                             switch_error_to_str(ret));
-    }
-
-    return ws_reply_text(response, HttpStatus_OK, HttpStatusStr(HttpStatus_OK));
+    return ws_control(request, response, ws_ctx(epConfig),
+                      SWITCHD_OP_PORT_POE_SET, "poe");
 }
 
 int web_service_cb_post_port_poe_cycle(const URequest *request,
                                        UResponse *response,
                                        void *epConfig) {
-    SwitchdContext *ctx;
-    uint32_t portId;
-    int offMs;
-    int ret;
-    char source[SWITCHD_NAME_LEN];
-    char err[SWITCHD_OP_DETAIL_LEN];
 
-    ctx = ws_ctx(epConfig);
-    if (ws_get_port_id(request, &portId) != STATUS_OK) {
-        return ws_reply_text(response,
-                             HttpStatus_BadRequest,
-                             "bad port id");
-    }
-
-    ws_get_source(request, source, sizeof(source));
-    memset(err, 0, sizeof(err));
-    pthread_mutex_lock(&ctx->policyMutex);
-    ret = policy_check_action(ctx,
-                              portId,
-                              SWITCH_POLICY_ACTION_POE_CYCLE,
-                              source,
-                              err,
-                              sizeof(err));
-    pthread_mutex_unlock(&ctx->policyMutex);
-    if (ret != SWITCHD_OK) {
-        return ws_policy_reply(response, ret, err);
-    }
-
-    offMs = ctx->config.poeCycleMs;
-    (void)json_deserialize_int_request(request, JTAG_OFF_MS, &offMs);
-
-    ret = switchd_cycle_port_poe(ctx, portId, offMs);
-    if (ret == SWITCHD_ERR_STATE) {
-        return ws_reply_text(response, HttpStatus_ServiceUnavailable,
-                             "current port status unavailable");
-    }
-    if (ret == SWITCHD_ERR_BUSY) {
-        return ws_reply_text(response,
-                             HttpStatus_Conflict,
-                             "operation in progress");
-    } else if (ret == SWITCHD_ERR_NOTFOUND) {
-        return ws_reply_text(response,
-                             HttpStatus_NotFound,
-                             "port not found");
-    } else if (ret == SWITCHD_ERR_UNSUPPORTED) {
-        return ws_reply_text(response,
-                             HttpStatus_NotImplemented,
-                             "PoE not supported on this port");
-    } else if (ret != SWITCHD_OK) {
-        return ws_reply_text(response,
-                             HttpStatus_InternalServerError,
-                             switch_error_to_str(ret));
-    }
-
-    return ws_reply_text(response, HttpStatus_OK, HttpStatusStr(HttpStatus_OK));
+    return ws_control(request, response, ws_ctx(epConfig),
+                      SWITCHD_OP_PORT_POE_CYCLE, "poe/cycle");
 }
 
 int web_service_cb_get_firmware(const URequest *request,
@@ -711,11 +631,34 @@ int web_service_cb_not_allowed(const URequest *request,
                          HttpStatusStr(HttpStatus_MethodNotAllowed));
 }
 
+/* Ulfius also matches /ports/:id for the literal policy resource. */
+static int ws_policy_route(const URequest *request, UResponse *response,
+                           void *epConfig) {
+
+    if (!strcmp(request->http_verb, "PUT")) {
+        web_service_cb_put_ports_policy(request, response, epConfig);
+    } else {
+        web_service_cb_get_ports_policy(request, response, epConfig);
+    }
+    return U_CALLBACK_COMPLETE;
+}
+
 int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
-    if (ulfius_init_instance(serviceInst,
-                             ctx->config.httpPort,
-                             NULL,
-                             NULL) != U_OK) {
+
+    /* Ulfius borrows this address for the lifetime of the service. */
+    static struct sockaddr_in address = {0};
+    struct sockaddr_in *bindAddress = NULL;
+
+    if (strcmp(ctx->config.httpHost, "0.0.0.0")) {
+        address.sin_family = AF_INET;
+        address.sin_port = htons(ctx->config.httpPort);
+        if (inet_pton(AF_INET, ctx->config.httpHost, &address.sin_addr) != 1) {
+            return STATUS_NOK;
+        }
+        bindAddress = &address;
+    }
+    if (ulfius_init_instance(serviceInst, ctx->config.httpPort,
+                             bindAddress, NULL) != U_OK) {
         return STATUS_NOK;
     }
 
@@ -826,7 +769,7 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
                                "/v1/ports/policy",
                                NULL,
                                0,
-                               &web_service_cb_get_ports_policy,
+                               &ws_policy_route,
                                ctx);
 
     ulfius_add_endpoint_by_val(serviceInst,
@@ -834,7 +777,7 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
                                "/v1/ports/policy",
                                NULL,
                                0,
-                               &web_service_cb_put_ports_policy,
+                               &ws_policy_route,
                                ctx);
 
     ulfius_add_endpoint_by_val(serviceInst,
@@ -848,17 +791,17 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
 
     ulfius_add_endpoint_by_val(serviceInst,
                                "GET",
-                               "/v1/ports/:id",
-                               NULL,
-                               0,
+                               "/v1/ports",
+                               ":id",
+                               1,
                                &web_service_cb_get_port,
                                ctx);
     ws_setup_unsupported_methods(serviceInst, "GET", "/v1", "ports/:id");
 
     ulfius_add_endpoint_by_val(serviceInst,
                                "GET",
-                               "/v1/ports/:id/kpis",
-                               NULL,
+                               "/v1/ports",
+                               ":id/kpis",
                                0,
                                &web_service_cb_get_port_kpis,
                                ctx);
@@ -866,8 +809,8 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
 
     ulfius_add_endpoint_by_val(serviceInst,
                                "POST",
-                               "/v1/ports/:id/admin",
-                               NULL,
+                               "/v1/ports",
+                               ":id/admin",
                                0,
                                &web_service_cb_post_port_admin,
                                ctx);
@@ -875,8 +818,8 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
 
     ulfius_add_endpoint_by_val(serviceInst,
                                "POST",
-                               "/v1/ports/:id/poe",
-                               NULL,
+                               "/v1/ports",
+                               ":id/poe",
                                0,
                                &web_service_cb_post_port_poe,
                                ctx);
@@ -884,8 +827,8 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
 
     ulfius_add_endpoint_by_val(serviceInst,
                                "POST",
-                               "/v1/ports/:id/poe/cycle",
-                               NULL,
+                               "/v1/ports",
+                               ":id/poe/cycle",
                                0,
                                &web_service_cb_post_port_poe_cycle,
                                ctx);

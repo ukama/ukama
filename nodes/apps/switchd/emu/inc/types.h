@@ -104,6 +104,10 @@ typedef struct {
     int flapPeriodSec;
     int tftpFail;
     int snmpSetFail;
+    int ignoreSet;
+    int emptyPortId;
+    int readbackFail;
+    char readbackOid[128];
 } EmuFaults;
 
 typedef struct {
@@ -117,6 +121,8 @@ typedef struct {
 
 typedef struct {
     pthread_mutex_t lock;
+    uint64_t startedTicks;
+    uint32_t initialTicks;
     int running;
     int terminate;
     int httpFd;
