@@ -18,6 +18,8 @@
 #include "driver.h"
 #include "policy.h"
 #include "switchd.h"
+#include "snapshot.h"
+#include "jserdes.h"
 #include "tftp_server.h"
 #include "utils.h"
 
@@ -25,52 +27,6 @@
 
 SwitchdContext gSwitchd;
 static TftpServer gTftp;
-
-typedef struct {
-    uint64_t pollerLoops;
-    uint64_t infoAttempts;
-    uint64_t infoSuccess;
-    uint64_t infoFailure;
-    uint64_t kpiAttempts;
-    uint64_t kpiSuccess;
-    uint64_t kpiFailure;
-    uint64_t portAttempts;
-    uint64_t portSuccess;
-    uint64_t portFailure;
-
-    int lastProbeRet;
-    int lastInfoRet;
-    int lastKpisRet;
-    int lastPortsRet;
-
-    time_t pollerStartedAt;
-    time_t lastPollerAt;
-    time_t lastInfoAttemptAt;
-    time_t lastInfoSuccessAt;
-    time_t lastKpisAttemptAt;
-    time_t lastKpisSuccessAt;
-    time_t lastPortsAttemptAt;
-    time_t lastPortsSuccessAt;
-
-    char lastStage[32];
-} SwitchdDebugStats;
-
-static SwitchdDebugStats gDebug;
-
-static void debug_set_stage(const char *stage) {
-    snprintf(gDebug.lastStage, sizeof(gDebug.lastStage), "%s",
-             stage ? stage : "");
-}
-
-static void debug_reset(void) {
-    memset(&gDebug, 0, sizeof(gDebug));
-    gDebug.lastProbeRet = SWITCHD_ERR_INTERNAL;
-    gDebug.lastInfoRet = SWITCHD_ERR_INTERNAL;
-    gDebug.lastKpisRet = SWITCHD_ERR_INTERNAL;
-    gDebug.lastPortsRet = SWITCHD_ERR_INTERNAL;
-    debug_set_stage("init");
-}
-
 
 static void op_reset(SwitchOperation *op) {
     memset(op, 0, sizeof(*op));
@@ -85,6 +41,12 @@ static int op_begin(SwitchdContext *ctx,
         return SWITCHD_ERR_BUSY;
     }
 
+    pthread_mutex_lock(&ctx->stateMutex);
+    if (type == SWITCHD_OP_FW_APPLY && ctx->fw.state != SWITCHD_FW_STAGED) {
+        pthread_mutex_unlock(&ctx->stateMutex);
+        pthread_mutex_unlock(&ctx->opMutex);
+        return SWITCHD_ERR_STATE;
+    }
     ctx->op.id = ++ctx->nextOpId;
     ctx->op.type = type;
     ctx->op.state = SWITCHD_OP_STATE_RUNNING;
@@ -99,10 +61,12 @@ static int op_begin(SwitchdContext *ctx,
              detail ? detail : "");
     ctx->state = (type == SWITCHD_OP_FW_APPLY) ?
                  SWITCHD_STATE_UPDATING : SWITCHD_STATE_BUSY;
+    pthread_mutex_unlock(&ctx->stateMutex);
     return SWITCHD_OK;
 }
 
 static void op_end(SwitchdContext *ctx, int error, const char *detail) {
+    pthread_mutex_lock(&ctx->stateMutex);
     ctx->op.state = (error == SWITCHD_OK) ?
                     SWITCHD_OP_STATE_DONE : SWITCHD_OP_STATE_FAILED;
     ctx->op.error = error;
@@ -111,106 +75,120 @@ static void op_end(SwitchdContext *ctx, int error, const char *detail) {
     if (detail != NULL) {
         snprintf(ctx->op.detail, sizeof(ctx->op.detail), "%s", detail);
     }
-    ctx->state = ctx->info.reachable ?
-                 SWITCHD_STATE_READY : SWITCHD_STATE_DEGRADED;
+    if (!ctx->terminate) {
+        ctx->state = snapshot_ready(ctx, monotonic_msec()) ?
+                     SWITCHD_STATE_READY : SWITCHD_STATE_DEGRADED;
+    }
+    pthread_mutex_unlock(&ctx->stateMutex);
     pthread_mutex_unlock(&ctx->opMutex);
 }
 
+static void set_stage(SwitchdContext *ctx, const char *name) {
+
+    snprintf(ctx->snapshot.stage, sizeof(ctx->snapshot.stage), "%s", name);
+}
+
+static bool stopping(SwitchdContext *ctx) {
+
+    bool stop = false;
+
+    pthread_mutex_lock(&ctx->stateMutex);
+    stop = ctx->terminate;
+    pthread_mutex_unlock(&ctx->stateMutex);
+    return stop;
+}
+
+static bool poll_due(uint64_t nowMs, uint64_t lastMs, int seconds) {
+
+    uint64_t interval = (uint64_t)(seconds > 0 ? seconds : 1) * 1000ULL;
+
+    return nowMs < lastMs || nowMs - lastMs >= interval;
+}
+
 static void *poller_main(void *arg) {
-    SwitchdContext *ctx;
-    uint64_t lastInfo;
-    uint64_t lastKpis;
-    uint64_t lastPorts;
 
-    ctx = (SwitchdContext *)arg;
-    lastInfo = 0;
-    lastKpis = 0;
-    lastPorts = 0;
+    SwitchdContext *ctx = arg;
+    uint64_t nowMs = monotonic_msec();
+    uint64_t lastInfo = nowMs;
+    uint64_t lastKpis = nowMs;
+    uint64_t lastPorts = nowMs;
+    unsigned int groups = 0;
+    int ret = SWITCHD_OK;
 
-    gDebug.pollerStartedAt = time(NULL);
-    debug_set_stage("poller");
+    pthread_mutex_lock(&ctx->stateMutex);
+    ctx->snapshot.pollerStartedAt = time(NULL);
+    set_stage(ctx, "poller");
+    /* A failed probe must not delay discovery until the info interval. */
+    groups = ctx->snapshot.seq ? 0 : SWITCH_POLL_ALL;
+    pthread_mutex_unlock(&ctx->stateMutex);
 
-    while (!ctx->terminate) {
-        uint64_t now;
-        int ret;
-
-        now = monotonic_msec();
-        gDebug.pollerLoops++;
-        gDebug.lastPollerAt = time(NULL);
-
-        if (now - lastKpis >= (uint64_t)ctx->config.pollKpisSec * 1000ULL) {
-            usys_log_debug("switchd: poll kpis begin");
-            ret = switchd_refresh_kpis(ctx);
-            gDebug.lastKpisRet = ret;
-
-            if (ret != SWITCHD_OK) {
-                usys_log_error("switchd: poll kpis failed: %d", ret);
-            } else {
-                usys_log_debug("switchd: poll kpis ok updatedAt=%ld",
-                               (long)ctx->kpis.updatedAt);
-            }
-
-            lastKpis = now;
+    while (!stopping(ctx)) {
+        nowMs = monotonic_msec();
+        if (poll_due(nowMs, lastKpis, ctx->config.pollKpisSec)) {
+            groups |= SWITCH_POLL_KPIS;
+        }
+        if (poll_due(nowMs, lastInfo, ctx->config.pollInfoSec)) {
+            groups |= SWITCH_POLL_INFO;
+        }
+        if (poll_due(nowMs, lastPorts, ctx->config.pollStatusSec)) {
+            groups |= SWITCH_POLL_PORTS;
         }
 
-        if (now - lastInfo >= (uint64_t)ctx->config.pollInfoSec * 1000ULL) {
-            usys_log_debug("switchd: poll info begin");
-            ret = switchd_refresh_info(ctx);
-            gDebug.lastInfoRet = ret;
+        if (groups) {
+            pthread_mutex_lock(&ctx->stateMutex);
+            ctx->snapshot.pollerLoops++;
+            ctx->snapshot.lastPollerAt = time(NULL);
+            pthread_mutex_unlock(&ctx->stateMutex);
 
+            ret = snapshot_refresh(ctx, groups);
             if (ret != SWITCHD_OK) {
-                usys_log_error("switchd: poll info failed: %d", ret);
-            } else {
-                usys_log_debug("switchd: poll info ok portCount=%u sw=%s",
-                               ctx->info.portCount,
-                               ctx->info.softwareVersion);
+                usys_log_error("switchd: poll mask=%u failed ret=%d",
+                               groups, ret);
             }
-
-            lastInfo = now;
-        }
-
-        if (now - lastPorts >=
-            (uint64_t)ctx->config.pollStatusSec * 1000ULL) {
-            usys_log_debug("switchd: poll ports begin");
-            ret = switchd_refresh_ports(ctx);
-            gDebug.lastPortsRet = ret;
-
-            if (ret != SWITCHD_OK) {
-                usys_log_error("switchd: poll ports failed: %d", ret);
-            } else {
-                usys_log_debug("switchd: poll ports ok count=%u",
-                               ctx->portCount);
+            if (groups & SWITCH_POLL_INFO) {
+                lastInfo = nowMs;
             }
-
-            lastPorts = now;
+            if (groups & SWITCH_POLL_KPIS) {
+                lastKpis = nowMs;
+            }
+            if (groups & SWITCH_POLL_PORTS) {
+                lastPorts = nowMs;
+            }
+            groups = 0;
         }
-
-        sleep((unsigned int)ctx->config.pollStatusSec);
+        sleep(1);
     }
 
-    debug_set_stage("poller-exit");
+    pthread_mutex_lock(&ctx->stateMutex);
+    set_stage(ctx, "poller-exit");
+    pthread_mutex_unlock(&ctx->stateMutex);
     return NULL;
 }
 
 static void *alarm_main(void *arg) {
-    SwitchdContext *ctx;
 
-    ctx = (SwitchdContext *)arg;
-    while (!ctx->terminate) {
-        (void)alarms_scan(ctx);
-        sleep((unsigned int)ctx->config.alarmScanSec);
+    SwitchdContext *ctx = arg;
+    int remaining = 0;
+
+    while (!stopping(ctx)) {
+        if (remaining <= 0) {
+            (void)alarms_scan(ctx);
+            remaining = ctx->config.alarmScanSec;
+        }
+        sleep(1);
+        remaining--;
     }
 
     return NULL;
 }
 
 int switchd_init(SwitchdContext *ctx) {
-    debug_reset();
     memset(ctx, 0, sizeof(*ctx));
     pthread_mutex_init(&ctx->stateMutex, NULL);
     pthread_mutex_init(&ctx->opMutex, NULL);
     pthread_mutex_init(&ctx->alarmMutex, NULL);
     pthread_mutex_init(&ctx->driverMutex, NULL);
+    pthread_mutex_init(&ctx->policyMutex, NULL);
 
     ctx->state = SWITCHD_STATE_INIT;
     op_reset(&ctx->op);
@@ -228,38 +206,18 @@ int switchd_init(SwitchdContext *ctx) {
         return SWITCHD_ERR_INTERNAL;
     }
 
-    debug_set_stage("probe");
-    gDebug.lastProbeRet = ctx->driver->ops.probe(ctx);
-    if (gDebug.lastProbeRet != SWITCHD_OK) {
-        usys_log_error("switchd: probe failed: %d", gDebug.lastProbeRet);
+    snapshot_init(ctx);
+    set_stage(ctx, "probe");
+    ctx->snapshot.probeResult = ctx->driver->ops.probe(ctx);
+    if (ctx->snapshot.probeResult != SWITCHD_OK) {
+        usys_log_error("switchd: probe failed: %d", ctx->snapshot.probeResult);
         ctx->state = SWITCHD_STATE_DEGRADED;
-        ctx->info.reachable = false;
     } else {
-        usys_log_info("switchd: probe ok");
-
-        debug_set_stage("initial-kpis");
-        gDebug.lastKpisRet = switchd_refresh_kpis(ctx);
-        usys_log_debug("switchd: initial kpis ret=%d updatedAt=%ld",
-                       gDebug.lastKpisRet,
-                       (long)ctx->kpis.updatedAt);
-
-        debug_set_stage("initial-info");
-        gDebug.lastInfoRet = switchd_refresh_info(ctx);
-        usys_log_debug("switchd: initial info ret=%d portCount=%u",
-                       gDebug.lastInfoRet,
-                       ctx->portCount);
-
-        debug_set_stage("initial-ports");
-        gDebug.lastPortsRet = switchd_refresh_ports(ctx);
-        usys_log_debug("switchd: initial ports ret=%d count=%u",
-                       gDebug.lastPortsRet,
-                       ctx->portCount);
-
-        ctx->state = ctx->info.reachable ?
-                     SWITCHD_STATE_READY : SWITCHD_STATE_DEGRADED;
+        set_stage(ctx, "initial-poll");
+        (void)snapshot_refresh(ctx, SWITCH_POLL_ALL);
     }
 
-    debug_set_stage("ready");
+    set_stage(ctx, "ready");
     return SWITCHD_OK;
 }
 
@@ -267,10 +225,12 @@ int switchd_start(SwitchdContext *ctx) {
     if (pthread_create(&ctx->pollerThread, NULL, poller_main, ctx) != 0) {
         return SWITCHD_ERR_INTERNAL;
     }
+    pthread_mutex_lock(&ctx->stateMutex);
     ctx->pollerRunning = true;
+    pthread_mutex_unlock(&ctx->stateMutex);
 
     if (pthread_create(&ctx->alarmThread, NULL, alarm_main, ctx) != 0) {
-        ctx->terminate = true;
+        switchd_request_terminate(ctx);
         pthread_join(ctx->pollerThread, NULL);
         return SWITCHD_ERR_INTERNAL;
     }
@@ -281,8 +241,10 @@ int switchd_start(SwitchdContext *ctx) {
 
 void switchd_request_terminate(SwitchdContext *ctx) {
     if (ctx != NULL) {
+        pthread_mutex_lock(&ctx->stateMutex);
         ctx->terminate = true;
         ctx->state = SWITCHD_STATE_TERMINATING;
+        pthread_mutex_unlock(&ctx->stateMutex);
     }
 }
 
@@ -305,163 +267,54 @@ void switchd_cleanup(SwitchdContext *ctx) {
     pthread_mutex_destroy(&ctx->opMutex);
     pthread_mutex_destroy(&ctx->alarmMutex);
     pthread_mutex_destroy(&ctx->driverMutex);
+    pthread_mutex_destroy(&ctx->policyMutex);
 }
 
 int switchd_refresh_info(SwitchdContext *ctx) {
-    SwitchInfo info;
-    SwitchCapabilities caps;
-    int ret;
 
-    memset(&info, 0, sizeof(info));
-    memset(&caps, 0, sizeof(caps));
-
-    gDebug.infoAttempts++;
-    gDebug.lastInfoAttemptAt = time(NULL);
-    debug_set_stage("refresh-info");
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.refresh_info(ctx, &info, &caps);
-    pthread_mutex_unlock(&ctx->driverMutex);
-
-    gDebug.lastInfoRet = ret;
-    if (ret != SWITCHD_OK) {
-        gDebug.infoFailure++;
-        ctx->info.reachable = false;
-        ctx->state = SWITCHD_STATE_DEGRADED;
-        usys_log_error("switchd: refresh_info failed ret=%d", ret);
-        return ret;
-    }
-
-    gDebug.infoSuccess++;
-    gDebug.lastInfoSuccessAt = time(NULL);
-
-    ctx->info = info;
-    ctx->caps = caps;
-    ctx->portCount = info.portCount;
-    ctx->info.reachable = true;
-
-    usys_log_debug("switchd: refresh_info ok vendor=%s serial=%s sw=%s ports=%u",
-                   ctx->info.vendor,
-                   ctx->info.serial,
-                   ctx->info.softwareVersion,
-                   ctx->info.portCount);
-
-    return SWITCHD_OK;
+    return snapshot_refresh(ctx, SWITCH_POLL_INFO);
 }
 
 int switchd_refresh_ports(SwitchdContext *ctx) {
-    SwitchPortState ports[SWITCHD_MAX_PORTS];
-    uint32_t count;
-    int ret;
 
-    count = 0;
-    memset(ports, 0, sizeof(ports));
-
-    gDebug.portAttempts++;
-    gDebug.lastPortsAttemptAt = time(NULL);
-    debug_set_stage("refresh-ports");
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.refresh_ports(ctx, ports, &count);
-    pthread_mutex_unlock(&ctx->driverMutex);
-
-    gDebug.lastPortsRet = ret;
-    if (ret != SWITCHD_OK) {
-        gDebug.portFailure++;
-        ctx->info.reachable = false;
-        ctx->state = SWITCHD_STATE_DEGRADED;
-        usys_log_error("switchd: refresh_ports failed ret=%d", ret);
-        return ret;
-    }
-
-    gDebug.portSuccess++;
-    gDebug.lastPortsSuccessAt = time(NULL);
-
-    memcpy(ctx->ports, ports, sizeof(ports));
-    ctx->portCount = count;
-    ctx->info.reachable = true;
-    if (ctx->state == SWITCHD_STATE_DEGRADED) {
-        ctx->state = SWITCHD_STATE_READY;
-    }
-
-    usys_log_debug("switchd: refresh_ports ok count=%u", count);
-    return SWITCHD_OK;
+    return snapshot_refresh(ctx, SWITCH_POLL_PORTS);
 }
 
 int switchd_refresh_kpis(SwitchdContext *ctx) {
-    SwitchKpis kpis;
-    int ret;
 
-    memset(&kpis, 0, sizeof(kpis));
-
-    gDebug.kpiAttempts++;
-    gDebug.lastKpisAttemptAt = time(NULL);
-    debug_set_stage("refresh-kpis");
-
-    pthread_mutex_lock(&ctx->driverMutex);
-    ret = ctx->driver->ops.refresh_kpis(ctx, &kpis);
-    pthread_mutex_unlock(&ctx->driverMutex);
-
-    gDebug.lastKpisRet = ret;
-    if (ret != SWITCHD_OK) {
-        gDebug.kpiFailure++;
-        usys_log_error("switchd: refresh_kpis failed ret=%d", ret);
-        return ret;
-    }
-
-    gDebug.kpiSuccess++;
-    gDebug.lastKpisSuccessAt = time(NULL);
-
-    ctx->kpis = kpis;
-    ctx->info.reachable = true;
-
-    if (ctx->state == SWITCHD_STATE_DEGRADED) {
-        ctx->state = SWITCHD_STATE_READY;
-    }
-
-    usys_log_debug("switchd: refresh_kpis ok updatedAt=%ld poe=%.2f "
-                   "budget=%.2f temp=%.2f ambient=%.2f power=%.2f "
-                   "vin=%.2f current=%.3f linkAlarm=%d poeAlarm=%d",
-                   (long)ctx->kpis.updatedAt,
-                   ctx->kpis.poeTotalPowerWatts,
-                   ctx->kpis.poeMaxPowerWatts,
-                   ctx->kpis.systemTemperatureC,
-                   ctx->kpis.ambientTemperatureC,
-                   ctx->kpis.systemPowerWatts,
-                   ctx->kpis.inputVoltage,
-                   ctx->kpis.systemCurrentAmps,
-                   ctx->kpis.inputLinkFailureAlarm,
-                   ctx->kpis.inputPoeFailureAlarm);
-
-    return SWITCHD_OK;
+    return snapshot_refresh(ctx, SWITCH_POLL_KPIS);
 }
 
-JsonObj *switchd_debug_status_json(SwitchdContext *ctx) {
-    JsonObj *root;
-    JsonObj *polls;
-    JsonObj *last;
-    JsonObj *cfg;
-    JsonObj *cache;
+JsonObj *switchd_debug_status_json(const SwitchdContext *ctx) {
+    JsonObj *root = NULL;
+    JsonObj *polls = NULL;
+    JsonObj *last = NULL;
+    JsonObj *cfg = NULL;
+    JsonObj *cache = NULL;
+    const SwitchSnapshot *meta = NULL;
 
     root = json_object();
     polls = json_object();
     last = json_object();
     cfg = json_object();
-    cache = json_object();
+
 
     if (ctx == NULL) {
         return root;
     }
 
+    meta = &ctx->snapshot;
+    cache = json_serialize_switch_kpis(ctx);
+    json_object_set_new(root, "seq", json_integer((json_int_t)meta->seq));
     json_object_set_new(root, "state", json_string(state_to_str(ctx->state)));
-    json_object_set_new(root, "stage", json_string(gDebug.lastStage));
+    json_object_set_new(root, "stage", json_string(meta->stage));
     json_object_set_new(root, "reachable", json_boolean(ctx->info.reachable));
     json_object_set_new(root, "driver",
                         json_string(ctx->driver ? ctx->driver->name : ""));
     json_object_set_new(root, "pollerRunning",
                         json_boolean(ctx->pollerRunning));
     json_object_set_new(root, "pollerLoops",
-                        json_integer((json_int_t)gDebug.pollerLoops));
+                        json_integer((json_int_t)meta->pollerLoops));
 
     json_object_set_new(cfg, "snmpHost", json_string(ctx->config.snmpHost));
     json_object_set_new(cfg, "snmpPort", json_integer(ctx->config.snmpPort));
@@ -478,45 +331,45 @@ JsonObj *switchd_debug_status_json(SwitchdContext *ctx) {
     json_object_set_new(root, "config", cfg);
 
     json_object_set_new(polls, "kpiAttempts",
-                        json_integer((json_int_t)gDebug.kpiAttempts));
+                        json_integer((json_int_t)meta->kpis.attempts));
     json_object_set_new(polls, "kpiSuccess",
-                        json_integer((json_int_t)gDebug.kpiSuccess));
+                        json_integer((json_int_t)meta->kpis.successes));
     json_object_set_new(polls, "kpiFailure",
-                        json_integer((json_int_t)gDebug.kpiFailure));
+                        json_integer((json_int_t)meta->kpis.attempts - meta->kpis.successes));
     json_object_set_new(polls, "infoAttempts",
-                        json_integer((json_int_t)gDebug.infoAttempts));
+                        json_integer((json_int_t)meta->info.attempts));
     json_object_set_new(polls, "infoSuccess",
-                        json_integer((json_int_t)gDebug.infoSuccess));
+                        json_integer((json_int_t)meta->info.successes));
     json_object_set_new(polls, "infoFailure",
-                        json_integer((json_int_t)gDebug.infoFailure));
+                        json_integer((json_int_t)meta->info.attempts - meta->info.successes));
     json_object_set_new(polls, "portAttempts",
-                        json_integer((json_int_t)gDebug.portAttempts));
+                        json_integer((json_int_t)meta->ports.attempts));
     json_object_set_new(polls, "portSuccess",
-                        json_integer((json_int_t)gDebug.portSuccess));
+                        json_integer((json_int_t)meta->ports.successes));
     json_object_set_new(polls, "portFailure",
-                        json_integer((json_int_t)gDebug.portFailure));
+                        json_integer((json_int_t)meta->ports.attempts - meta->ports.successes));
     json_object_set_new(root, "polls", polls);
 
-    json_object_set_new(last, "probeRet", json_integer(gDebug.lastProbeRet));
-    json_object_set_new(last, "kpisRet", json_integer(gDebug.lastKpisRet));
-    json_object_set_new(last, "infoRet", json_integer(gDebug.lastInfoRet));
-    json_object_set_new(last, "portsRet", json_integer(gDebug.lastPortsRet));
+    json_object_set_new(last, "probeRet", json_integer(meta->probeResult));
+    json_object_set_new(last, "kpisRet", json_integer(meta->kpis.result));
+    json_object_set_new(last, "infoRet", json_integer(meta->info.result));
+    json_object_set_new(last, "portsRet", json_integer(meta->ports.result));
     json_object_set_new(last, "pollerStartedAt",
-                        json_integer((json_int_t)gDebug.pollerStartedAt));
+                        json_integer((json_int_t)meta->pollerStartedAt));
     json_object_set_new(last, "lastPollerAt",
-                        json_integer((json_int_t)gDebug.lastPollerAt));
+                        json_integer((json_int_t)meta->lastPollerAt));
     json_object_set_new(last, "lastKpisAttemptAt",
-                        json_integer((json_int_t)gDebug.lastKpisAttemptAt));
+                        json_integer((json_int_t)meta->kpis.attemptedMs / 1000));
     json_object_set_new(last, "lastKpisSuccessAt",
-                        json_integer((json_int_t)gDebug.lastKpisSuccessAt));
+                        json_integer((json_int_t)meta->kpis.observedMs / 1000));
     json_object_set_new(last, "lastInfoAttemptAt",
-                        json_integer((json_int_t)gDebug.lastInfoAttemptAt));
+                        json_integer((json_int_t)meta->info.attemptedMs / 1000));
     json_object_set_new(last, "lastInfoSuccessAt",
-                        json_integer((json_int_t)gDebug.lastInfoSuccessAt));
+                        json_integer((json_int_t)meta->info.observedMs / 1000));
     json_object_set_new(last, "lastPortsAttemptAt",
-                        json_integer((json_int_t)gDebug.lastPortsAttemptAt));
+                        json_integer((json_int_t)meta->ports.attemptedMs / 1000));
     json_object_set_new(last, "lastPortsSuccessAt",
-                        json_integer((json_int_t)gDebug.lastPortsSuccessAt));
+                        json_integer((json_int_t)meta->ports.observedMs / 1000));
     json_object_set_new(root, "last", last);
 
     json_object_set_new(cache, "kpisUpdatedAt",
@@ -524,20 +377,6 @@ JsonObj *switchd_debug_status_json(SwitchdContext *ctx) {
     json_object_set_new(cache, "infoUpdatedAt",
                         json_integer((json_int_t)ctx->info.updatedAt));
     json_object_set_new(cache, "portCount", json_integer(ctx->portCount));
-    json_object_set_new(cache, "poeTotalPowerWatts",
-                        json_real(ctx->kpis.poeTotalPowerWatts));
-    json_object_set_new(cache, "poeMaxPowerWatts",
-                        json_real(ctx->kpis.poeMaxPowerWatts));
-    json_object_set_new(cache, "systemTemperatureC",
-                        json_real(ctx->kpis.systemTemperatureC));
-    json_object_set_new(cache, "ambientTemperatureC",
-                        json_real(ctx->kpis.ambientTemperatureC));
-    json_object_set_new(cache, "systemPowerWatts",
-                        json_real(ctx->kpis.systemPowerWatts));
-    json_object_set_new(cache, "inputVoltage",
-                        json_real(ctx->kpis.inputVoltage));
-    json_object_set_new(cache, "systemCurrentAmps",
-                        json_real(ctx->kpis.systemCurrentAmps));
     json_object_set_new(root, "cache", cache);
     json_object_set_new(root, "policy", policy_serialize(ctx));
 
@@ -556,11 +395,35 @@ SwitchPortState *switchd_get_port(SwitchdContext *ctx, uint32_t portId) {
     return NULL;
 }
 
-int switchd_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up) {
-    int ret;
+static int check_port(SwitchdContext *ctx, uint32_t portId, bool requirePoe) {
 
-    if (switchd_get_port(ctx, portId) == NULL) {
-        return SWITCHD_ERR_NOTFOUND;
+    SwitchdContext *view = snapshot_read(ctx);
+    SwitchPortState *port = NULL;
+    uint32_t field = requirePoe ? SWITCH_PORT_POE_SUPPORT : SWITCH_PORT_ADMIN;
+    int ret = SWITCHD_OK;
+
+    if (!view) {
+        return SWITCHD_ERR_NOMEM;
+    }
+    port = switchd_get_port(view, portId);
+    if (!view->snapshot.ports.fresh) {
+        ret = SWITCHD_ERR_STATE;
+    } else if (!port) {
+        ret = SWITCHD_ERR_NOTFOUND;
+    } else if (!port->present || !(port->quality.valid & field)) {
+        ret = SWITCHD_ERR_STATE;
+    } else if (requirePoe && !port->poeSupported) {
+        ret = SWITCHD_ERR_UNSUPPORTED;
+    }
+    free(view);
+    return ret;
+}
+
+int switchd_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up) {
+    int ret = check_port(ctx, portId, false);
+
+    if (ret != SWITCHD_OK) {
+        return ret;
     }
 
     ret = op_begin(ctx,
@@ -587,15 +450,10 @@ int switchd_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up) {
 }
 
 int switchd_set_port_poe(SwitchdContext *ctx, uint32_t portId, bool on) {
-    int ret;
-    SwitchPortState *port;
+    int ret = check_port(ctx, portId, true);
 
-    port = switchd_get_port(ctx, portId);
-    if (port == NULL) {
-        return SWITCHD_ERR_NOTFOUND;
-    }
-    if (!port->poeSupported) {
-        return SWITCHD_ERR_UNSUPPORTED;
+    if (ret != SWITCHD_OK) {
+        return ret;
     }
 
     ret = op_begin(ctx,
@@ -622,16 +480,11 @@ int switchd_set_port_poe(SwitchdContext *ctx, uint32_t portId, bool on) {
 }
 
 int switchd_cycle_port_poe(SwitchdContext *ctx, uint32_t portId, int offMs) {
-    SwitchPortState *port;
-    struct timespec ts;
-    int ret;
+    struct timespec ts = {0};
+    int ret = check_port(ctx, portId, true);
 
-    port = switchd_get_port(ctx, portId);
-    if (port == NULL) {
-        return SWITCHD_ERR_NOTFOUND;
-    }
-    if (!port->poeSupported) {
-        return SWITCHD_ERR_UNSUPPORTED;
+    if (ret != SWITCHD_OK) {
+        return ret;
     }
 
     ret = op_begin(ctx, SWITCHD_OP_PORT_POE_CYCLE, portId, "poe cycle");
@@ -693,6 +546,7 @@ int switchd_stage_firmware(SwitchdContext *ctx,
         return SWITCHD_ERR_IO;
     }
 
+    pthread_mutex_lock(&ctx->stateMutex);
     memset(&ctx->fw, 0, sizeof(ctx->fw));
 
     len = strlen(dst);
@@ -722,36 +576,37 @@ int switchd_stage_firmware(SwitchdContext *ctx,
     ctx->fw.stagedAt = time(NULL);
     ctx->fw.updatedAt = time(NULL);
 
+    pthread_mutex_unlock(&ctx->stateMutex);
     op_end(ctx, SWITCHD_OK, "staged");
     return SWITCHD_OK;
 }
 
 int switchd_apply_firmware(SwitchdContext *ctx) {
-    time_t deadline;
-    int ret;
-
-    if (ctx->fw.state != SWITCHD_FW_STAGED) {
-        return SWITCHD_ERR_STATE;
-    }
+    time_t deadline = 0;
+    int ret = SWITCHD_OK;
 
     ret = op_begin(ctx, SWITCHD_OP_FW_APPLY, 0, "firmware apply");
     if (ret != SWITCHD_OK) {
         return ret;
     }
 
+    pthread_mutex_lock(&ctx->stateMutex);
     ctx->fw.state = SWITCHD_FW_APPLYING;
     ctx->fw.updatedAt = time(NULL);
 
+    pthread_mutex_unlock(&ctx->stateMutex);
     ret = tftp_server_start(&gTftp,
                             ctx->config.tftpBindIp,
                             ctx->config.tftpPort,
                             ctx->config.tftpRoot,
                             ctx->fw.tftpFilename);
     if (ret != SWITCHD_OK) {
+        pthread_mutex_lock(&ctx->stateMutex);
         ctx->fw.state = SWITCHD_FW_FAILED;
         snprintf(ctx->fw.detail,
                  sizeof(ctx->fw.detail),
                  "failed to start TFTP server");
+        pthread_mutex_unlock(&ctx->stateMutex);
         op_end(ctx, ret, ctx->fw.detail);
         return ret;
     }
@@ -762,16 +617,20 @@ int switchd_apply_firmware(SwitchdContext *ctx) {
     tftp_server_stop(&gTftp);
 
     if (ret != SWITCHD_OK) {
+        pthread_mutex_lock(&ctx->stateMutex);
         ctx->fw.state = SWITCHD_FW_FAILED;
         snprintf(ctx->fw.detail,
                  sizeof(ctx->fw.detail),
                  "switch reported firmware transfer failure");
+        pthread_mutex_unlock(&ctx->stateMutex);
         op_end(ctx, ret, ctx->fw.detail);
         return ret;
     }
 
+    pthread_mutex_lock(&ctx->stateMutex);
     ctx->fw.state = SWITCHD_FW_RECONNECTING;
     ctx->state = SWITCHD_STATE_RECOVERING;
+    pthread_mutex_unlock(&ctx->stateMutex);
 
     deadline = time(NULL) + ctx->config.firmwareReconnectSec;
     while (time(NULL) < deadline) {
@@ -781,23 +640,29 @@ int switchd_apply_firmware(SwitchdContext *ctx) {
         }
     }
 
+    pthread_mutex_lock(&ctx->stateMutex);
     ctx->fw.state = SWITCHD_FW_VERIFYING;
+    pthread_mutex_unlock(&ctx->stateMutex);
     if (switchd_refresh_info(ctx) != SWITCHD_OK ||
         switchd_refresh_ports(ctx) != SWITCHD_OK ||
         switchd_refresh_kpis(ctx) != SWITCHD_OK) {
+        pthread_mutex_lock(&ctx->stateMutex);
         ctx->fw.state = SWITCHD_FW_FAILED;
         snprintf(ctx->fw.detail,
                  sizeof(ctx->fw.detail),
                  "switch did not recover after update");
+        pthread_mutex_unlock(&ctx->stateMutex);
         op_end(ctx, SWITCHD_ERR_TIMEOUT, ctx->fw.detail);
         return SWITCHD_ERR_TIMEOUT;
     }
 
+    pthread_mutex_lock(&ctx->stateMutex);
     ctx->fw.state = SWITCHD_FW_DONE;
     ctx->fw.executeStatus = 3;
     snprintf(ctx->fw.detail,
              sizeof(ctx->fw.detail),
              "firmware apply complete");
+    pthread_mutex_unlock(&ctx->stateMutex);
     op_end(ctx, SWITCHD_OK, ctx->fw.detail);
     return SWITCHD_OK;
 }

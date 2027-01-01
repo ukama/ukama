@@ -86,6 +86,7 @@ void switchd_request_terminate(SwitchdContext *ctx);
 void switchd_stop(SwitchdContext *ctx);
 void switchd_cleanup(SwitchdContext *ctx);
 
+JsonObj *switchd_debug_status_json(const SwitchdContext *view);
 int switchd_refresh_info(SwitchdContext *ctx);
 int switchd_refresh_ports(SwitchdContext *ctx);
 int switchd_refresh_kpis(SwitchdContext *ctx);

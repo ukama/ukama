@@ -32,6 +32,7 @@ bool json_serialize_alarm_notification(JsonObj **json,
                                        const SwitchAlarm *alarm,
                                        bool clear);
 
+JsonObj *json_serialize_snapshot(const SwitchdContext *ctx);
 JsonObj *json_serialize_metrics(const SwitchdContext *ctx);
 JsonObj *json_serialize_status(const SwitchdContext *ctx);
 JsonObj *json_serialize_switch_info(const SwitchdContext *ctx);

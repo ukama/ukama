@@ -14,7 +14,6 @@
 #include "jserdes.h"
 #include "driver.h"
 #include "json_types.h"
-#include "policy.h"
 #include "utils.h"
 
 static bool load_request_json(const URequest *request, JsonObj **json) {
@@ -250,212 +249,42 @@ bool json_serialize_alarm_notification(JsonObj **json,
     return true;
 }
 
-JsonObj *json_serialize_switch_info(const SwitchdContext *ctx) {
+static JsonObj *capability(bool fresh, bool value) {
 
-    JsonObj *json;
-
-    json = json_object();
-    json_object_set_new(json, "vendor", json_string(ctx->info.vendor));
-    json_object_set_new(json, JTAG_MODEL, json_string(ctx->info.model));
-    json_object_set_new(json, "serial", json_string(ctx->info.serial));
-    json_object_set_new(json,
-                        "hardwareVersion",
-                        json_string(ctx->info.hardwareVersion));
-    json_object_set_new(json,
-                        JTAG_SOFTWARE_VERSION,
-                        json_string(ctx->info.softwareVersion));
-    json_object_set_new(json,
-                        "managementAddress",
-                        json_string(ctx->info.managementAddress));
-    json_object_set_new(json, JTAG_REACHABLE, json_boolean(ctx->info.reachable));
-    json_object_set_new(json, JTAG_PORT_COUNT, json_integer(ctx->portCount));
-    json_object_set_new(json, "updatedAt", json_integer(ctx->info.updatedAt));
-
-    return json;
-}
-
-JsonObj *json_serialize_switch_health(const SwitchdContext *ctx) {
-
-    JsonObj *json;
-
-    json = json_object();
-    json_object_set_new(json, JTAG_REACHABLE, json_boolean(ctx->info.reachable));
-    json_object_set_new(json,
-                        JTAG_STATE,
-                        json_string(state_to_str(ctx->state)));
-    json_object_set_new(json,
-                        "pollFailures",
-                        json_integer(ctx->info.pollFailures));
-    json_object_set_new(json,
-                        "poeTotalPowerWatts",
-                        json_real(ctx->kpis.poeTotalPowerWatts));
-    json_object_set_new(json,
-                        "poeMaxPowerWatts",
-                        json_real(ctx->kpis.poeMaxPowerWatts));
-    json_object_set_new(json,
-                        "systemTemperatureC",
-                        json_real(ctx->kpis.systemTemperatureC));
-    json_object_set_new(json,
-                        "ambientTemperatureC",
-                        json_real(ctx->kpis.ambientTemperatureC));
-    json_object_set_new(json,
-                        "systemPowerWatts",
-                        json_real(ctx->kpis.systemPowerWatts));
-
-    return json;
+    return fresh ? json_boolean(value) : json_null();
 }
 
 JsonObj *json_serialize_switch_capabilities(const SwitchdContext *ctx) {
 
-    JsonObj *json;
+    JsonObj *json = json_object();
+    bool fresh = ctx->snapshot.info.fresh;
 
-    json = json_object();
     json_object_set_new(json,
                         "supportsPortAdmin",
-                        json_boolean(ctx->caps.supportsPortAdmin));
+                        capability(fresh, ctx->caps.supportsPortAdmin));
     json_object_set_new(json,
                         "supportsPoeControl",
-                        json_boolean(ctx->caps.supportsPoeControl));
+                        capability(fresh, ctx->caps.supportsPoeControl));
     json_object_set_new(json,
                         "supportsPoeCycle",
-                        json_boolean(ctx->caps.supportsPoeCycle));
+                        capability(fresh, ctx->caps.supportsPoeCycle));
     json_object_set_new(json,
                         "supportsPortCounters",
-                        json_boolean(ctx->caps.supportsPortCounters));
+                        capability(fresh, ctx->caps.supportsPortCounters));
     json_object_set_new(json,
                         "supportsPowerMetrics",
-                        json_boolean(ctx->caps.supportsPowerMetrics));
+                        capability(fresh, ctx->caps.supportsPowerMetrics));
     json_object_set_new(json,
                         "supportsSystemMetrics",
-                        json_boolean(ctx->caps.supportsSystemMetrics));
+                        capability(fresh, ctx->caps.supportsSystemMetrics));
     json_object_set_new(json,
                         "supportsFirmwareUpdate",
-                        json_boolean(ctx->caps.supportsFirmwareUpdate));
+                        capability(fresh, ctx->caps.supportsFirmwareUpdate));
     json_object_set_new(json,
                         "supportsSaveConfig",
-                        json_boolean(ctx->caps.supportsSaveConfig));
-    json_object_set_new(json, "maxPorts", json_integer(ctx->caps.maxPorts));
-
-    return json;
-}
-
-JsonObj *json_serialize_switch_kpis(const SwitchdContext *ctx) {
-
-    JsonObj *json;
-
-    json = json_object();
-    json_object_set_new(json,
-                        "poeTotalPowerWatts",
-                        json_real(ctx->kpis.poeTotalPowerWatts));
-    json_object_set_new(json,
-                        "poeMaxPowerWatts",
-                        json_real(ctx->kpis.poeMaxPowerWatts));
-    json_object_set_new(json,
-                        "systemTemperatureC",
-                        json_real(ctx->kpis.systemTemperatureC));
-    json_object_set_new(json,
-                        "ambientTemperatureC",
-                        json_real(ctx->kpis.ambientTemperatureC));
-    json_object_set_new(json,
-                        "systemPowerWatts",
-                        json_real(ctx->kpis.systemPowerWatts));
-    json_object_set_new(json,
-                        "inputVoltage",
-                        json_real(ctx->kpis.inputVoltage));
-    json_object_set_new(json,
-                        "systemCurrentAmps",
-                        json_real(ctx->kpis.systemCurrentAmps));
-    json_object_set_new(json,
-                        "inputLinkFailureAlarm",
-                        json_boolean(ctx->kpis.inputLinkFailureAlarm));
-    json_object_set_new(json,
-                        "inputPoeFailureAlarm",
-                        json_boolean(ctx->kpis.inputPoeFailureAlarm));
-    json_object_set_new(json, "updatedAt", json_integer(ctx->kpis.updatedAt));
-
-    return json;
-}
-
-static void add_policy_overlay(JsonObj *json,
-                               const SwitchdContext *ctx,
-                               uint32_t portId) {
-
-    if (json == NULL || ctx == NULL) {
-        return;
-    }
-
-    json_object_set_new(json, "policy",
-                        policy_serialize_overlay(ctx, portId));
-}
-
-JsonObj *json_serialize_port(const SwitchPortState *port) {
-
-    JsonObj *json;
-
-    json = json_object();
-    json_object_set_new(json, JTAG_ID, json_integer(port->id));
-    json_object_set_new(json, "name", json_string(port->name));
-    json_object_set_new(json, "media", json_string(port->media));
-    json_object_set_new(json, "present", json_boolean(port->present));
-    json_object_set_new(json,
-                        "adminState",
-                        json_string(port->adminUp ? "up" : "down"));
-    json_object_set_new(json,
-                        "linkState",
-                        json_string(port->linkUp ? "up" : "down"));
-    json_object_set_new(json,
-                        "poeSupported",
-                        json_boolean(port->poeSupported));
-    json_object_set_new(json,
-                        "poeState",
-                        json_string(port->poeEnabled ? "on" : "off"));
-    json_object_set_new(json,
-                        "poeOperational",
-                        json_boolean(port->poeOperational));
-    json_object_set_new(json, "poeClass", json_integer(port->poeClass));
-    json_object_set_new(json, "speedBps", json_integer(port->speedBps));
-    json_object_set_new(json, "powerWatts", json_real(port->powerWatts));
-    json_object_set_new(json, "voltage", json_real(port->voltage));
-    json_object_set_new(json, "currentAmps", json_real(port->currentAmps));
-    json_object_set_new(json, "rxBytes", json_integer(port->rxBytes));
-    json_object_set_new(json, "txBytes", json_integer(port->txBytes));
-    json_object_set_new(json, "rxPackets", json_integer(port->rxPackets));
-    json_object_set_new(json, "txPackets", json_integer(port->txPackets));
-    json_object_set_new(json, "rxErrors", json_integer(port->rxErrors));
-    json_object_set_new(json, "txErrors", json_integer(port->txErrors));
-    json_object_set_new(json, "rxDrops", json_integer(port->rxDrops));
-    json_object_set_new(json, "txDrops", json_integer(port->txDrops));
-    json_object_set_new(json, "fault", json_string(port->fault));
-    json_object_set_new(json, "updatedAt", json_integer(port->updatedAt));
-
-    return json;
-}
-
-JsonObj *json_serialize_port_with_policy(const SwitchdContext *ctx,
-                                           const SwitchPortState *port) {
-
-    JsonObj *json;
-
-    json = json_serialize_port(port);
-    if (port != NULL) {
-        add_policy_overlay(json, ctx, port->id);
-    }
-
-    return json;
-}
-
-JsonObj *json_serialize_ports(const SwitchdContext *ctx) {
-
-    JsonObj *json;
-    uint32_t i;
-
-    json = json_array();
-
-    for (i = 0; ctx && i < ctx->portCount && i < SWITCHD_MAX_PORTS; i++) {
-        json_array_append_new(json,
-                              json_serialize_port_with_policy(ctx,
-                                                              &ctx->ports[i]));
-    }
+                        capability(fresh, ctx->caps.supportsSaveConfig));
+    json_object_set_new(json, "maxPorts",
+                        fresh ? json_integer(ctx->caps.maxPorts) : json_null());
 
     return json;
 }
@@ -514,218 +343,6 @@ JsonObj *json_serialize_active_alarms(const SwitchdContext *ctx) {
     }
 
     return json;
-}
-
-static void metric_add(JsonObj *metrics,
-                       const char *name,
-                       double value,
-                       const char *unit) {
-
-    JsonObj *metric;
-
-    if (!metrics || !name || !unit) {
-        return;
-    }
-
-    metric = json_object();
-    json_object_set_new(metric, JSON_KEY_NAME, json_string(name));
-    json_object_set_new(metric, JSON_KEY_VALUE, json_real(value));
-    json_object_set_new(metric, JSON_KEY_UNIT, json_string(unit));
-    json_array_append_new(metrics, metric);
-}
-
-static void sanitize_metric_token(char *token) {
-
-    size_t i;
-
-    if (!token) {
-        return;
-    }
-
-    for (i = 0; token[i] != '\0'; i++) {
-        if (token[i] >= 'A' && token[i] <= 'Z') {
-            token[i] = (char)(token[i] - 'A' + 'a');
-        } else if ((token[i] >= 'a' && token[i] <= 'z') ||
-                   (token[i] >= '0' && token[i] <= '9') ||
-                   token[i] == '_') {
-            continue;
-        } else {
-            token[i] = '_';
-        }
-    }
-}
-
-static void metric_name_for_port(char *buf,
-                                 size_t len,
-                                 const SwitchPortState *port,
-                                 const char *suffix) {
-
-    char role[SWITCHD_NAME_LEN];
-    int ret;
-
-    if (!buf || len == 0 || !port || !suffix) {
-        return;
-    }
-
-    buf[0] = '\0';
-
-    if (port->name[0] != '\0') {
-        snprintf(role, sizeof(role), "%s", port->name);
-    } else {
-        snprintf(role, sizeof(role), "port%u", port->id);
-    }
-
-    sanitize_metric_token(role);
-
-    ret = snprintf(buf,
-                   len,
-                   "port_%u_%s_%s",
-                   port->id,
-                   role,
-                   suffix);
-    if (ret < 0 || ret >= (int)len) {
-        buf[0] = '\0';
-    }
-}
-
-static void metrics_add_port(JsonObj *metrics, const SwitchPortState *port) {
-
-    char name[128];
-
-    if (!metrics || !port || port->id == 0) {
-        return;
-    }
-
-    metric_name_for_port(name, sizeof(name), port, "present");
-    metric_add(metrics, name, port->present ? 1.0 : 0.0, JSON_UNIT_BOOL);
-
-    metric_name_for_port(name, sizeof(name), port, "admin_up");
-    metric_add(metrics, name, port->adminUp ? 1.0 : 0.0, JSON_UNIT_BOOL);
-
-    metric_name_for_port(name, sizeof(name), port, "link_up");
-    metric_add(metrics, name, port->linkUp ? 1.0 : 0.0, JSON_UNIT_BOOL);
-
-    metric_name_for_port(name, sizeof(name), port, "speed_bps");
-    metric_add(metrics, name, (double)port->speedBps, "bps");
-
-    metric_name_for_port(name, sizeof(name), port, "rx_bytes");
-    metric_add(metrics, name, (double)port->rxBytes, "bytes");
-
-    metric_name_for_port(name, sizeof(name), port, "tx_bytes");
-    metric_add(metrics, name, (double)port->txBytes, "bytes");
-
-    metric_name_for_port(name, sizeof(name), port, "rx_packets");
-    metric_add(metrics, name, (double)port->rxPackets, "packets");
-
-    metric_name_for_port(name, sizeof(name), port, "tx_packets");
-    metric_add(metrics, name, (double)port->txPackets, "packets");
-
-    metric_name_for_port(name, sizeof(name), port, "rx_errors");
-    metric_add(metrics, name, (double)port->rxErrors, "count");
-
-    metric_name_for_port(name, sizeof(name), port, "tx_errors");
-    metric_add(metrics, name, (double)port->txErrors, "count");
-
-    metric_name_for_port(name, sizeof(name), port, "rx_drops");
-    metric_add(metrics, name, (double)port->rxDrops, "count");
-
-    metric_name_for_port(name, sizeof(name), port, "tx_drops");
-    metric_add(metrics, name, (double)port->txDrops, "count");
-
-    metric_name_for_port(name, sizeof(name), port, "poe_supported");
-    metric_add(metrics, name, port->poeSupported ? 1.0 : 0.0,
-               JSON_UNIT_BOOL);
-
-    metric_name_for_port(name, sizeof(name), port, "poe_enabled");
-    metric_add(metrics, name, port->poeEnabled ? 1.0 : 0.0,
-               JSON_UNIT_BOOL);
-
-    metric_name_for_port(name, sizeof(name), port, "poe_operational");
-    metric_add(metrics, name, port->poeOperational ? 1.0 : 0.0,
-               JSON_UNIT_BOOL);
-
-    metric_name_for_port(name, sizeof(name), port, "poe_class");
-    metric_add(metrics, name, (double)port->poeClass, "class");
-
-    metric_name_for_port(name, sizeof(name), port, "poe_power_watts");
-    metric_add(metrics, name, port->powerWatts, JSON_UNIT_W);
-
-    metric_name_for_port(name, sizeof(name), port, "poe_voltage");
-    metric_add(metrics, name, port->voltage, JSON_UNIT_V);
-
-    metric_name_for_port(name, sizeof(name), port, "poe_current_amps");
-    metric_add(metrics, name, port->currentAmps, JSON_UNIT_A);
-}
-
-JsonObj *json_serialize_metrics(const SwitchdContext *ctx) {
-
-    JsonObj *obj;
-    JsonObj *metrics;
-    uint32_t i;
-    time_t updatedAt;
-
-    if (ctx == NULL) {
-        return NULL;
-    }
-
-    obj = json_object();
-    metrics = json_array();
-
-    updatedAt = ctx->kpis.updatedAt;
-    for (i = 0; i < ctx->portCount && i < SWITCHD_MAX_PORTS; i++) {
-        if (ctx->ports[i].updatedAt > updatedAt) {
-            updatedAt = ctx->ports[i].updatedAt;
-        }
-    }
-
-    json_object_set_new(obj,
-                        JSON_KEY_TIMESTAMP_MS,
-                        json_integer((json_int_t)updatedAt));
-
-    metric_add(metrics,
-               JSON_METRIC_POE_TOTAL_POWER_WATTS,
-               ctx->kpis.poeTotalPowerWatts,
-               JSON_UNIT_W);
-    metric_add(metrics,
-               JSON_METRIC_POE_MAX_POWER_WATTS,
-               ctx->kpis.poeMaxPowerWatts,
-               JSON_UNIT_W);
-    metric_add(metrics,
-               JSON_METRIC_SYSTEM_TEMPERATURE_C,
-               ctx->kpis.systemTemperatureC,
-               JSON_UNIT_C);
-    metric_add(metrics,
-               JSON_METRIC_AMBIENT_TEMPERATURE_C,
-               ctx->kpis.ambientTemperatureC,
-               JSON_UNIT_C);
-    metric_add(metrics,
-               JSON_METRIC_SYSTEM_POWER_WATTS,
-               ctx->kpis.systemPowerWatts,
-               JSON_UNIT_W);
-    metric_add(metrics,
-               JSON_METRIC_INPUT_VOLTAGE,
-               ctx->kpis.inputVoltage,
-               JSON_UNIT_V);
-    metric_add(metrics,
-               JSON_METRIC_SYSTEM_CURRENT_AMPS,
-               ctx->kpis.systemCurrentAmps,
-               JSON_UNIT_A);
-    metric_add(metrics,
-               JSON_METRIC_INPUT_LINK_FAILURE_ALARM,
-               ctx->kpis.inputLinkFailureAlarm ? 1.0 : 0.0,
-               JSON_UNIT_BOOL);
-    metric_add(metrics,
-               JSON_METRIC_INPUT_POE_FAILURE_ALARM,
-               ctx->kpis.inputPoeFailureAlarm ? 1.0 : 0.0,
-               JSON_UNIT_BOOL);
-
-    for (i = 0; i < ctx->portCount && i < SWITCHD_MAX_PORTS; i++) {
-        metrics_add_port(metrics, &ctx->ports[i]);
-    }
-
-    json_object_set_new(obj, JSON_KEY_METRICS, metrics);
-
-    return obj;
 }
 
 JsonObj *json_serialize_status(const SwitchdContext *ctx) {

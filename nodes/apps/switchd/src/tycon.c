@@ -327,6 +327,7 @@ static void record_result(SwitchReadQuality *quality, uint32_t field,
                           int ret) {
 
     if (ret == SWITCHD_OK) {
+        observe_field(quality, field);
         quality->valid |= field;
         quality->invalid &= ~field;
         quality->unsupported &= ~field;

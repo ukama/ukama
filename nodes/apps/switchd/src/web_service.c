@@ -16,6 +16,7 @@
 #include "json_types.h"
 #include "policy.h"
 #include "switchd.h"
+#include "snapshot.h"
 #include "utils.h"
 #include "web_service.h"
 
@@ -147,7 +148,26 @@ static int ws_policy_reply(UResponse *response,
     return ws_reply_json(response, HttpStatus_InternalServerError, json);
 }
 
-extern JsonObj *switchd_debug_status_json(SwitchdContext *ctx);
+typedef JsonObj *(*ViewSerializer)(const SwitchdContext *view);
+
+static int ws_cached(SwitchdContext *ctx, UResponse *response, int status,
+                     ViewSerializer serialize) {
+
+    bool withPolicy = serialize == json_serialize_ports ||
+                      serialize == switchd_debug_status_json;
+    SwitchdContext *view = withPolicy ? snapshot_read_policy(ctx) :
+                                       snapshot_read(ctx);
+    JsonObj *json = NULL;
+
+    if (view) {
+        json = serialize(view);
+        free(view);
+    }
+    if (!json) {
+        return ws_reply_json(response, HttpStatus_InternalServerError, NULL);
+    }
+    return ws_reply_json(response, status, json);
+}
 
 static int ws_get_port_id(const URequest *request, uint32_t *portId) {
     const char *value;
@@ -185,18 +205,13 @@ int web_service_cb_ready(const URequest *request,
                          UResponse *response,
                          void *epConfig) {
 
-    SwitchdContext *ctx;
-    JsonObj *json;
-    const char *reason;
-    int status;
-    bool ready;
+    SwitchdContext *ctx = snapshot_read(ws_ctx(epConfig));
+    JsonObj *json = NULL;
+    const char *reason = "switchd is starting";
+    int status = HttpStatus_Accepted;
+    bool ready = false;
 
     (void)request;
-
-    ctx = ws_ctx(epConfig);
-    ready = false;
-    status = HttpStatus_Accepted;
-    reason = "switchd is starting";
 
     if (ctx == NULL) {
         status = HttpStatus_ServiceUnavailable;
@@ -225,11 +240,14 @@ int web_service_cb_ready(const URequest *request,
                ctx->state == SWITCHD_STATE_ERROR ||
                !ctx->info.reachable) {
         status = HttpStatus_ServiceUnavailable;
-        reason = "switch unreachable";
+        reason = ctx->info.reachable ?
+                 "required switch readings missing or stale" :
+                 "switch unreachable";
     }
 
     json = json_object();
     if (!json) {
+        free(ctx);
         return ws_reply_json(response,
                              HttpStatus_InternalServerError,
                              NULL);
@@ -240,127 +258,104 @@ int web_service_cb_ready(const URequest *request,
         json_object_set_new(json, "reason", json_string(reason));
     }
 
+    free(ctx);
     return ws_reply_json(response, status, json);
 }
 
 int web_service_cb_get_metrics(const URequest *request,
                                UResponse *response,
                                void *epConfig) {
-    SwitchdContext *ctx;
-    JsonObj *json;
-    int ret;
 
     (void)request;
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_metrics);
+}
 
-    ctx = ws_ctx(epConfig);
-    if (ctx == NULL) {
-        return ws_reply_json(response, HttpStatus_OK, NULL);
-    }
+int web_service_cb_get_snapshot(const URequest *request,
+                               UResponse *response,
+                               void *epConfig) {
 
-    /*
-     * /v1/metrics is consumed by metrics.d, so it must return the current
-     * switch view, not an empty cache. Keep this endpoint simple: refresh
-     * aggregate KPIs and per-port state, then serialize the cached result.
-     *
-     * switchd_refresh_* already serializes access to the driver using
-     * ctx->driverMutex, so this is safe even when the poller is running.
-     */
-    ret = switchd_refresh_kpis(ctx);
-    if (ret != SWITCHD_OK) {
-        usys_log_error("switchd: /v1/metrics refresh_kpis failed: %d", ret);
-    }
-
-    ret = switchd_refresh_ports(ctx);
-    if (ret != SWITCHD_OK) {
-        usys_log_error("switchd: /v1/metrics refresh_ports failed: %d", ret);
-    }
-
-    json = json_serialize_metrics(ctx);
-    return ws_reply_json(response, HttpStatus_OK, json);
+    (void)request;
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_snapshot);
 }
 
 int web_service_cb_get_status(const URequest *request,
                              UResponse *response,
                              void *epConfig) {
-    (void)request;
 
-    return ws_reply_json(response,
-                         HttpStatus_OK,
-                         switchd_debug_status_json(ws_ctx(epConfig)));
+    (void)request;
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     switchd_debug_status_json);
 }
 
 int web_service_cb_get_switch(const URequest *request,
                               UResponse *response,
                               void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_switch_info(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_switch_info);
 }
 
 int web_service_cb_get_switch_health(const URequest *request,
                                      UResponse *response,
                                      void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_switch_health(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_switch_health);
 }
 
 int web_service_cb_get_switch_capabilities(const URequest *request,
                                            UResponse *response,
                                            void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_switch_capabilities(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_switch_capabilities);
 }
 
 int web_service_cb_get_switch_alarms(const URequest *request,
                                      UResponse *response,
                                      void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_active_alarms(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_active_alarms);
 }
 
 int web_service_cb_get_switch_kpis(const URequest *request,
                                    UResponse *response,
                                    void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_switch_kpis(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_switch_kpis);
 }
 
 int web_service_cb_get_ports_policy(const URequest *request,
                                     UResponse *response,
                                     void *epConfig) {
 
-    SwitchdContext *ctx;
+    SwitchdContext *ctx = ws_ctx(epConfig);
+    JsonObj *json = NULL;
 
     (void)request;
-
-    ctx = ws_ctx(epConfig);
+    pthread_mutex_lock(&ctx->policyMutex);
     (void)policy_reload_if_changed(ctx);
-
-    return ws_reply_json(response,
-                         HttpStatus_OK,
-                         policy_serialize(ctx));
+    json = policy_serialize(ctx);
+    pthread_mutex_unlock(&ctx->policyMutex);
+    return ws_reply_json(response, HttpStatus_OK, json);
 }
 
 int web_service_cb_put_ports_policy(const URequest *request,
                                     UResponse *response,
                                     void *epConfig) {
     SwitchdContext *ctx;
-    char err[SWITCHD_OP_DETAIL_LEN];
-    int ret;
+    char err[SWITCHD_OP_DETAIL_LEN] = {0};
+    JsonObj *json = NULL;
+    int ret = SWITCHD_OK;
 
     ctx = ws_ctx(epConfig);
     memset(err, 0, sizeof(err));
@@ -372,28 +367,30 @@ int web_service_cb_put_ports_policy(const URequest *request,
                              "empty policy body");
     }
 
+    pthread_mutex_lock(&ctx->policyMutex);
     ret = policy_apply_body(ctx,
                             (const char *)request->binary_body,
                             request->binary_body_length,
                             err,
                             sizeof(err));
+    if (ret == SWITCHD_OK) {
+        json = policy_serialize(ctx);
+    }
+    pthread_mutex_unlock(&ctx->policyMutex);
     if (ret != SWITCHD_OK) {
         return ws_policy_reply(response, ret, err);
     }
 
-    return ws_reply_json(response,
-                         HttpStatus_OK,
-                         policy_serialize(ctx));
+    return ws_reply_json(response, HttpStatus_OK, json);
 }
 
 int web_service_cb_get_ports(const URequest *request,
                              UResponse *response,
                              void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_ports(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_ports);
 }
 
 int web_service_cb_get_port(const URequest *request,
@@ -411,14 +408,20 @@ int web_service_cb_get_port(const URequest *request,
                              "bad port id");
     }
 
+    ctx = snapshot_read_policy(ctx);
+    if (!ctx) {
+        return ws_reply_json(response, HttpStatus_InternalServerError, NULL);
+    }
     port = switchd_get_port(ctx, portId);
     if (port == NULL) {
+        free(ctx);
         return ws_reply_text(response,
                              HttpStatus_NotFound,
                              "port not found");
     }
 
     json = json_serialize_port_with_policy(ctx, port);
+    free(ctx);
     return ws_reply_json(response, HttpStatus_OK, json);
 }
 
@@ -448,6 +451,7 @@ int web_service_cb_post_port_admin(const URequest *request,
 
     ws_get_source(request, source, sizeof(source));
     memset(err, 0, sizeof(err));
+    pthread_mutex_lock(&ctx->policyMutex);
     ret = policy_check_action(ctx,
                               portId,
                               up ? SWITCH_POLICY_ACTION_ADMIN_UP :
@@ -455,11 +459,16 @@ int web_service_cb_post_port_admin(const URequest *request,
                               source,
                               err,
                               sizeof(err));
+    pthread_mutex_unlock(&ctx->policyMutex);
     if (ret != SWITCHD_OK) {
         return ws_policy_reply(response, ret, err);
     }
 
     ret = switchd_set_port_admin(ctx, portId, up);
+    if (ret == SWITCHD_ERR_STATE) {
+        return ws_reply_text(response, HttpStatus_ServiceUnavailable,
+                             "current port status unavailable");
+    }
     if (ret == SWITCHD_ERR_BUSY) {
         return ws_reply_text(response,
                              HttpStatus_Conflict,
@@ -497,6 +506,7 @@ int web_service_cb_post_port_poe(const URequest *request,
 
     ws_get_source(request, source, sizeof(source));
     memset(err, 0, sizeof(err));
+    pthread_mutex_lock(&ctx->policyMutex);
     ret = policy_check_action(ctx,
                               portId,
                               on ? SWITCH_POLICY_ACTION_POE_ON :
@@ -504,11 +514,16 @@ int web_service_cb_post_port_poe(const URequest *request,
                               source,
                               err,
                               sizeof(err));
+    pthread_mutex_unlock(&ctx->policyMutex);
     if (ret != SWITCHD_OK) {
         return ws_policy_reply(response, ret, err);
     }
 
     ret = switchd_set_port_poe(ctx, portId, on);
+    if (ret == SWITCHD_ERR_STATE) {
+        return ws_reply_text(response, HttpStatus_ServiceUnavailable,
+                             "current port status unavailable");
+    }
     if (ret == SWITCHD_ERR_BUSY) {
         return ws_reply_text(response,
                              HttpStatus_Conflict,
@@ -549,12 +564,14 @@ int web_service_cb_post_port_poe_cycle(const URequest *request,
 
     ws_get_source(request, source, sizeof(source));
     memset(err, 0, sizeof(err));
+    pthread_mutex_lock(&ctx->policyMutex);
     ret = policy_check_action(ctx,
                               portId,
                               SWITCH_POLICY_ACTION_POE_CYCLE,
                               source,
                               err,
                               sizeof(err));
+    pthread_mutex_unlock(&ctx->policyMutex);
     if (ret != SWITCHD_OK) {
         return ws_policy_reply(response, ret, err);
     }
@@ -563,6 +580,10 @@ int web_service_cb_post_port_poe_cycle(const URequest *request,
     (void)json_deserialize_int_request(request, JTAG_OFF_MS, &offMs);
 
     ret = switchd_cycle_port_poe(ctx, portId, offMs);
+    if (ret == SWITCHD_ERR_STATE) {
+        return ws_reply_text(response, HttpStatus_ServiceUnavailable,
+                             "current port status unavailable");
+    }
     if (ret == SWITCHD_ERR_BUSY) {
         return ws_reply_text(response,
                              HttpStatus_Conflict,
@@ -587,11 +608,10 @@ int web_service_cb_post_port_poe_cycle(const URequest *request,
 int web_service_cb_get_firmware(const URequest *request,
                                 UResponse *response,
                                 void *epConfig) {
-    JsonObj *json;
 
     (void)request;
-    json = json_serialize_firmware(ws_ctx(epConfig));
-    return ws_reply_json(response, HttpStatus_OK, json);
+    return ws_cached(ws_ctx(epConfig), response, HttpStatus_OK,
+                     json_serialize_firmware);
 }
 
 int web_service_cb_get_firmware_status(const URequest *request,
@@ -640,9 +660,7 @@ int web_service_cb_post_firmware_stage(const URequest *request,
                              switch_error_to_str(ret));
     }
 
-    return ws_reply_json(response,
-                         HttpStatus_Accepted,
-                         json_serialize_firmware(ctx));
+    return ws_cached(ctx, response, HttpStatus_Accepted, json_serialize_firmware);
 }
 
 int web_service_cb_post_firmware_apply(const URequest *request,
@@ -668,9 +686,7 @@ int web_service_cb_post_firmware_apply(const URequest *request,
                              switch_error_to_str(ret));
     }
 
-    return ws_reply_json(response,
-                         HttpStatus_Accepted,
-                         json_serialize_firmware(ctx));
+    return ws_cached(ctx, response, HttpStatus_Accepted, json_serialize_firmware);
 }
 
 int web_service_cb_default(const URequest *request,
@@ -738,6 +754,15 @@ int web_service_start(SwitchdContext *ctx, UInst *serviceInst) {
                                &web_service_cb_get_metrics,
                                ctx);
     ws_setup_unsupported_methods(serviceInst, "GET", "/v1", "metrics");
+
+    ulfius_add_endpoint_by_val(serviceInst,
+                               "GET",
+                               "/v1/snapshot",
+                               NULL,
+                               0,
+                               &web_service_cb_get_snapshot,
+                               ctx);
+    ws_setup_unsupported_methods(serviceInst, "GET", "/v1", "snapshot");
 
     ulfius_add_endpoint_by_val(serviceInst,
                                "GET",

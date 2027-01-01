@@ -126,11 +126,21 @@ typedef struct {
     time_t updatedAt;
 } SwitchInfo;
 
+/* Wall time identifies the sample. Age uses the local monotonic clock. */
+typedef struct {
+    uint64_t observedMs;
+    uint64_t monoMs;
+} SwitchObservation;
+
+#define SWITCHD_FIELD_COUNT 19
+
 /* Masks are per refresh. Bits in none of the masks are unknown. */
 typedef struct {
     uint32_t valid;
     uint32_t invalid;
     uint32_t unsupported;
+    uint32_t stale;
+    SwitchObservation lastGood[SWITCHD_FIELD_COUNT];
 } SwitchReadQuality;
 
 typedef enum {
@@ -331,6 +341,34 @@ typedef struct {
     char policyPath[SWITCHD_STAGE_PATH_LEN];
 } SwitchdConfig;
 
+typedef struct {
+    uint64_t attempts;
+    uint64_t successes;
+    uint64_t attemptedMs;
+    uint64_t observedMs;
+    uint64_t monoMs;
+    uint64_t ageMs;
+    uint64_t maxAgeMs;
+    int result;
+    bool fresh;
+} SwitchPollGroup;
+
+typedef struct {
+    char bootId[SWITCHD_NAME_LEN];
+    char instanceId[SWITCHD_NAME_LEN];
+    char lastSerial[SWITCHD_NAME_LEN];
+    uint64_t seq;
+    uint64_t nowMs;
+    SwitchPollGroup info;
+    SwitchPollGroup kpis;
+    SwitchPollGroup ports;
+    int probeResult;
+    uint64_t pollerLoops;
+    time_t pollerStartedAt;
+    time_t lastPollerAt;
+    char stage[32];
+} SwitchSnapshot;
+
 struct SwitchDriver;
 typedef struct SwitchDriver SwitchDriver;
 
@@ -343,12 +381,14 @@ typedef struct {
     pthread_mutex_t opMutex;
     pthread_mutex_t alarmMutex;
     pthread_mutex_t driverMutex;
+    pthread_mutex_t policyMutex;
 
     pthread_t pollerThread;
     pthread_t alarmThread;
     bool pollerRunning;
     bool alarmRunning;
 
+    SwitchSnapshot snapshot;
     SwitchCapabilities caps;
     SwitchInfo info;
     SwitchKpis kpis;
