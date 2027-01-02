@@ -2723,13 +2723,14 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 		passed := now.Add(-72 * time.Hour).Truncate(time.Second)
 
 		tests := []struct {
-			name      string
-			queue     []sims.Package
-			addErr    error
-			wantStart time.Time
-			fromNow   bool
-			wantCount string
-			wantCode  codes.Code
+			name       string
+			queue      []sims.Package
+			addErr     error
+			publishErr error
+			wantStart  time.Time
+			fromNow    bool
+			wantCount  string
+			wantCode   codes.Code
 		}{
 			{name: "NoQueue", wantStart: requested, wantCount: "1"},
 			{name: "LastEndAhead", queue: []sims.Package{{EndDate: ahead}},
@@ -2740,6 +2741,8 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 				queue:     []sims.Package{{EndDate: passed}, {EndDate: ahead}},
 				wantStart: ahead.Add(server.PackageQueueGap), wantCount: "3"},
 			{name: "AddError", addErr: gorm.ErrRecordNotFound, wantCode: codes.NotFound},
+			{name: "PublishFailsStillAdded", publishErr: errors.New("msgbus unavailable"),
+				wantStart: requested, wantCount: "1"},
 		}
 
 		for _, tt := range tests {
@@ -2786,7 +2789,7 @@ func TestSimManagerServer_AddPackageForSim(t *testing.T) {
 						mock.AnythingOfType("*events.EventSimAddPackage")).
 						Run(func(args mock.Arguments) {
 							published = args.Get(1).(*epb.EventSimAddPackage)
-						}).Return(nil).Once()
+						}).Return(tt.publishErr).Once()
 				}
 
 				s := server.NewSimManagerServer(OrgName, simRepo, packageRepo, nil,

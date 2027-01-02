@@ -10,11 +10,18 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -63,6 +70,14 @@ const (
 	metadataSimKey         = "sim"
 	metadataProvisionedKey = "provisioned"
 	metadataProvisionedYes = "true"
+
+	pgClassConnectionException   = "08"
+	pgClassInsufficientResources = "53"
+	pgCodeSerializationFailure   = "40001"
+	pgCodeDeadlockDetected       = "40P01"
+	pgCodeAdminShutdown          = "57P01"
+	pgCodeCrashShutdown          = "57P02"
+	pgCodeCannotConnectNow       = "57P03"
 )
 
 var errPackageAddedForPayment = errors.New("package already added for this payment")
@@ -921,7 +936,60 @@ func simStatusUpdateError(err error, simId uuid.UUID) error {
 			"sim %s service status was already changed by another request", simId)
 	}
 
-	return grpc.SqlErrorToGrpc(err, "sim")
+	return dbErrorToGrpc(err, "sim")
+}
+
+func dbErrorToGrpc(err error, entity string) error {
+	if isTransientDbError(err) {
+		return status.Errorf(codes.Unavailable, "%s store is unavailable: %v", entity,
+			err)
+	}
+
+	return grpc.SqlErrorToGrpc(err, entity)
+}
+
+func isTransientDbError(err error) bool {
+	var connErr *pgconn.ConnectError
+	if errors.As(err, &connErr) {
+		return true
+	}
+
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case pgCodeSerializationFailure, pgCodeDeadlockDetected, pgCodeAdminShutdown,
+			pgCodeCrashShutdown, pgCodeCannotConnectNow:
+			return true
+		}
+
+		return strings.HasPrefix(pgErr.Code, pgClassConnectionException) ||
+			strings.HasPrefix(pgErr.Code, pgClassInsufficientResources)
+	}
+
+	var netErr net.Error
+
+	return errors.As(err, &netErr) ||
+		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || pgconn.Timeout(err)
+}
+
+func remoteErrorCode(err error) codes.Code {
+	var errStatus *client.ErrorStatus
+	if errors.As(err, &errStatus) {
+		if errStatus.StatusCode >= http.StatusInternalServerError ||
+			errStatus.StatusCode == http.StatusTooManyRequests {
+			return codes.Unavailable
+		}
+
+		return codes.Internal
+	}
+
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return codes.Unavailable
+	}
+
+	return codes.Internal
 }
 
 func resumeSimIfPackageInUse(simId string, simRepo sims.SimRepo, orgId string,
@@ -973,7 +1041,7 @@ func getPackageOfSim(simId, packageId string,
 
 	pckg, err := packageRepo.Get(parsedPackageId)
 	if err != nil {
-		return nil, grpc.SqlErrorToGrpc(err, "package")
+		return nil, dbErrorToGrpc(err, "package")
 	}
 
 	if pckg.SimId.String() != simId {
@@ -994,7 +1062,7 @@ func getSim(simId string, simRepo sims.SimRepo) (*sims.Sim, error) {
 
 	sim, err := simRepo.Get(parsedSimId)
 	if err != nil {
-		return nil, grpc.SqlErrorToGrpc(err, "sim")
+		return nil, dbErrorToGrpc(err, "sim")
 	}
 
 	return sim, nil
@@ -1178,8 +1246,8 @@ func addPackageForSim(ctx context.Context, simId, packageId string,
 
 	sim, err := getSim(simId, simRepo)
 	if err != nil {
-		return status.Errorf(codes.NotFound,
-			"invalid simId while adding package to sim. Error %s", err.Error())
+		return status.Errorf(status.Code(err),
+			"failed to get sim while adding package to sim. Error %s", err.Error())
 	}
 
 	packageUuid, err := uuid.FromString(packageId)
@@ -1195,7 +1263,7 @@ func addPackageForSim(ctx context.Context, simId, packageId string,
 
 	pkgInfo, err := getPackage(packageUuid.String())
 	if err != nil {
-		return status.Errorf(codes.Internal,
+		return status.Errorf(remoteErrorCode(err),
 			"failed to retrieve package from data plan system. Error %s", err.Error())
 	}
 
@@ -1263,7 +1331,7 @@ func addPackageForSim(ctx context.Context, simId, packageId string,
 		log.Infof("Package %s already added to sim %s for payment %s", pkg.Id, simId,
 			paymentId)
 	} else if err != nil {
-		return grpc.SqlErrorToGrpc(err, "package")
+		return dbErrorToGrpc(err, "package")
 	}
 
 	subscriberName, subscriberEmail := subscriberNameAndEmail(ctx,
@@ -1302,6 +1370,11 @@ func addPackageForSim(ctx context.Context, simId, packageId string,
 	err = publishEventMessage(route, evtMsg, msgbus)
 	if err != nil {
 		log.Errorf(eventPublishErrorMsg, evtMsg, route, err)
+
+		if paymentId != nil {
+			return status.Errorf(codes.Unavailable,
+				"failed to publish package added event for sim %s: %v", sim.Id, err)
+		}
 	}
 
 	return nil
@@ -1419,8 +1492,9 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string,
 		log.Errorf("Fail to update package on remote agent for %s sim type with iccid "+
 			"%s. Error: %v", sim.Type.String(), sim.Iccid, err)
 
-		return fmt.Errorf("fail to update package on remote agent for %s sim type with "+
-			"iccid %s. Error: %w", sim.Type.String(), sim.Iccid, err)
+		return status.Errorf(remoteErrorCode(err),
+			"fail to update package on remote agent for %s sim type with iccid %s. "+
+				"Error: %v", sim.Type.String(), sim.Iccid, err)
 	}
 
 	// Update package on sim manager
@@ -1436,8 +1510,8 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string,
 			"%s, while successfully updated on remote agent. Error: %v",
 			sim.Type.String(), sim.Iccid, err)
 
-		return status.Errorf(codes.Internal,
-			"failed to set package as in-use. Error %s", err.Error())
+		return dbErrorToGrpc(fmt.Errorf("failed to set package as in-use: %w", err),
+			"package")
 	}
 
 	// Publish the event only when both updates are successful
@@ -1481,8 +1555,9 @@ func setNextQueuedPackageInUseIfIdle(ctx context.Context, simId string,
 	packages, err := packageRepo.List(simId, "", "", "", "", "", &notInUse, &notExpired,
 		0, true)
 	if err != nil {
-		return fmt.Errorf("failed to get the list of packages present on sim (%s): %w",
-			simId, err)
+		return dbErrorToGrpc(fmt.Errorf(
+			"failed to get the list of packages present on sim (%s): %w", simId, err),
+			"package")
 	}
 
 	for _, p := range packages {
