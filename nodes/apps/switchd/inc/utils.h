@@ -13,10 +13,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "types.h"
+
 char *trim_ws(char *s);
 int safe_snprintf(char *dst, size_t dstLen, const char *fmt, ...);
 double parse_prefixed_double(const char *s);
 uint64_t monotonic_msec(void);
+uint64_t realtime_msec(void);
+unsigned int field_index(uint32_t field);
+void observe_field(SwitchReadQuality *quality, uint32_t field);
 int mkdir_p(const char *path, int mode);
 int copy_file(const char *src, const char *dst);
 const char *state_to_str(int state);

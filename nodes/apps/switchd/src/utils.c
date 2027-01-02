@@ -79,12 +79,48 @@ double parse_prefixed_double(const char *s) {
     return strtod(s, &end);
 }
 
-uint64_t monotonic_msec(void) {
-    struct timespec ts;
+static uint64_t clock_msec(clockid_t clockId) {
 
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000ULL +
-           (uint64_t)(ts.tv_nsec / 1000000ULL);
+    struct timespec ts = {0};
+
+    if (clock_gettime(clockId, &ts) != 0 || ts.tv_sec < 0) {
+        return 0;
+    }
+
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+uint64_t monotonic_msec(void) {
+
+    return clock_msec(CLOCK_MONOTONIC);
+}
+
+uint64_t realtime_msec(void) {
+
+    return clock_msec(CLOCK_REALTIME);
+}
+
+/* Field constants are single-bit masks. */
+unsigned int field_index(uint32_t field) {
+
+    unsigned int index = 0;
+
+    while (field > 1) {
+        field >>= 1;
+        index++;
+    }
+
+    return index;
+}
+
+void observe_field(SwitchReadQuality *quality, uint32_t field) {
+
+    unsigned int slot = field_index(field);
+
+    if (slot < SWITCHD_FIELD_COUNT && field == (1U << slot)) {
+        quality->lastGood[slot].monoMs = monotonic_msec();
+        quality->lastGood[slot].observedMs = realtime_msec();
+    }
 }
 
 int mkdir_p(const char *path, int mode) {
@@ -226,6 +262,10 @@ const char *fw_state_to_str(int state) {
         return "done";
     case SWITCHD_FW_FAILED:
         return "failed";
+    case SWITCHD_FW_UNCERTAIN:
+        return "uncertain";
+    case SWITCHD_FW_CURRENT:
+        return "already_current";
     default:
         return "unknown";
     }

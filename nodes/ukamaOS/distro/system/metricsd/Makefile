@@ -37,6 +37,7 @@ CFLAGS+=-I./inc
 CFLAGS+=-I./inc/common
 CFLAGS+=-I../common/inc
 CFLAGS+=-D_REENTRANT
+CFLAGS+=-pthread
 
 LDFLAGS+=$(RPATH_FLAGS)
 LDFLAGS+=-L$(VENDOR_LIB)
@@ -56,6 +57,7 @@ LIBS+=-lusys
 LIBS+=-ltoml
 LIBS+=-lprom
 LIBS+=-lpromhttp
+LIBS+=-pthread
 
 # Soruce files
 CFILES   = $(wildcard ./src/*.c ./src/agents/*.c)

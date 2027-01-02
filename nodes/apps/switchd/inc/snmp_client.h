@@ -13,12 +13,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Per-column limits, including retries and the final GETNEXT. */
+#ifndef SNMP_WALK_MAX_ROWS
+#define SNMP_WALK_MAX_ROWS 128
+#endif
+
+#ifndef SNMP_WALK_TIMEOUT_MS
+#define SNMP_WALK_TIMEOUT_MS 5000
+#endif
+
 typedef enum {
     SNMP_VALUE_NONE = 0,
     SNMP_VALUE_INT,
     SNMP_VALUE_UINT,
     SNMP_VALUE_STRING,
-    SNMP_VALUE_OID
+    SNMP_VALUE_OID,
+    SNMP_VALUE_COUNTER64,
+    SNMP_VALUE_COUNTER32,
+    SNMP_VALUE_GAUGE32
 } SnmpValueType;
 
 typedef struct {
@@ -62,6 +74,9 @@ int snmp_set_string(SnmpSession *s,
                     const uint32_t *oid,
                     size_t oidLen,
                     const char *value);
+/* Return SWITCHD_OK from cb to continue. Errors propagate unchanged.
+ * Only an advancing OID outside the column or endOfMibView ends a walk
+ * successfully. Discard partial results on any error. */
 int snmp_walk(SnmpSession *s,
               const uint32_t *baseOid,
               size_t baseLen,
