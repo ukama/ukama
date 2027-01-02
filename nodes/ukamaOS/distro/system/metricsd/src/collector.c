@@ -17,7 +17,7 @@
 #include "agents.h"
 #include "config.h"
 #include "server.h"
-#include "switch_metrics.h"
+#include "power_metrics.h"
 
 #include "usys_file.h"
 #include "usys_log.h"
@@ -214,17 +214,24 @@ int power_collector(MetricsCatConfig *stat) {
     return power_collect_stat(stat, metric_server_add_kpi_data);
 }
 
-static int register_switch_metrics(void) {
+static int register_power_metrics(void) {
 
     int i = 0;
     int j = 0;
     MetricsCatConfig *stat = NULL;
+    CollectorFxn handler = NULL;
+    int ret = RETURN_OK;
 
     for (i = 0; i < categoryCount; i++) {
         for (j = 0; j < metricsCfg[i].eachCategoryCount; j++) {
             stat = &metricsCfg[i].metricsCategory[j];
-            if (get_agent_handler(stat->agent) == switchd_collector &&
-                switch_metrics_register(stat) != RETURN_OK) {
+            handler = get_agent_handler(stat->agent);
+            if (handler == switchd_collector) {
+                ret = power_metrics_register(stat, &switchdMetrics);
+            } else if (handler == controllerd_collector) {
+                ret = power_metrics_register(stat, &controllerdMetrics);
+            }
+            if (ret != RETURN_OK) {
                 return RETURN_NOTOK;
             }
         }
@@ -269,7 +276,7 @@ int collector(char *cfg) {
         return RETURN_NOTOK;
     }
 
-    ret = register_switch_metrics();
+    ret = register_power_metrics();
     if (ret == RETURN_OK) {
         ret = metric_server_start(serverPort);
     }

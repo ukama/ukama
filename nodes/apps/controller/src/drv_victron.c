@@ -6,25 +6,24 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <termios.h>
 #include <math.h>
-#include <sys/select.h>
-#include <pthread.h>
+#include <sys/file.h>
 
 #include "drv_victron.h"
 #include "time_util.h"
 #include "usys_log.h"
 
 static int configure_serial(int fd, int baud) {
-    struct termios tty;
-    speed_t speed;
+    struct termios tty = {0};
+    speed_t speed = 0;
 
     if (tcgetattr(fd, &tty) != 0) {
         usys_log_error("victron: tcgetattr failed: %s", strerror(errno));
@@ -51,7 +50,7 @@ static int configure_serial(int fd, int baud) {
 
     tty.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
     tty.c_iflag &= ~(IXON | IXOFF | IXANY);
-    tty.c_iflag &= ~(INLCR | ICRNL | IGNCR);
+    tty.c_iflag &= ~(INLCR | ICRNL | IGNCR | ISTRIP | PARMRK);
     tty.c_oflag &= ~OPOST;
 
     tty.c_cc[VMIN]  = 0;
@@ -62,86 +61,15 @@ static int configure_serial(int fd, int baud) {
         return -1;
     }
 
-    tcflush(fd, TCIOFLUSH);
+    tcflush(fd, TCIFLUSH);
     return 0;
 }
 
-static int parse_field(const char *line, VeDirectField *field) {
-    const char *tab = strchr(line, '\t');
-    size_t label_len, value_len;
-    const char *value;
+static const char *find_field(const VictronCtx *ctx, const char *label) {
 
-    if (!tab) return -1;
+    int i = 0;
 
-    label_len = tab - line;
-    if (label_len >= VICTRON_MAX_LABEL_LEN) return -1;
-
-    strncpy(field->label, line, label_len);
-    field->label[label_len] = '\0';
-
-    value = tab + 1;
-    value_len = strlen(value);
-
-    while (value_len > 0 && (value[value_len-1] == '\r' || value[value_len-1] == '\n')) {
-        value_len--;
-    }
-
-    if (value_len >= VICTRON_MAX_VALUE_LEN) return -1;
-
-    strncpy(field->value, value, value_len);
-    field->value[value_len] = '\0';
-
-    return 0;
-}
-
-static uint8_t calculate_checksum(const char *block, size_t len) {
-    uint8_t sum = 0;
-    for (size_t i = 0; i < len; i++) {
-        sum += (uint8_t)block[i];
-    }
-    return sum;
-}
-
-static int parse_frame(VictronCtx *ctx, const char *frame, size_t len) {
-    char *buf, *line, *saveptr;
-
-    if (calculate_checksum(frame, len) != 0) {
-        ctx->checksum_errors++;
-        usys_log_debug("victron: checksum error");
-        return -1;
-    }
-
-    buf = strndup(frame, len);
-    if (!buf) return -1;
-
-    ctx->field_count = 0;
-
-    line = strtok_r(buf, "\r\n", &saveptr);
-    while (line && ctx->field_count < VICTRON_MAX_FIELDS) {
-        if (strlen(line) > 0 && strchr(line, '\t')) {
-            if (parse_field(line, &ctx->fields[ctx->field_count]) == 0) {
-                ctx->field_count++;
-            }
-        }
-        line = strtok_r(NULL, "\r\n", &saveptr);
-    }
-
-    free(buf);
-
-    if (ctx->field_count == 0) {
-        ctx->parse_errors++;
-        return -1;
-    }
-
-    ctx->frame_valid  = true;
-    ctx->frames_received++;
-    ctx->last_frame_ts = time_now_ms();
-
-    return 0;
-}
-
-static const char *find_field(VictronCtx *ctx, const char *label) {
-    for (int i = 0; i < ctx->field_count; i++) {
+    for (i = 0; i < ctx->field_count; i++) {
         if (strcmp(ctx->fields[i].label, label) == 0) {
             return ctx->fields[i].value;
         }
@@ -163,156 +91,257 @@ static ChargeState map_charge_state(int cs) {
     case VCS_STORAGE:               return CHARGE_STATE_STORAGE;
     case VCS_EQUALIZE:              return CHARGE_STATE_EQUALIZE;
     case VCS_AUTO_EQUALIZE:         return CHARGE_STATE_EQUALIZE;
+    case VCS_EXTERNAL_CONTROL:      return CHARGE_STATE_EXTERNAL;
     case VCS_STARTING:              return CHARGE_STATE_BULK;
     default:                        return CHARGE_STATE_UNKNOWN;
     }
 }
 
-static void fields_to_data(VictronCtx *ctx, ControllerData *data) {
-    const char *val;
+/* Accept only a complete decimal integer in the wire field's range. */
+static bool parse_integer(const char *text, int64_t min, int64_t max,
+                          int64_t *value) {
 
-    memset(data, 0, sizeof(*data));
-    data->timestamp_ms  = time_now_ms();
-    data->batt_soc_pct  = -1;
-    data->temperature_c = NAN;
+    char *end = NULL;
+    long long number = 0;
 
-    val = find_field(ctx, VE_LABEL_VOLTAGE);
-    if (val) data->batt_voltage_v = atof(val) / 1000.0;
+    if (!text || !*text || strspn(text, " \t\r\n\v\f") != 0) {
+        return false;
+    }
 
-    val = find_field(ctx, VE_LABEL_CURRENT);
-    if (val) data->batt_current_a = atof(val) / 1000.0;
+    errno = 0;
+    number = strtoll(text, &end, 10);
+    if (errno || end == text || *end || number < min || number > max) {
+        return false;
+    }
 
-    val = find_field(ctx, VE_LABEL_PV_VOLTAGE);
-    if (val) data->pv_voltage_v = atof(val) / 1000.0;
+    *value = number;
+    return true;
+}
 
-    val = find_field(ctx, VE_LABEL_PV_POWER);
-    if (val) data->pv_power_w = atof(val);
+static bool parse_switch(const char *text, bool *state) {
 
-    if (data->pv_voltage_v > 0 && data->pv_power_w > 0) {
+    if (strcmp(text, "ON") == 0) {
+        *state = true;
+    } else if (strcmp(text, "OFF") == 0) {
+        *state = false;
+    } else {
+        return false;
+    }
+
+    return true;
+}
+
+static void copy_identity(char *dest, size_t size, const char *value,
+                          FieldStamp *stamp, const ControllerData *data) {
+
+    size_t length = value ? strlen(value) : 0;
+
+    if (!value) {
+        return;
+    }
+    stamp->valid = length && length < size && strcmp(value, "---") != 0;
+    stamp->frame = data->frame;
+    stamp->monotonicMs = data->frameMonoMs;
+    stamp->observedMs = data->lastFrameMs;
+    if (stamp->valid) {
+        memcpy(dest, value, length + 1);
+    } else {
+        dest[0] = '\0';
+    }
+}
+
+static void update_identity(const VictronCtx *ctx, ControllerData *data) {
+
+    const char *pid = find_field(ctx, VE_LABEL_PRODUCT_ID);
+    const char *serial = find_field(ctx, VE_LABEL_SERIAL);
+
+    /* Do not merge unverified readings into the first identified block. */
+    if ((serial || pid) && (!data->serial[0] || !data->product_id[0])) {
+        memset(data->fields, 0, sizeof(data->fields));
+        data->firmware[0] = '\0';
+        data->firmwareStamp.valid = false;
+    }
+
+    if (pid && (strlen(pid) != 6 || strncasecmp(pid, "0x", 2) ||
+                strspn(pid + 2, "0123456789ABCDEFabcdef") != 4)) {
+        pid = "";
+    }
+    if (serial && strpbrk(serial, " \t")) {
+        serial = "";
+    }
+
+    copy_identity(data->serial, sizeof(data->serial), serial,
+                  &data->serialStamp, data);
+    copy_identity(data->product_id, sizeof(data->product_id), pid,
+                  &data->pidStamp, data);
+    copy_identity(data->firmware, sizeof(data->firmware),
+                  find_field(ctx, VE_LABEL_FIRMWARE), &data->firmwareStamp, data);
+}
+
+static bool decode_field(ControllerData *data, ControllerField field,
+                         const char *value) {
+
+    int64_t raw = 0;
+    int64_t min = 0;
+    int64_t max = INT32_MAX;
+
+    switch (field) {
+    case FIELD_RELAY:
+        return parse_switch(value, &data->relay_state);
+    case FIELD_LOAD:
+        return parse_switch(value, &data->load_output_state);
+    case FIELD_CURRENT:
+        min = INT32_MIN;
+        break;
+    case FIELD_TEMPERATURE:
+        min = -273;
+        max = INT16_MAX;
+        break;
+    case FIELD_ERROR:
+    case FIELD_STATE:
+        max = UINT8_MAX;
+        break;
+    case FIELD_YIELD_TOTAL:
+    case FIELD_YIELD_TODAY:
+        max = UINT32_MAX;
+        break;
+    default:
+        break;
+    }
+
+    if (!parse_integer(value, min, max, &raw)) {
+        return false;
+    }
+
+    switch (field) {
+    case FIELD_VOLTAGE:
+        data->batt_voltage_v = raw / 1000.0;
+        break;
+    case FIELD_CURRENT:
+        data->batt_current_a = raw / 1000.0;
+        break;
+    case FIELD_PV_VOLTAGE:
+        data->pv_voltage_v = raw / 1000.0;
+        break;
+    case FIELD_PV_POWER:
+        data->pv_power_w = raw;
+        break;
+    case FIELD_YIELD_TOTAL:
+        data->yield_total_kwh = raw / 100.0;
+        break;
+    case FIELD_YIELD_TODAY:
+        data->yield_today_kwh = raw / 100.0;
+        break;
+    case FIELD_TEMPERATURE:
+        data->temperature_c = raw;
+        break;
+    case FIELD_STATE:
+        data->chargeStateRaw = (uint32_t)raw;
+        data->charge_state = map_charge_state((int)raw);
+        break;
+    case FIELD_ERROR:
+        data->error_code = (uint32_t)raw;
+        break;
+    case FIELD_LOAD_CURRENT:
+        data->load_current_a = raw / 1000.0;
+        break;
+    default:
+        return false;
+    }
+
+    return true;
+}
+
+static void fields_to_data(VictronCtx *ctx, ControllerData *out) {
+
+    static const char *const labels[FIELD_COUNT] = {
+        [FIELD_VOLTAGE]      = VE_LABEL_VOLTAGE,
+        [FIELD_CURRENT]      = VE_LABEL_CURRENT,
+        [FIELD_PV_VOLTAGE]   = VE_LABEL_PV_VOLTAGE,
+        [FIELD_PV_POWER]     = VE_LABEL_PV_POWER,
+        [FIELD_YIELD_TOTAL]  = VE_LABEL_YIELD_TOTAL,
+        [FIELD_YIELD_TODAY]  = VE_LABEL_YIELD_TODAY,
+        [FIELD_TEMPERATURE]  = VE_LABEL_TEMP,
+        [FIELD_STATE]        = VE_LABEL_CHARGE_STATE,
+        [FIELD_ERROR]        = VE_LABEL_ERROR,
+        [FIELD_LOAD]         = VE_LABEL_LOAD,
+        [FIELD_LOAD_CURRENT] = VE_LABEL_LOAD_CURRENT,
+        [FIELD_RELAY]        = VE_LABEL_RELAY
+    };
+    ControllerData *data = &ctx->cached_data;
+    FieldStamp *stamp = NULL;
+    const char *value = NULL;
+    uint64_t nowMs = time_monotonic_ms();
+    int field = 0;
+
+    /* A fixed UART can stay open when the remote charger is unplugged.
+     * Reacquire identity as well as measurements after a read failure. */
+    if (!data->comm_ok) {
+        memset(data, 0, sizeof(*data));
+    }
+
+    data->frame = ctx->frames_received;
+    data->lastFrameMs = ctx->last_frame_ts;
+    data->frameMonoMs = nowMs;
+    data->comm_ok = true;
+    data->comm_errors = 0;
+    data->batt_soc_pct = -1;
+
+    update_identity(ctx, data);
+
+    /* An omitted field keeps its own age. An explicit bad value expires it. */
+    for (field = 0; field < FIELD_COUNT; field++) {
+        value = find_field(ctx, labels[field]);
+        if (!value) {
+            continue;
+        }
+
+        stamp = &data->fields[field];
+        stamp->valid = decode_field(data, field, value);
+        if (stamp->valid) {
+            stamp->frame = data->frame;
+            stamp->monotonicMs = nowMs;
+            stamp->observedMs = data->lastFrameMs;
+            data->timestamp_ms = data->lastFrameMs;
+        }
+    }
+
+    if (!data->fields[FIELD_TEMPERATURE].valid) {
+        data->temperature_c = NAN;
+    }
+
+    data->relay_available = data->fields[FIELD_RELAY].valid;
+    data->load_output_available = data->fields[FIELD_LOAD].valid;
+    data->pv_current_a = NAN;
+
+    if (data->fields[FIELD_PV_VOLTAGE].valid &&
+        data->fields[FIELD_PV_POWER].valid &&
+        data->fields[FIELD_PV_VOLTAGE].frame ==
+            data->fields[FIELD_PV_POWER].frame &&
+        data->pv_voltage_v > 0) {
         data->pv_current_a = data->pv_power_w / data->pv_voltage_v;
     }
 
-    val = find_field(ctx, VE_LABEL_CHARGE_STATE);
-    if (val) data->charge_state = map_charge_state(atoi(val));
-
-    val = find_field(ctx, VE_LABEL_ERROR);
-    if (val) data->error_code = (uint32_t)atoi(val);
-
-    /* H19 and H20 are in units of 0.01 kWh */
-    val = find_field(ctx, VE_LABEL_YIELD_TOTAL);
-    if (val) data->yield_total_kwh = atof(val) / 100.0;
-
-    val = find_field(ctx, VE_LABEL_YIELD_TODAY);
-    if (val) data->yield_today_kwh = atof(val) / 100.0;
-
-    val = find_field(ctx, VE_LABEL_FIRMWARE);
-    if (val) snprintf(data->firmware, sizeof(data->firmware), "%s", val);
-
-    val = find_field(ctx, VE_LABEL_SERIAL);
-    if (val) snprintf(data->serial, sizeof(data->serial), "%s", val);
-
-    val = find_field(ctx, VE_LABEL_PRODUCT_ID);
-    if (val) snprintf(data->product_id, sizeof(data->product_id), "%s", val);
-
-    val = find_field(ctx, VE_LABEL_LOAD);
-    if (val) {
-        data->load_output_available = true;
-        data->load_output_state     = (strcmp(val, "ON") == 0);
-    }
-
-    val = find_field(ctx, VE_LABEL_LOAD_CURRENT);
-    if (val) data->load_current_a = atof(val) / 1000.0;
-
-    val = find_field(ctx, VE_LABEL_RELAY);
-    if (val) {
-        data->relay_available = true;
-        data->relay_state     = (strcmp(val, "ON") == 0);
-    }
-
-    /* Battery temperature sent only when a Smart Battery Sense is paired */
-    val = find_field(ctx, VE_LABEL_TEMP);
-    if (val) data->temperature_c = atof(val);
-
-    data->comm_ok = true;
+    *out = *data;
 }
 
-static int read_frame(VictronCtx *ctx, int timeout_ms) {
-    char buf[256];
-    ssize_t n;
-    uint64_t start = time_now_ms();
+static int read_frame(VictronCtx *ctx, int stopFd, int delayMs) {
 
-    while ((time_now_ms() - start) < (uint64_t)timeout_ms) {
-        fd_set fds;
-        struct timeval tv;
-        FD_ZERO(&fds);
-        FD_SET(ctx->fd, &fds);
-        tv.tv_sec  = 0;
-        tv.tv_usec = 100000;
+    VeDirectResult result = VE_MORE;
 
-        int ret = select(ctx->fd + 1, &fds, NULL, NULL, &tv);
-        if (ret < 0) {
-            if (errno == EINTR) continue;
-            usys_log_error("victron: select failed: %s", strerror(errno));
-            return -1;
-        }
-        if (ret == 0) continue;
+    result = vedirect_read_until(&ctx->stream, ctx->fd, VICTRON_FRAME_TIMEOUT_MS,
+                                 ctx->fields, &ctx->field_count, stopFd, delayMs);
 
-        n = read(ctx->fd, buf, sizeof(buf) - 1);
-        if (n < 0) {
-            if (errno == EAGAIN || errno == EINTR) continue;
-            usys_log_error("victron: read failed: %s", strerror(errno));
-            return -1;
-        }
-        if (n == 0) continue;
+    ctx->checksum_errors = ctx->stream.checksumErrors;
+    ctx->parse_errors = ctx->stream.parseErrors;
+    ctx->frame_valid = result == VE_FRAME_OK;
 
-        if (ctx->rx_len + n >= (int)sizeof(ctx->rx_buf)) {
-            ctx->rx_len  = 0;
-        }
-
-        memcpy(ctx->rx_buf + ctx->rx_len, buf, n);
-        ctx->rx_len += n;
-        ctx->rx_buf[ctx->rx_len] = '\0';
-
-        /* "Checksum\t<byte>" marks the end of a frame */
-        char *checksum_pos = strstr(ctx->rx_buf, "Checksum\t");
-        if (checksum_pos) {
-            char *frame_end = checksum_pos + 9 + 1;  /* past the checksum byte */
-            if (frame_end <= ctx->rx_buf + ctx->rx_len) {
-                size_t frame_len = frame_end - ctx->rx_buf;
-
-                /* Skip the trailing \r\n that follows the checksum byte.
-                 * Without this, \r\n stays in rx_buf and corrupts the
-                 * checksum of the next frame (+13+10 = +23 offset). */
-                char *next_frame = frame_end;
-                if (next_frame + 1 < ctx->rx_buf + ctx->rx_len &&
-                    next_frame[0] == '\r' && next_frame[1] == '\n') {
-                    next_frame += 2;
-                }
-
-                if (parse_frame(ctx, ctx->rx_buf, frame_len) == 0) {
-                    int remaining = ctx->rx_len - (int)(next_frame - ctx->rx_buf);
-                    if (remaining > 0) {
-                        memmove(ctx->rx_buf, next_frame, remaining);
-                    }
-                    ctx->rx_len = remaining;
-                    return 0;
-                }
-
-                int remaining = ctx->rx_len - (int)(next_frame - ctx->rx_buf);
-                if (remaining > 0) {
-                    memmove(ctx->rx_buf, next_frame, remaining);
-                }
-                ctx->rx_len = remaining;
-            }
-        }
-
-        if (ctx->rx_len > 400) {
-            memmove(ctx->rx_buf, ctx->rx_buf + 200, ctx->rx_len - 200);
-            ctx->rx_len -= 200;
-        }
+    if (ctx->frame_valid) {
+        ctx->frames_received++;
+        ctx->last_frame_ts = time_now_ms();
     }
 
-    return -1;
+    return result;
 }
 
 /*
@@ -320,91 +349,88 @@ static int read_frame(VictronCtx *ctx, int timeout_ms) {
  */
 
 int victron_open(void *vctx, const char *port, int baud) {
-    VictronCtx *ctx = (VictronCtx *)vctx;
 
-    if (!ctx || !port) return -1;
+    VictronCtx *ctx = vctx;
+
+    if (!ctx || !port) {
+        return -1;
+    }
 
     memset(ctx, 0, sizeof(*ctx));
-    ctx->fd = -1;
-
-    if (baud <= 0) baud = VICTRON_BAUD_RATE;
-
-    ctx->fd = open(port, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    ctx->fd = open(port, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (ctx->fd < 0) {
-        usys_log_error("victron: failed to open %s: %s", port, strerror(errno));
         return -1;
     }
 
-    if (configure_serial(ctx->fd, baud) != 0) {
+    if (baud <= 0) {
+        baud = VICTRON_BAUD_RATE;
+    }
+
+    if (flock(ctx->fd, LOCK_EX | LOCK_NB) != 0 ||
+        configure_serial(ctx->fd, baud) != 0) {
         close(ctx->fd);
         ctx->fd = -1;
         return -1;
     }
 
-    strncpy(ctx->port, port, sizeof(ctx->port) - 1);
+    snprintf(ctx->port, sizeof(ctx->port), "%s", port);
     ctx->baud = baud;
-
-    if (pthread_mutex_init(&ctx->lock, NULL) != 0) {
-        close(ctx->fd);
-        ctx->fd = -1;
-        return -1;
-    }
-
     usys_log_info("victron: opened %s at %d baud", port, baud);
     return 0;
 }
 
 void victron_close(void *vctx) {
-    VictronCtx *ctx = (VictronCtx *)vctx;
 
-    if (!ctx) return;
+    VictronCtx *ctx = vctx;
 
-    if (ctx->fd >= 0) {
-        close(ctx->fd);
-        ctx->fd = -1;
+    if (!ctx || ctx->fd < 0) {
+        return;
     }
 
-    pthread_mutex_destroy(&ctx->lock);
-
+    close(ctx->fd);
+    ctx->fd = -1;
     usys_log_info("victron: closed %s (frames=%u, checksum_err=%u, parse_err=%u)",
                   ctx->port, ctx->frames_received,
                   ctx->checksum_errors, ctx->parse_errors);
 }
 
-int victron_read_data(void *vctx, ControllerData *out) {
-    VictronCtx *ctx = (VictronCtx *)vctx;
+static int read_data(void *vctx, ControllerData *out, int stopFd, int delayMs) {
 
-    if (!ctx || !out || ctx->fd < 0) return -1;
+    VictronCtx *ctx = vctx;
+    int result = VE_INVALID;
 
-    pthread_mutex_lock(&ctx->lock);
-
-    if (read_frame(ctx, VICTRON_FRAME_TIMEOUT_MS) != 0) {
-        ctx->cached_data.comm_ok = false;
-        ctx->cached_data.comm_errors++;
-        memcpy(out, &ctx->cached_data, sizeof(*out));
-        pthread_mutex_unlock(&ctx->lock);
-        return -1;
+    if (!ctx || !out) {
+        return VE_INVALID;
+    }
+    if (ctx->fd < 0) {
+        return VE_DISCONNECTED;
     }
 
-    fields_to_data(ctx, &ctx->cached_data);
-    memcpy(out, &ctx->cached_data, sizeof(*out));
+    result = read_frame(ctx, stopFd, delayMs);
+    if (result == VE_FRAME_OK) {
+        fields_to_data(ctx, out);
+    } else if (result != VE_STOPPED) {
+        /* A timed out fragment cannot belong to the next session. */
+        ctx->stream.used = 0;
+        ctx->cached_data.comm_ok = false;
+        ctx->cached_data.comm_errors++;
+        *out = ctx->cached_data;
+    }
 
-    pthread_mutex_unlock(&ctx->lock);
-    return 0;
+    return result;
 }
 
-/*
- * Control via VE.Direct HEX protocol (optional feature).
- * Sending a HEX command pauses TEXT frames for a few seconds.
- * Not all MPPT models support all registers via HEX.
- */
+int victron_read_data(void *vctx, ControllerData *out) {
+
+    return read_data(vctx, out, -1, 0);
+}
 
 const ControllerDriver victron_driver = {
     .name        = "victron",
     .description = "Victron VE.Direct (MPPT SmartSolar/BlueSolar)",
     .open        = victron_open,
     .close       = victron_close,
-    .read_data   = victron_read_data,
+    .read_data   = read_data,
     .set_absorption_voltage = NULL,
     .set_float_voltage      = NULL,
     .set_charge_mode        = NULL,
@@ -412,4 +438,3 @@ const ControllerDriver victron_driver = {
     .set_load_output        = NULL,
     .ctx_size    = sizeof(VictronCtx)
 };
-

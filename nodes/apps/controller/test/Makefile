@@ -26,14 +26,15 @@ TEST_DIR  := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 ROOT_DIR  := $(abspath $(TEST_DIR)/..)
 UKAMA_DIR := $(abspath $(ROOT_DIR)/../..)
 
+# Host checks and HTTP probes do not require a cross-build environment.
+HOST_TESTS := check check-vedirect check-firmware api-test api-test-sim
+ifneq ($(filter-out $(HOST_TESTS),$(or $(MAKECMDGOALS),all)),)
 include $(UKAMA_DIR)/ukamaOS/config.mk
+endif
 
 CC     ?= cc
 PYTHON ?= python3
 TARGET := controllerd
-
-CONTROLLER_HOST ?= 127.0.0.1
-CONTROLLER_PORT ?= 18021
 
 SCENARIO         ?= sunny
 SIM_CITY         ?= Goma, DRC
@@ -108,7 +109,7 @@ LIBS  += -lusys
 SRCS := $(wildcard $(ROOT_DIR)/src/*.c)
 OBJS := $(SRCS:.c=.o)
 
-.PHONY: all clean check api-test
+.PHONY: all clean check api-test api-test-sim
 .PHONY: sim-scenario sim-sunny sim-night sim-all
 .PHONY: sim-realtime sim-realtime-api sim-realtime-coords
 .PHONY: $(PLATFORM) $(VENDOR_PKG)
@@ -135,8 +136,9 @@ $(TARGET): $(VENDOR_PKG) $(PLATFORM) $(OBJS) $(COMM_OBJFILES)
 	@echo "  make sim-sunny"
 	@echo "  make sim-all"
 	@echo ""
-	@echo "API test:"
-	@echo "  make api-test"
+	@echo "API tests using the controller service port:"
+	@echo "  make api-test CONTROLLER_API=http://HOST:PORT"
+	@echo "  make api-test-sim CONTROLLER_API=http://127.0.0.1:PORT"
 	@echo ""
 
 $(PLATFORM):
@@ -148,9 +150,23 @@ $(VENDOR_PKG):
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-check:
+.PHONY: check-vedirect check-firmware
+check-vedirect:
+	@bash "$(TEST_DIR)regression/run.sh"
+
+check-firmware: check-vedirect
+	@bash "$(TEST_DIR)regression/fw_vendor.sh"
+	@bash "$(TEST_DIR)regression/firmware.sh"
+
+check: check-vedirect
 	$(PYTHON) -m py_compile $(TEST_DIR)vedirect_sim.py
-	bash -n $(TEST_DIR)test_api.sh
+	$(PYTHON) -m py_compile $(TEST_DIR)vedirect_emulator.py
+	bash -n "$(TEST_DIR)test_readonly.sh"
+	bash -n "$(TEST_DIR)test_api.sh"
+	bash -n "$(TEST_DIR)bench/controller-bench.sh"
+	bash -n "$(TEST_DIR)bench/firmware-check.sh"
+	bash -n "$(TEST_DIR)bench/vedirect-probe.sh"
+	bash -n "$(ROOT_DIR)/firmware/build-package.sh"
 
 sim-scenario:
 	cd $(TEST_DIR) && \
@@ -228,11 +244,12 @@ sim-realtime-coords:
 		--ambient-day-c $(SIM_AMBIENT_DAY_C) \
 		--ambient-night-c $(SIM_AMBIENT_NIGHT_C)
 
+# Hardware uses GET only. Exercise unsupported writes only on a local PTY.
 api-test:
-	cd $(TEST_DIR) && \
-	CONTROLLER_HOST=$(CONTROLLER_HOST) \
-	CONTROLLER_PORT=$(CONTROLLER_PORT) \
-	./test_api.sh
+	@bash "$(TEST_DIR)test_readonly.sh" "$${CONTROLLER_API}"
+
+api-test-sim:
+	@bash "$(TEST_DIR)test_api.sh" --isolated-simulator "$${CONTROLLER_API}"
 
 clean:
 	rm -f $(TARGET) $(OBJS)

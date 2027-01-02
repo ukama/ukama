@@ -10,7 +10,7 @@
 #include <string.h>
 
 #include "config.h"
-#include "switch_metrics.h"
+#include "power_metrics.h"
 #include "microhttpd.h"
 #include "prom.h"
 #include "promhttp.h"
@@ -229,7 +229,7 @@ static char *render_metrics(void) {
         memcpy(line, cur, lineLen);
         line[lineLen] = '\0';
 
-        if (switch_metrics_visible(line) &&
+        if (power_metrics_visible(line) &&
             append_prefixed_metric_line(&buf, &len, line) != RETURN_OK) {
             free(buf);
             return NULL;
@@ -249,11 +249,11 @@ static char *metric_server_build_prefixed_metrics(void) {
 
     char *body = NULL;
 
-    if (switch_metrics_begin_export() != RETURN_OK) {
+    if (power_metrics_begin_export() != RETURN_OK) {
         return NULL;
     }
     body = render_metrics();
-    switch_metrics_end_export();
+    power_metrics_end_export();
 
     return body;
 }
@@ -436,7 +436,7 @@ void metric_server_set_active_registry(void) {
 void metric_server_registry_destroy(void) {
 
     prom_collector_registry_destroy(PROM_COLLECTOR_REGISTRY_DEFAULT);
-    switch_metrics_destroy();
+    power_metrics_destroy();
 }
 
 int metric_server_start(int port) {

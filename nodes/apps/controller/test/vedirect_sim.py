@@ -257,10 +257,10 @@ def build_frame(fields: list[tuple[str, str]]) -> bytes:
     0 mod 256.
     """
     body = b"".join(f"{k}\t{v}\r\n".encode("ascii") for k, v in fields)
-    prefix = body + b"Checksum\t"
+    prefix = b"\r\n" + body + b"Checksum\t"
     current_sum = sum(prefix) % 256
     checksum_byte = (-current_sum) % 256
-    return prefix + bytes([checksum_byte]) + b"\r\n"
+    return prefix + bytes([checksum_byte])
 
 
 def scenario_frame_sunny(t: float) -> tuple[bytes, dict[str, object]]:
@@ -302,10 +302,10 @@ def scenario_frame_sunny(t: float) -> tuple[bytes, dict[str, object]]:
         ("ERR", "0"),
         ("LOAD", "ON"),
         ("IL", "0"),
-        ("H19", f"{yield_today:.2f}"),
-        ("H20", f"{yield_today:.2f}"),
+        ("H19", str(round((TOTAL_YIELD_BASE_KWH + yield_today) * 100))),
+        ("H20", str(round(yield_today * 100))),
         ("H21", str(pmax)),
-        ("H22", f"{YESTERDAY_YIELD_KWH:.2f}"),
+        ("H22", str(round(YESTERDAY_YIELD_KWH * 100))),
         ("H23", str(YESTERDAY_MAX_POWER_W)),
         ("T", str(int(round(temp_c)))),
     ])
@@ -315,11 +315,10 @@ def scenario_frame_sunny(t: float) -> tuple[bytes, dict[str, object]]:
 def scenario_frame_night(t: float) -> tuple[bytes, dict[str, object]]:
     hour = compressed_hour(t, NIGHT_CYCLE_S, 19.0, 5.5)
     phase = cycle_ratio(t, NIGHT_CYCLE_S)
-    load_breath = 0.5 + 0.5 * math.sin(2.0 * math.pi * phase)
 
     pv_w = 0
     batt_v = lerp(52.4, 48.2, phase)
-    batt_a = -lerp(1.8, 4.5, load_breath)
+    batt_a = 0.0  # No MPPT output at night, even while the site draws power.
     temp_c = lerp(24.0, 20.5, smoothstep01(phase))
     cs = 0
     mppt = 0
@@ -355,10 +354,10 @@ def scenario_frame_night(t: float) -> tuple[bytes, dict[str, object]]:
         ("ERR", err),
         ("LOAD", "ON"),
         ("IL", "0"),
-        ("H19", f"{yield_today:.2f}"),
-        ("H20", f"{yield_today:.2f}"),
+        ("H19", str(round((TOTAL_YIELD_BASE_KWH + yield_today) * 100))),
+        ("H20", str(round(yield_today * 100))),
         ("H21", str(pmax)),
-        ("H22", f"{YESTERDAY_YIELD_KWH:.2f}"),
+        ("H22", str(round(YESTERDAY_YIELD_KWH * 100))),
         ("H23", str(YESTERDAY_MAX_POWER_W)),
         ("T", str(int(round(temp_c)))),
     ])
@@ -706,6 +705,7 @@ def realtime_tick(config: PlantConfig,
     )
     state.batt_v = batt_v_est
     state.batt_a = net_w / max(state.batt_v, 1.0)
+    mppt_output_a = pv_w / max(state.batt_v, 1.0)
 
     if is_day:
         temp_base = lerp(config.ambient_night_c, config.ambient_day_c, smoothstep01(solar_shape))
@@ -738,7 +738,7 @@ def realtime_tick(config: PlantConfig,
         ("FW", FIRMWARE),
         ("SER#", SERIAL),
         ("V", str(int(round(state.batt_v * 1000.0)))),
-        ("I", str(int(round(state.batt_a * 1000.0)))),
+        ("I", str(round(mppt_output_a * 1000))),
         ("VPV", str(state.pv_mv)),
         ("PPV", str(state.pv_w)),
         ("CS", str(state.cs)),
@@ -747,10 +747,10 @@ def realtime_tick(config: PlantConfig,
         ("ERR", state.err),
         ("LOAD", "ON"),
         ("IL", str(int(round(state.load_a * 1000.0)))),
-        ("H19", f"{state.today_yield_kwh:.2f}"),
-        ("H20", f"{state.total_yield_kwh:.2f}"),
+        ("H19", str(round(state.total_yield_kwh * 100))),
+        ("H20", str(round(state.today_yield_kwh * 100))),
         ("H21", str(state.today_max_power_w)),
-        ("H22", f"{state.yesterday_yield_kwh:.2f}"),
+        ("H22", str(round(state.yesterday_yield_kwh * 100))),
         ("H23", str(state.yesterday_max_power_w)),
         ("T", str(int(round(state.temp_c)))),
     ])

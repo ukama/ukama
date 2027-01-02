@@ -15,67 +15,27 @@
 #include <time.h>
 
 #include "config.h"
-#include "switch_metrics.h"
+#include "power_metrics.h"
 
-typedef struct {
-    const char *name;
-    const char *unit;
-} SwitchField;
-
-static const SwitchField fields[] = {
-    {"poe_total_power_watts",   "W"},
-    {"poe_max_power_watts",     "W"},
-    {"system_temperature_c",    "C"},
-    {"ambient_temperature_c",   "C"},
-    {"system_power_watts",      "W"},
-    {"input_voltage",           "V"},
-    {"system_current_amps",     "A"},
-    {"input_link_failure_alarm", "bool"},
-    {"input_poe_failure_alarm",  "bool"}
-};
-
-/* The port name is supplied by switch.d, not enumerated in the TOML. */
-static const SwitchField portFields[] = {
-    {"_present",           "bool"},
-    {"_admin_up",          "bool"},
-    {"_link_up",           "bool"},
-    {"_speed_bps",         "bps"},
-    {"_rx_bytes",          "bytes"},
-    {"_tx_bytes",          "bytes"},
-    {"_rx_packets",        "packets"},
-    {"_tx_packets",        "packets"},
-    {"_rx_errors",         "count"},
-    {"_tx_errors",         "count"},
-    {"_rx_drops",          "count"},
-    {"_tx_drops",          "count"},
-    {"_poe_supported",     "bool"},
-    {"_poe_enabled",       "bool"},
-    {"_poe_operational",   "bool"},
-    {"_poe_class",         "class"},
-    {"_poe_power_watts",   "W"},
-    {"_poe_voltage",       "V"},
-    {"_poe_current_amps",  "A"}
-};
-
-#define SWITCHD_METRIC_NAME_LEN 128
-#define SWITCHD_FQNAME_LEN      256
-#define SWITCHD_UNIT_LEN         32
+#define POWER_METRIC_NAME_LEN 128
+#define POWER_FQNAME_LEN      256
+#define POWER_UNIT_LEN         32
 
 typedef struct {
     KPIConfig kpi;
     PromRegistry registry;
-    char name[SWITCHD_FQNAME_LEN];
-    char desc[SWITCHD_FQNAME_LEN + 16];
+    char name[POWER_FQNAME_LEN];
+    char desc[POWER_FQNAME_LEN + 16];
 } DynamicKpi;
 
-typedef struct SwitchGauge {
+typedef struct PowerGauge {
     const MetricsCatConfig *owner;
     KPIConfig *kpi;
     DynamicKpi *dynamic;
-    char key[SWITCHD_METRIC_NAME_LEN];
-    char unit[SWITCHD_UNIT_LEN];
-    char validName[SWITCHD_FQNAME_LEN + 16];
-    char ageName[SWITCHD_FQNAME_LEN + 16];
+    char key[POWER_METRIC_NAME_LEN];
+    char unit[POWER_UNIT_LEN];
+    char validName[POWER_FQNAME_LEN + 16];
+    char ageName[POWER_FQNAME_LEN + 16];
     prom_gauge_t *validGauge;
     prom_gauge_t *ageGauge;
     int64_t observedMs;
@@ -83,13 +43,13 @@ typedef struct SwitchGauge {
     int64_t initialAgeMs;
     int64_t maxAgeMs;
     bool valid;
-    struct SwitchGauge *next;
-} SwitchGauge;
+    struct PowerGauge *next;
+} PowerGauge;
 
-static SwitchGauge *gauges = NULL;
+static PowerGauge *gauges = NULL;
 static pthread_mutex_t gaugeMutex = PTHREAD_MUTEX_INITIALIZER;
 
-int64_t switch_metrics_now_ms(void) {
+int64_t power_metrics_now_ms(void) {
 
     struct timespec now = {0};
 
@@ -129,37 +89,6 @@ static bool metric_key(const char *name, char *key, size_t size) {
     return true;
 }
 
-static bool port_key(const char *key) {
-
-    /* Reserve the companion suffixes to avoid registry collisions. */
-    return !strncmp(key, "port_", 5) && key[5] &&
-           !ends_with(key, "_valid") && !ends_with(key, "_age_ms");
-}
-
-static const char *expected_unit(const char *key, const char *declared) {
-
-    size_t i = 0;
-
-    for (i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
-        if (!strcmp(key, fields[i].name)) {
-            return fields[i].unit;
-        }
-    }
-    if (port_key(key)) {
-        for (i = 0; i < sizeof(portFields) / sizeof(portFields[0]); i++) {
-            if (ends_with(key, portFields[i].name)) {
-                return portFields[i].unit;
-            }
-        }
-    }
-
-    /* Keep extensible port metrics. Pin a new unit on first valid use. */
-    if (declared && *declared && strlen(declared) < SWITCHD_UNIT_LEN) {
-        return declared;
-    }
-    return NULL;
-}
-
 static bool build_prefix_from_config(const MetricsCatConfig *stat,
                                      char *prefix, size_t size) {
 
@@ -167,8 +96,8 @@ static bool build_prefix_from_config(const MetricsCatConfig *stat,
     size_t len = 0;
     int i = 0;
 
-    /* Use the configured suffix even when the entire switch KPI group
-     * is missing. A port-only first response can still be published. */
+    /* Discover the prefix from the configuration even if the first
+     * response contains only dynamically named measurements. */
     for (i = 0; i < stat->kpiCount; i++) {
         kpi = &stat->kpi[i];
         if (!kpi->fqname || !kpi->name || !*kpi->name ||
@@ -200,9 +129,9 @@ static prom_gauge_t *register_gauge(const char *name, const char *help,
     return gauge;
 }
 
-static SwitchGauge *find_gauge(const MetricsCatConfig *stat, const char *key) {
+static PowerGauge *find_gauge(const MetricsCatConfig *stat, const char *key) {
 
-    SwitchGauge *gauge = NULL;
+    PowerGauge *gauge = NULL;
 
     for (gauge = gauges; gauge; gauge = gauge->next) {
         if (gauge->owner == stat && !strcmp(gauge->key, key)) {
@@ -216,7 +145,7 @@ static int register_series(MetricsCatConfig *stat, KPIConfig *kpi,
                            DynamicKpi *dynamic, const char *key,
                            const char *unit) {
 
-    SwitchGauge *gauge = NULL;
+    PowerGauge *gauge = NULL;
 
     gauge = calloc(1, sizeof(*gauge));
     if (!gauge) {
@@ -245,14 +174,15 @@ static int register_series(MetricsCatConfig *stat, KPIConfig *kpi,
     return RETURN_OK;
 }
 
-int switch_metrics_register(MetricsCatConfig *stat) {
+int power_metrics_register(MetricsCatConfig *stat, const PowerSource *source) {
 
     int i = 0;
     KPIConfig *kpi = NULL;
-    char key[SWITCHD_METRIC_NAME_LEN] = {0};
+    char key[POWER_METRIC_NAME_LEN] = {0};
     const char *unit = NULL;
 
-    if (!stat || !stat->kpi || stat->kpiCount < 1) {
+    if (!stat || !stat->kpi || stat->kpiCount < 1 ||
+        !source || !source->unit) {
         return RETURN_NOTOK;
     }
     for (i = 0; i < stat->kpiCount; i++) {
@@ -260,11 +190,16 @@ int switch_metrics_register(MetricsCatConfig *stat) {
         if (!metric_key(kpi->name, key, sizeof(key))) {
             continue;
         }
-        unit = expected_unit(key, kpi->unit);
-        if (!unit) {
+        /* A duplicate alias has no registry entry of its own. */
+        if (!kpi->registry) {
             continue;
         }
-        if (!kpi->fqname || strlen(kpi->fqname) >= SWITCHD_FQNAME_LEN ||
+
+        unit = source->unit(key, kpi->unit);
+        if (!unit || strlen(unit) >= POWER_UNIT_LEN) {
+            continue;
+        }
+        if (!kpi->fqname || strlen(kpi->fqname) >= POWER_FQNAME_LEN ||
             kpi->type != METRICTYPE_GAUGE ||
             register_series(stat, kpi, NULL, key, unit) != RETURN_OK) {
             return RETURN_NOTOK;
@@ -276,9 +211,9 @@ int switch_metrics_register(MetricsCatConfig *stat) {
 
 /* Only the registry owns the Prometheus objects. The dynamic wrapper
  * embeds its own PromRegistry and survives until the registry stops. */
-void switch_metrics_destroy(void) {
+void power_metrics_destroy(void) {
 
-    SwitchGauge *next = NULL;
+    PowerGauge *next = NULL;
 
     while (gauges) {
         next = gauges->next;
@@ -308,7 +243,7 @@ static json_t *index_samples(const json_t *root) {
     const json_t *array = json_object_get(root, "metrics");
     json_t *item = NULL;
     json_t *index = NULL;
-    char key[SWITCHD_METRIC_NAME_LEN] = {0};
+    char key[POWER_METRIC_NAME_LEN] = {0};
     size_t i = 0;
 
     if (!json_is_array(array)) {
@@ -360,7 +295,7 @@ static bool read_sample(const json_t *item, const char *unit,
            *maxAgeMs > *ageMs && transitMs < *maxAgeMs - *ageMs;
 }
 
-static int64_t sample_age(const SwitchGauge *gauge, int64_t nowMs) {
+static int64_t sample_age(const PowerGauge *gauge, int64_t nowMs) {
 
     int64_t elapsedMs = 0;
 
@@ -375,11 +310,12 @@ static int64_t sample_age(const SwitchGauge *gauge, int64_t nowMs) {
     return gauge->initialAgeMs + elapsedMs;
 }
 
-static int register_port(MetricsCatConfig *stat, const char *prefix,
-                         const char *key, const char *unit) {
+static int register_dynamic(MetricsCatConfig *stat, const char *prefix,
+                            const char *key, const char *unit,
+                            const char *help) {
 
     DynamicKpi *dyn = NULL;
-    SwitchGauge *other = NULL;
+    PowerGauge *other = NULL;
     KPIConfig *kpi = NULL;
     int len = 0;
     int i = 0;
@@ -407,7 +343,7 @@ static int register_port(MetricsCatConfig *stat, const char *prefix,
             return RETURN_NOTOK;
         }
     }
-    snprintf(dyn->desc, sizeof(dyn->desc), "Switch metric %s", dyn->name);
+    snprintf(dyn->desc, sizeof(dyn->desc), "%s %s", help, dyn->name);
     kpi = &dyn->kpi;
     kpi->name = dyn->name;
     kpi->fqname = dyn->name;
@@ -423,10 +359,10 @@ static int register_port(MetricsCatConfig *stat, const char *prefix,
     return RETURN_OK;
 }
 
-static int discover_ports(MetricsCatConfig *stat, json_t *samples,
-                          int64_t transitMs) {
+static int discover_metrics(MetricsCatConfig *stat, const PowerSource *source,
+                            json_t *samples, int64_t transitMs) {
 
-    char prefix[SWITCHD_FQNAME_LEN] = {0};
+    char prefix[POWER_FQNAME_LEN] = {0};
     const char *key = NULL;
     const char *unit = NULL;
     json_t *item = NULL;
@@ -440,27 +376,29 @@ static int discover_ports(MetricsCatConfig *stat, json_t *samples,
     }
 
     json_object_foreach(samples, key, item) {
-        if (!port_key(key) || find_gauge(stat, key)) {
+        if (!source->dynamicKey(key) || find_gauge(stat, key)) {
             continue;
         }
-        unit = expected_unit(key, string_field(item, "unit"));
-        if (!unit || !read_sample(item, unit, transitMs,
-                                  &value, &ageMs, &maxAgeMs)) {
+        unit = source->unit(key, string_field(item, "unit"));
+        if (!unit || strlen(unit) >= POWER_UNIT_LEN ||
+            !read_sample(item, unit, transitMs, &value, &ageMs, &maxAgeMs)) {
             continue;
         }
-        if (register_port(stat, prefix, key, unit) != RETURN_OK) {
+        if (register_dynamic(stat, prefix, key, unit,
+                             source->dynamicHelp) != RETURN_OK) {
             ret = RETURN_NOTOK;
         }
     }
     return ret;
 }
 
-int switch_metrics_update(MetricsCatConfig *stat, metricAddFunc addFunc,
-                          const json_t *root, int64_t startedMs) {
+int power_metrics_update(MetricsCatConfig *stat, const PowerSource *source,
+                         metricAddFunc addFunc, const json_t *root,
+                         int64_t startedMs) {
 
     json_t *samples = NULL;
     const json_t *item = NULL;
-    SwitchGauge *gauge = NULL;
+    PowerGauge *gauge = NULL;
     int64_t nowMs = 0;
     int64_t transitMs = -1;
     int64_t ageMs = 0;
@@ -470,16 +408,23 @@ int switch_metrics_update(MetricsCatConfig *stat, metricAddFunc addFunc,
     double value = 0;
     int ret = RETURN_OK;
 
-    if (!stat || !stat->kpi || !addFunc) {
+    if (!stat || !stat->kpi || !addFunc || !source || !source->unit ||
+        (source->dynamicKey && !source->dynamicHelp)) {
         return RETURN_NOTOK;
     }
 
-    samples = index_samples(root);
+    if (!source->requireCommOk ||
+        json_is_true(json_object_get(root, "comm_ok"))) {
+        samples = index_samples(root);
+    }
+
     pthread_mutex_lock(&gaugeMutex);
-    nowMs = switch_metrics_now_ms();
+    nowMs = power_metrics_now_ms();
     if (startedMs >= 0 && nowMs >= startedMs && samples) {
-        ret = discover_ports(stat, samples, nowMs - startedMs);
-        nowMs = switch_metrics_now_ms();
+        if (source->dynamicKey) {
+            ret = discover_metrics(stat, source, samples, nowMs - startedMs);
+            nowMs = power_metrics_now_ms();
+        }
         if (nowMs >= startedMs) {
             transitMs = nowMs - startedMs;
         }
@@ -488,7 +433,7 @@ int switch_metrics_update(MetricsCatConfig *stat, metricAddFunc addFunc,
         ret = RETURN_NOTOK;
     }
 
-    /* Include previously seen ports, even when absent from this response. */
+    /* Invalidate this source's missing readings on every update. */
     for (gauge = gauges; gauge; gauge = gauge->next) {
         if (gauge->owner != stat) {
             continue;
@@ -498,7 +443,7 @@ int switch_metrics_update(MetricsCatConfig *stat, metricAddFunc addFunc,
             continue;
         }
         item = json_object_get(samples, gauge->key);
-        if (!item) {
+        if (!item && source->allowFullName) {
             item = json_object_get(samples, gauge->kpi->fqname);
         }
         if (!item || !read_sample(item, gauge->unit, transitMs,
@@ -540,15 +485,15 @@ int switch_metrics_update(MetricsCatConfig *stat, metricAddFunc addFunc,
 }
 
 /* Recheck expiry on every Prometheus scrape, even if collection stalls. */
-int switch_metrics_begin_export(void) {
+int power_metrics_begin_export(void) {
 
-    SwitchGauge *gauge = NULL;
+    PowerGauge *gauge = NULL;
     int64_t nowMs = 0;
     int64_t ageMs = -1;
     const char **labels = NULL;
 
     pthread_mutex_lock(&gaugeMutex);
-    nowMs = switch_metrics_now_ms();
+    nowMs = power_metrics_now_ms();
     for (gauge = gauges; gauge; gauge = gauge->next) {
         ageMs = sample_age(gauge, nowMs);
         if (ageMs < 0 || ageMs >= gauge->maxAgeMs) {
@@ -567,9 +512,9 @@ int switch_metrics_begin_export(void) {
 
 /* The registry retains its last gauge value on a failed or absent sample.
  * Suppress that line while preserving HELP, TYPE and companion gauges. */
-bool switch_metrics_visible(const char *line) {
+bool power_metrics_visible(const char *line) {
 
-    SwitchGauge *gauge = NULL;
+    PowerGauge *gauge = NULL;
     size_t len = 0;
 
     if (line[0] == '#') {
@@ -586,7 +531,7 @@ bool switch_metrics_visible(const char *line) {
     return true;
 }
 
-void switch_metrics_end_export(void) {
+void power_metrics_end_export(void) {
 
     pthread_mutex_unlock(&gaugeMutex);
 }

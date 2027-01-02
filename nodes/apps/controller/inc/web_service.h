@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "driver.h"
+#include "firmware.h"
 #include "metrics_store.h"
 
 struct _u_instance;
@@ -26,8 +27,7 @@ typedef struct _u_response  UResponse;
 typedef struct {
     const Config            *config;
     MetricsStore            *store;
-    const ControllerDriver  *driver;
-    void                    *driver_ctx;
+    Firmware                *firmware;
 } EpCtx;
 
 int  web_service_start(const Config *config, UInst *inst, EpCtx *ctx);

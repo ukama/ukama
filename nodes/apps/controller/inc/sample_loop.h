@@ -15,31 +15,40 @@
 #include "config.h"
 #include "driver.h"
 #include "metrics_store.h"
+#include "firmware_serial.h"
 
-/*
- * Sample loop context
- */
+struct SerialRequest;
+
+/* The sampling thread owns the serial device for its entire lifetime. */
 typedef struct {
     pthread_t               thread;
-    volatile bool           running;
-
+    int                     stopFd;
     const Config            *config;
     const ControllerDriver  *driver;
-    void                    *driver_ctx;
+    void                    *driverCtx;
     MetricsStore            *store;
 
-    /* Statistics */
-    uint64_t                samples_taken;
-    uint64_t                samples_failed;
+    /* A single synchronous maintenance request, never a queue of writes. */
+    pthread_mutex_t         lock;
+    pthread_cond_t          changed;
+    struct SerialRequest    *request;
+    bool                    closing;
+    bool                    suspended;
+    char                    pinnedPid[CONTROLLER_PID_SIZE];
+    char                    pinnedSerial[CONTROLLER_SERIAL_SIZE];
 } SampleLoop;
 
-/* Lifecycle */
-int  sample_loop_start(SampleLoop *loop, const Config *config,
-                       const ControllerDriver *driver, void *driver_ctx,
-                       MetricsStore *store);
+int sample_loop_start(SampleLoop *loop, const Config *config,
+                      const ControllerDriver *driver, MetricsStore *store);
+int sample_loop_start_pinned(SampleLoop *loop, const Config *config,
+                             const ControllerDriver *driver, MetricsStore *store,
+                             const char *pid, const char *serial);
 void sample_loop_stop(SampleLoop *loop);
 
-/* Get sample statistics */
-void sample_loop_get_stats(SampleLoop *loop, uint64_t *taken, uint64_t *failed);
+int sample_loop_ping(SampleLoop *loop, const MetricsSnapshot *expected);
+int sample_loop_settings(SampleLoop *loop, const MetricsSnapshot *expected,
+                         FirmwareSettings *settings);
+int sample_loop_suspend(SampleLoop *loop, const MetricsSnapshot *expected);
+void sample_loop_resume(SampleLoop *loop);
 
 #endif /* SAMPLE_LOOP_H */

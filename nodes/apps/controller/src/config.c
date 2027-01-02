@@ -6,11 +6,15 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "config.h"
 #include "controllerd.h"
+#include "driver.h"
 #include "usys_api.h"
 #include "usys_log.h"
 #include "usys_file.h"
@@ -26,10 +30,20 @@ static char *getenv_dup(const char *name, const char *def) {
 
 static int getenv_int(const char *name, int def) {
     const char *val = getenv(name);
-    if (val && *val) {
-        return atoi(val);
+    char *end = NULL;
+    long number = 0;
+
+    if (!val || !*val) {
+        return def;
     }
-    return def;
+
+    errno = 0;
+    number = strtol(val, &end, 10);
+    if (errno || *end || number < 1 || number > INT_MAX) {
+        return -1;
+    }
+
+    return (int)number;
 }
 
 static double getenv_double(const char *name, double def) {
@@ -54,24 +68,37 @@ static bool getenv_bool(const char *name, bool def) {
 }
 
 int config_load_from_env(Config *config) {
-    if (!config) return -1;
+
+    int port = 0;
+    int sampleMs = 0;
+    const char *serial = getenv("CONTROLLER_EXPECTED_SERIAL");
+
+    if (!config) {
+        return -1;
+    }
 
     memset(config, 0, sizeof(*config));
+    port = usys_find_service_port(SERVICE_CONTROLLER);
+    if (port < 1 || port > UINT16_MAX) {
+        usys_log_error("config: controller.d service port unavailable");
+        return -1;
+    }
 
-    config->listenPort = usys_find_service_port(SERVICE_CONTROLLER);
+    config->listenPort = (uint16_t)port;
     config->notifyPort = usys_find_service_port(SERVICE_NOTIFY);
-    config->nodedPort  = usys_find_service_port(SERVICE_NODE);
-    if (!config->listenPort ||
-        !config->notifyPort ||
-        !config->nodedPort) {
-        usys_log_error("Services port not found");
+    config->nodedPort = usys_find_service_port(SERVICE_NODE);
+
+    sampleMs = getenv_int("CONTROLLER_SAMPLE_MS", DEF_SAMPLE_MS);
+    if (sampleMs < 1) {
+        usys_log_error("config: invalid CONTROLLER_SAMPLE_MS");
         return -1;
     }
 
     config->listenAddr = getenv_dup("CONTROLLER_LISTEN_ADDR", DEF_LISTEN_ADDR);
-    config->sampleMs   = (uint32_t)getenv_int("CONTROLLER_SAMPLE_MS", DEF_SAMPLE_MS);
+    config->sampleMs   = (uint32_t)sampleMs;
     config->driverName = getenv_dup("CONTROLLER_DRIVER", "victron");
     config->serialPort = getenv_dup("CONTROLLER_SERIAL_PORT", DEF_SERIAL_PORT);
+    config->expectedSerial = getenv_dup("CONTROLLER_EXPECTED_SERIAL", NULL);
     config->baudRate   = getenv_int("CONTROLLER_BAUD_RATE", DEF_BAUD_RATE);
 
     snprintf(config->notifyHost, sizeof(config->notifyHost), "%s",
@@ -91,13 +118,29 @@ int config_load_from_env(Config *config) {
                                            DEF_HIGH_TEMP_CRIT);
     config->nodeId = getenv_dup("NODE_ID", "unknown");
 
-    if (!config->serialPort) {
-        usys_log_error("config: CONTROLLER_SERIAL_PORT is required");
+    if (!config->serialPort || config->serialPort[0] != '/') {
+        usys_log_error("config: CONTROLLER_SERIAL_PORT needs an absolute path");
+        config_free(config);
         return -1;
     }
 
-    if (!config->driverName) {
-        usys_log_error("config: CONTROLLER_DRIVER is required");
+    if (serial && *serial && (!config->expectedSerial ||
+        strlen(serial) >= CONTROLLER_SERIAL_SIZE || strpbrk(serial, " \t\r\n"))) {
+        usys_log_error("config: invalid CONTROLLER_EXPECTED_SERIAL");
+        config_free(config);
+        return -1;
+    }
+
+    if (!config->listenAddr || !config->nodeId || !config->driverName) {
+        usys_log_error("config: missing controller settings");
+        config_free(config);
+        return -1;
+    }
+
+    if (config->baudRate != 19200 && config->baudRate != 9600 &&
+        config->baudRate != 115200) {
+        usys_log_error("config: unsupported CONTROLLER_BAUD_RATE");
+        config_free(config);
         return -1;
     }
 
@@ -126,17 +169,18 @@ void config_log(const Config *config) {
 void config_print_env_help(void) {
     usys_puts("\nEnvironment variables:");
     usys_puts("  CONTROLLER_LISTEN_ADDR    Listen address (default: 0.0.0.0)");
-    usys_puts("  CONTROLLER_LISTEN_PORT    Listen port (default: 8095)");
+    usys_puts("  HTTP port                 Discovered from the controller.d service");
     usys_puts("  CONTROLLER_SAMPLE_MS      Sample interval in ms (default: 1000)");
     usys_puts("  CONTROLLER_DRIVER         Driver name: victron (default: victron)");
-    usys_puts("  CONTROLLER_SERIAL_PORT    Serial port path (default: /dev/ttyUSB0)");
+    usys_puts("  CONTROLLER_SERIAL_PORT    Fixed UART or stable path (default: " DEF_SERIAL_PORT ")");
+    usys_puts("  CONTROLLER_EXPECTED_SERIAL Optional charger SER# to check at startup");
     usys_puts("  CONTROLLER_BAUD_RATE      Serial baud rate (default: 19200)");
     usys_puts("  CONTROLLER_ENABLE_NOTIFY  Enable notify.d integration (default: true)");
     usys_puts("  CONTROLLER_LOW_VOLT_WARN  Low voltage warning threshold (default: 46.0V, 48V system)");
     usys_puts("  CONTROLLER_LOW_VOLT_CRIT  Low voltage critical threshold (default: 44.0V, 48V system)");
     usys_puts("  CONTROLLER_HIGH_TEMP_WARN High temperature warning threshold (default: 55°C)");
     usys_puts("  CONTROLLER_HIGH_TEMP_CRIT High temperature critical threshold (default: 65°C)");
-    usys_puts("  NOTIFY_HOST               Notify.d host (default: 127.0.0.1)");
+    usys_puts("  NOTIFY_HOST               Notify.d host (default: " DEF_NOTIFY_HOST ")");
     usys_puts("  NODE_ID                   Node identifier");
 }
 
@@ -155,6 +199,8 @@ void config_free(Config *config) {
         free(config->serialPort);
         config->serialPort = NULL;
     }
+    free(config->expectedSerial);
+    config->expectedSerial = NULL;
     if (config->nodeId) {
         free(config->nodeId);
         config->nodeId = NULL;

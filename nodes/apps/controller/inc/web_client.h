@@ -14,6 +14,11 @@
 
 int get_nodeid_and_type_from_noded(Config *config);
 
+/* Start before the sampler, stop after the last sample. */
+void notifications_start(const Config *config);
+void notifications_stop(void);
+void notifications_stats(uint64_t *dropped, uint64_t *failed);
+
 int alarms_send_notification(const Config *config,
                              AlarmType type,
                              Severity severity,
