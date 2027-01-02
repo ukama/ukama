@@ -12,6 +12,11 @@
 #include "collector.h"
 #include "config.h"
 #include "metrics.h"
+#include "usys_file.h"
+
+extern const struct PowerSource switchdMetrics;
+extern const struct PowerSource controllerdMetrics;
+extern const struct PowerSource batteryMetrics;
 
 int fp_read_kpi_from_file(MetricsCatConfig *stat, metricAddFunc addFunc);
 int sys_cpu_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);
@@ -22,6 +27,7 @@ int sys_storage_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);
 int sysfs_collect_kpi(MetricsCatConfig *stat, metricAddFunc addFunc);
 int thermal_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);
 int backhaul_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);
+int battery_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);
 int controllerd_collect_stat(MetricsCatConfig *cfgStat,
                              metricAddFunc addFunc);
 int switchd_collect_stat(MetricsCatConfig *cfgStat,

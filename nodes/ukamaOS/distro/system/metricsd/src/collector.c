@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "collector.h"
@@ -17,6 +18,7 @@
 #include "agents.h"
 #include "config.h"
 #include "server.h"
+#include "power_metrics.h"
 
 #include "usys_file.h"
 #include "usys_log.h"
@@ -95,6 +97,7 @@ static AgentMap agentMap[] = {
     {.type = "backhaul_agent",    .agentHandler = backhaul_collector},
     {.type = "femd_agent",        .agentHandler = femd_collector},
     {.type = "fem_agent",         .agentHandler = femd_collector},
+    {.type = "battery_agent",     .agentHandler = battery_collector},
     {.type = "controllerd_agent", .agentHandler = controllerd_collector},
     {.type = "controller_agent",  .agentHandler = controllerd_collector},
     {.type = "switchd_agent",     .agentHandler = switchd_collector},
@@ -194,6 +197,11 @@ int femd_collector(MetricsCatConfig *stat) {
     return femd_collect_stat(stat, metric_server_add_kpi_data);
 }
 
+int battery_collector(MetricsCatConfig *stat) {
+
+    return battery_collect_stat(stat, metric_server_add_kpi_data);
+}
+
 int controllerd_collector(MetricsCatConfig *stat) {
 
     usys_log_trace("controllerd agent started for source %s",
@@ -213,6 +221,57 @@ int power_collector(MetricsCatConfig *stat) {
     return power_collect_stat(stat, metric_server_add_kpi_data);
 }
 
+static int register_power_metrics(void) {
+
+    int i = 0;
+    int j = 0;
+    MetricsCatConfig *stat = NULL;
+    CollectorFxn handler = NULL;
+    int ret = RETURN_OK;
+
+    for (i = 0; i < categoryCount; i++) {
+        for (j = 0; j < metricsCfg[i].eachCategoryCount; j++) {
+            stat = &metricsCfg[i].metricsCategory[j];
+            handler = get_agent_handler(stat->agent);
+            if (handler == switchd_collector) {
+                ret = power_metrics_register(stat, &switchdMetrics);
+            } else if (handler == battery_collector) {
+                ret = power_metrics_register(stat, &batteryMetrics);
+            } else if (handler == controllerd_collector) {
+                ret = power_metrics_register(stat, &controllerdMetrics);
+            }
+            if (ret != RETURN_OK) {
+                return RETURN_NOTOK;
+            }
+        }
+    }
+
+    return RETURN_OK;
+}
+
+/* The cNode scrape period exceeds the battery sample lifetime. Refresh
+ * just the BMS once a second while waiting for the next regular pass. */
+static void wait_for_scrape(int seconds, MetricsCatConfig *battery) {
+
+    struct timespec next = {0};
+    int elapsed = 0;
+
+    if (!battery || seconds <= 1 || clock_gettime(CLOCK_MONOTONIC, &next)) {
+        sleep(seconds);
+        return;
+    }
+
+    for (elapsed = 1; collectionFlag && elapsed <= seconds; elapsed++) {
+        next.tv_sec++;
+        if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL)) {
+            return;
+        }
+        if (collectionFlag && elapsed < seconds) {
+            battery_collector(battery);
+        }
+    }
+}
+
 int collector(char *cfg) {
 
     int ret                 = RETURN_OK;
@@ -223,6 +282,7 @@ int collector(char *cfg) {
     int categoryIndex       = 0;
     char *version           = NULL;
     MetricsCatConfig *stats = NULL;
+    MetricsCatConfig *battery = NULL;
 
     metric_server_registry_init();
 
@@ -249,7 +309,10 @@ int collector(char *cfg) {
         return RETURN_NOTOK;
     }
 
-    ret = metric_server_start(serverPort);
+    ret = register_power_metrics();
+    if (ret == RETURN_OK) {
+        ret = metric_server_start(serverPort);
+    }
     if (ret != RETURN_OK) {
         usys_log_error("failed to start metrics exporter on port %d",
                        serverPort);
@@ -289,15 +352,19 @@ int collector(char *cfg) {
                                categoryConfig->agent,
                                categoryConfig->source);
 
+                if (handler == battery_collector) {
+                    battery = categoryConfig;
+                }
                 handler(categoryConfig);
             }
         }
 
-        sleep(scrapingTimePeriod);
+        wait_for_scrape(scrapingTimePeriod, battery);
     }
 
     usys_log_info("clearing metrics config");
 
+    metric_server_stop();
     if (stats != NULL) {
         free_stat_cfg(metricsCfg, categoryCount);
         metricsCfg = NULL;
@@ -305,7 +372,6 @@ int collector(char *cfg) {
     }
 
     free(version);
-    metric_server_stop();
     metric_server_registry_destroy();
 
     return ret;

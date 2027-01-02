@@ -23,6 +23,7 @@ int ssd_collector(MetricsCatConfig *stat);
 int generic_stat_collector(MetricsCatConfig *stat);
 int backhaul_collector(MetricsCatConfig *stat);
 int femd_collector(MetricsCatConfig *stat);
+int battery_collector(MetricsCatConfig *stat);
 int controllerd_collector(MetricsCatConfig *stat);
 int switchd_collector(MetricsCatConfig *stat);
 int power_collector(MetricsCatConfig *stat);
