@@ -1443,8 +1443,8 @@ func setPackageInUseForSim(ctx context.Context, reqSimId, reqPackageId string,
 			"%s. Error: %v", sim.Type.String(), sim.Iccid, err)
 
 		return status.Errorf(remoteErrorCode(err),
-			"fail to update package on remote agent for %s sim type with iccid %s. "+
-				"Error: %v", sim.Type.String(), sim.Iccid, err)
+			"fail to update package on remote agent for %s sim type with iccid "+
+				"%s. Error: %v", sim.Type.String(), sim.Iccid, err)
 	}
 
 	// Update package on sim manager
