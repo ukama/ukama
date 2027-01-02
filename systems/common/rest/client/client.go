@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -289,6 +290,18 @@ type ErrorStatus struct {
 
 func (e *ErrorStatus) Error() string {
 	return fmt.Sprintf("%d: %s", e.StatusCode, e.RawError.Error())
+}
+
+func IsRetryableError(err error) bool {
+	var errStatus *ErrorStatus
+	if errors.As(err, &errStatus) {
+		return errStatus.StatusCode >= http.StatusInternalServerError ||
+			errStatus.StatusCode == http.StatusTooManyRequests
+	}
+
+	var urlErr *url.Error
+
+	return errors.As(err, &urlErr)
 }
 
 type AgentRequestData struct {

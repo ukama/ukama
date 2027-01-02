@@ -10,23 +10,36 @@ package sql
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"io"
 	"log"
+	"net"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgconn"
-	pgconnv5 "github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/lib/pq"
 	"github.com/sirupsen/logrus"
-	wrp "github.com/ukama/ukama/systems/common/errors"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	pgconnv5 "github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/lib/pq"
+	wrp "github.com/ukama/ukama/systems/common/errors"
 )
 
-const PGERROR_CODE_UNIQUE_VIOLATION = "23505"
+const (
+	PGERROR_CODE_UNIQUE_VIOLATION       = "23505"
+	PGERROR_CODE_SERIALIZATION_FAILURE  = "40001"
+	PGERROR_CODE_DEADLOCK_DETECTED      = "40P01"
+	PGERROR_CODE_ADMIN_SHUTDOWN         = "57P01"
+	PGERROR_CODE_CRASH_SHUTDOWN         = "57P02"
+	PGERROR_CODE_CANNOT_CONNECT_NOW     = "57P03"
+	PGERROR_CLASS_CONNECTION_EXCEPTION  = "08"
+	PGERROR_CLASS_INSUFFICIENT_RESOURCE = "53"
+)
 
 type db struct {
 	gorm      *gorm.DB
@@ -196,6 +209,41 @@ func IsDuplicateKeyError(err error) bool {
 	}
 
 	return false
+}
+
+func IsTransientError(err error) bool {
+	var connErr *pgconnv5.ConnectError
+	if errors.As(err, &connErr) {
+		return true
+	}
+
+	var pge *pgconn.PgError
+	if errors.As(err, &pge) {
+		return isTransientPgErrorCode(pge.Code)
+	}
+
+	var pgeV5 *pgconnv5.PgError
+	if errors.As(err, &pgeV5) {
+		return isTransientPgErrorCode(pgeV5.Code)
+	}
+
+	var netErr net.Error
+
+	return errors.As(err, &netErr) ||
+		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || pgconnv5.Timeout(err)
+}
+
+func isTransientPgErrorCode(code string) bool {
+	switch code {
+	case PGERROR_CODE_SERIALIZATION_FAILURE, PGERROR_CODE_DEADLOCK_DETECTED,
+		PGERROR_CODE_ADMIN_SHUTDOWN, PGERROR_CODE_CRASH_SHUTDOWN,
+		PGERROR_CODE_CANNOT_CONNECT_NOW:
+		return true
+	}
+
+	return strings.HasPrefix(code, PGERROR_CLASS_CONNECTION_EXCEPTION) ||
+		strings.HasPrefix(code, PGERROR_CLASS_INSUFFICIENT_RESOURCE)
 }
 
 // ExecuteInTransaction executes dbOperation in transaction with all nested functions

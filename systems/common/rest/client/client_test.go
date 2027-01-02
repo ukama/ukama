@@ -9,6 +9,11 @@
 package client
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -76,4 +81,38 @@ func TestNewResty(t *testing.T) {
 		assert.Equal(t, time.Second, r.C.GetClient().Timeout)
 		assert.Equal(t, reflect.TypeOf(crest.ErrorResponse{}), r.C.Error)
 	})
+}
+
+func TestIsRetryableError(t *testing.T) {
+	statusError := func(code int) error {
+		return fmt.Errorf("rest api failure: %w",
+			&ErrorStatus{StatusCode: code, RawError: errors.New("remote error")})
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"Nil", nil, false},
+		{"Other", errors.New("boom"), false},
+		{"BadRequest", statusError(http.StatusBadRequest), false},
+		{"NotFound", statusError(http.StatusNotFound), false},
+		{"Conflict", statusError(http.StatusConflict), false},
+		{"TooManyRequests", statusError(http.StatusTooManyRequests), true},
+		{"InternalServerError", statusError(http.StatusInternalServerError), true},
+		{"BadGateway", statusError(http.StatusBadGateway), true},
+		{"ServiceUnavailable", statusError(http.StatusServiceUnavailable), true},
+		{"GatewayTimeout", statusError(http.StatusGatewayTimeout), true},
+		{"ConnectionRefused", fmt.Errorf("get package: %w", &url.Error{Op: "Get",
+			URL: "http://dataplan", Err: errors.New("connection refused")}), true},
+		{"ClientTimeout", fmt.Errorf("update package: %w", &url.Error{Op: "Patch",
+			URL: "http://asr", Err: context.DeadlineExceeded}), true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsRetryableError(tc.err))
+		})
+	}
 }
