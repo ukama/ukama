@@ -7,10 +7,12 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "alarms.h"
+#include "snapshot.h"
 #include "web_client.h"
 
 #include "usys_log.h"
@@ -99,88 +101,100 @@ static void maybe_send_alarm(SwitchdContext *ctx, SwitchAlarm *alarm) {
                    alarm->resource);
 }
 
-int alarms_scan(SwitchdContext *ctx) {
-    uint32_t i;
-    char resource[32];
-    char text[128];
+static void scan_port(SwitchdContext *view, const SwitchPortState *port) {
 
-    if (ctx == NULL) {
+    char resource[32] = {0};
+    char text[128] = {0};
+    uint32_t valid = port->quality.valid;
+    uint32_t link = SWITCH_PORT_ADMIN | SWITCH_PORT_LINK;
+    uint32_t poe = SWITCH_PORT_POE_SUPPORT | SWITCH_PORT_POE_ADMIN |
+                   SWITCH_PORT_POE_OPER;
+
+    snprintf(resource, sizeof(resource), "port%u", port->id);
+    if ((valid & link) == link) {
+        snprintf(text, sizeof(text), "Port %u link is down", port->id);
+        upsert_alarm(view, SWITCHD_ALARM_PORT_LINK_DOWN,
+                     SWITCHD_ALARM_SEV_WARNING, resource, text,
+                     port->present && port->adminUp && !port->linkUp &&
+                     view->config.strictLinkAlarms);
+    }
+
+    if ((valid & poe) == poe) {
+        snprintf(text, sizeof(text), "Port %u PoE is off", port->id);
+        upsert_alarm(view, SWITCHD_ALARM_PORT_POE_OFF,
+                     SWITCHD_ALARM_SEV_WARNING, resource, text,
+                     port->poeSupported && port->poeEnabled &&
+                     !port->poeOperational);
+
+        /* No reading is not evidence that an earlier fault cleared. */
+        if (port->fault[0] || port->poeOperational) {
+            upsert_alarm(view, SWITCHD_ALARM_PORT_POE_FAULT,
+                         SWITCHD_ALARM_SEV_CRITICAL, resource,
+                         port->fault[0] ? port->fault : "Port PoE fault",
+                         port->fault[0] != '\0');
+        }
+    }
+}
+
+static void publish_alarms(SwitchdContext *ctx, const SwitchdContext *view) {
+
+    pthread_mutex_lock(&ctx->stateMutex);
+    ctx->alarmCount = view->alarmCount;
+    memcpy(ctx->alarms, view->alarms, view->alarmCount * sizeof(*ctx->alarms));
+    pthread_mutex_unlock(&ctx->stateMutex);
+}
+
+int alarms_scan(SwitchdContext *ctx) {
+
+    SwitchdContext *view = NULL;
+    uint32_t i = 0;
+
+    if (!ctx) {
         return SWITCHD_ERR_INVAL;
     }
 
+    /* Only the scan worker owns alarm transitions. GETs copy the published
+     * list under stateMutex and never wait for the notification service. */
     pthread_mutex_lock(&ctx->alarmMutex);
-
-    upsert_alarm(ctx,
-                 SWITCHD_ALARM_SWITCH_UNREACHABLE,
-                 SWITCHD_ALARM_SEV_CRITICAL,
-                 "switch",
-                 "Switch is unreachable",
-                 !ctx->info.reachable);
-
-    upsert_alarm(ctx,
-                 SWITCHD_ALARM_HIGH_SYSTEM_TEMP,
-                 SWITCHD_ALARM_SEV_WARNING,
-                 "system",
-                 "System temperature above threshold",
-                 ctx->kpis.systemTemperatureC > 70.0);
-
-    upsert_alarm(ctx,
-                 SWITCHD_ALARM_HIGH_AMBIENT_TEMP,
-                 SWITCHD_ALARM_SEV_WARNING,
-                 "ambient",
-                 "Ambient temperature above threshold",
-                 ctx->kpis.ambientTemperatureC > 60.0);
-
-    for (i = 0; i < ctx->portCount; i++) {
-        snprintf(resource, sizeof(resource), "port%u", ctx->ports[i].id);
-
-        snprintf(text, sizeof(text), "Port %u link is down",
-                 ctx->ports[i].id);
-
-        upsert_alarm(ctx,
-                     SWITCHD_ALARM_PORT_LINK_DOWN,
-                     SWITCHD_ALARM_SEV_WARNING,
-                     resource,
-                     text,
-                     ctx->ports[i].present &&
-                     ctx->ports[i].adminUp &&
-                     !ctx->ports[i].linkUp &&
-                     ctx->config.strictLinkAlarms);
-
-        snprintf(text, sizeof(text), "Port %u PoE is off",
-                 ctx->ports[i].id);
-
-        upsert_alarm(ctx,
-                     SWITCHD_ALARM_PORT_POE_OFF,
-                     SWITCHD_ALARM_SEV_WARNING,
-                     resource,
-                     text,
-                     ctx->ports[i].poeSupported &&
-                     ctx->ports[i].poeEnabled &&
-                     !ctx->ports[i].poeOperational);
-
-        upsert_alarm(ctx,
-                     SWITCHD_ALARM_PORT_POE_FAULT,
-                     SWITCHD_ALARM_SEV_CRITICAL,
-                     resource,
-                     ctx->ports[i].fault[0] ?
-                     ctx->ports[i].fault : "Port PoE fault",
-                     ctx->ports[i].fault[0] != '\0');
+    view = snapshot_read(ctx);
+    if (!view) {
+        pthread_mutex_unlock(&ctx->alarmMutex);
+        return SWITCHD_ERR_NOMEM;
     }
 
-    upsert_alarm(ctx,
-                 SWITCHD_ALARM_FIRMWARE_FAILED,
-                 SWITCHD_ALARM_SEV_CRITICAL,
-                 "firmware",
-                 ctx->fw.detail[0] ?
-                 ctx->fw.detail : "Firmware update failed",
-                 ctx->fw.state == SWITCHD_FW_FAILED);
+    upsert_alarm(view, SWITCHD_ALARM_SWITCH_UNREACHABLE,
+                 SWITCHD_ALARM_SEV_CRITICAL, "switch",
+                 "Switch is unreachable", !view->info.reachable);
 
-    for (i = 0; i < ctx->alarmCount; i++) {
-        maybe_send_alarm(ctx, &ctx->alarms[i]);
+    if (view->kpis.quality.valid & SWITCH_KPI_SYSTEM_TEMP) {
+        upsert_alarm(view, SWITCHD_ALARM_HIGH_SYSTEM_TEMP,
+                     SWITCHD_ALARM_SEV_WARNING, "system",
+                     "System temperature above threshold",
+                     view->kpis.systemTemperatureC > 70.0);
+    }
+    if (view->kpis.quality.valid & SWITCH_KPI_AMBIENT_TEMP) {
+        upsert_alarm(view, SWITCHD_ALARM_HIGH_AMBIENT_TEMP,
+                     SWITCHD_ALARM_SEV_WARNING, "ambient",
+                     "Ambient temperature above threshold",
+                     view->kpis.ambientTemperatureC > 60.0);
     }
 
+    for (i = 0; i < view->portCount; i++) {
+        scan_port(view, &view->ports[i]);
+    }
+
+    upsert_alarm(view, SWITCHD_ALARM_FIRMWARE_FAILED,
+                 SWITCHD_ALARM_SEV_CRITICAL, "firmware",
+                 view->fw.detail[0] ? view->fw.detail : "Firmware update failed",
+                 view->fw.state == SWITCHD_FW_FAILED ||
+                 view->fw.state == SWITCHD_FW_UNCERTAIN);
+
+    publish_alarms(ctx, view);
+    for (i = 0; i < view->alarmCount; i++) {
+        maybe_send_alarm(view, &view->alarms[i]);
+    }
+    publish_alarms(ctx, view);
+    free(view);
     pthread_mutex_unlock(&ctx->alarmMutex);
-
     return SWITCHD_OK;
 }

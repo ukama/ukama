@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "power_metrics.h"
 #include "microhttpd.h"
 #include "prom.h"
 #include "promhttp.h"
@@ -197,7 +198,7 @@ static int append_prefixed_metric_line(char **buf, size_t *len, const char *line
     return RETURN_OK;
 }
 
-static char *metric_server_build_prefixed_metrics(void) {
+static char *render_metrics(void) {
 
     const char *raw = NULL;
     const char *cur = NULL;
@@ -228,7 +229,8 @@ static char *metric_server_build_prefixed_metrics(void) {
         memcpy(line, cur, lineLen);
         line[lineLen] = '\0';
 
-        if (append_prefixed_metric_line(&buf, &len, line) != RETURN_OK) {
+        if (power_metrics_visible(line) &&
+            append_prefixed_metric_line(&buf, &len, line) != RETURN_OK) {
             free(buf);
             return NULL;
         }
@@ -241,6 +243,19 @@ static char *metric_server_build_prefixed_metrics(void) {
     }
 
     return buf;
+}
+
+static char *metric_server_build_prefixed_metrics(void) {
+
+    char *body = NULL;
+
+    if (power_metrics_begin_export() != RETURN_OK) {
+        return NULL;
+    }
+    body = render_metrics();
+    power_metrics_end_export();
+
+    return body;
 }
 
 static enum MHD_Result metric_server_metrics_handler(void *cls,
@@ -421,6 +436,7 @@ void metric_server_set_active_registry(void) {
 void metric_server_registry_destroy(void) {
 
     prom_collector_registry_destroy(PROM_COLLECTOR_REGISTRY_DEFAULT);
+    power_metrics_destroy();
 }
 
 int metric_server_start(int port) {

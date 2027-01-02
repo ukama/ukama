@@ -11,27 +11,20 @@
 
 #include "switchd.h"
 
-bool json_deserialize_bool_request(const URequest *request,
-                                   const char *key,
-                                   bool *value);
+bool json_deserialize_port_request(const URequest *request,
+                                   SwitchdOperationType type,
+                                   SwitchPolicyAction *action,
+                                   int *offMs, int64_t *cycleId);
 
-bool json_deserialize_int_request(const URequest *request,
-                                  const char *key,
-                                  int *value);
-
-bool json_deserialize_firmware_stage_request(const URequest *request,
-                                             char *path,
-                                             size_t pathLen,
-                                             char *version,
-                                             size_t versionLen,
-                                             char *sha256,
-                                             size_t sha256Len);
+bool json_deserialize_firmware_request(const URequest *request, bool apply,
+                                       char *version, int64_t *requestId);
 
 bool json_serialize_alarm_notification(JsonObj **json,
                                        const char *serviceName,
                                        const SwitchAlarm *alarm,
                                        bool clear);
 
+JsonObj *json_serialize_snapshot(const SwitchdContext *ctx);
 JsonObj *json_serialize_metrics(const SwitchdContext *ctx);
 JsonObj *json_serialize_status(const SwitchdContext *ctx);
 JsonObj *json_serialize_switch_info(const SwitchdContext *ctx);

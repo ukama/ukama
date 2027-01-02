@@ -18,6 +18,9 @@ extern const struct PowerSource switchdMetrics;
 extern const struct PowerSource controllerdMetrics;
 extern const struct PowerSource batteryMetrics;
 
+extern const struct PowerSource switchdMetrics;
+extern const struct PowerSource controllerdMetrics;
+
 int fp_read_kpi_from_file(MetricsCatConfig *stat, metricAddFunc addFunc);
 int sys_cpu_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);
 int sys_gen_collect_stat(MetricsCatConfig *stat, metricAddFunc addFunc);

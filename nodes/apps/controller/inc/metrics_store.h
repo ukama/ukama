@@ -15,6 +15,9 @@
 
 #include "driver.h"
 
+/* The default poll interval is one second. Expire each reading separately. */
+#define CONTROLLER_MAX_AGE_MS 5000
+
 /*
  * Alarm severity levels
  */
@@ -35,6 +38,7 @@ typedef enum {
     ALARM_COMMUNICATION_LOST,
     ALARM_PV_OVERVOLTAGE,
     ALARM_OVERCURRENT,
+    ALARM_FIRMWARE_REVIEW,
     ALARM_MAX
 } AlarmType;
 
@@ -49,6 +53,15 @@ typedef struct {
     bool        active;
 } AlarmRecord;
 
+typedef enum {
+    LINK_OFFLINE,
+    LINK_VERIFYING,
+    LINK_ONLINE,
+    LINK_STALE,
+    LINK_IDENTITY_MISMATCH,
+    LINK_MAINTENANCE
+} LinkState;
+
 /*
  * Metrics snapshot - thread-safe copy of current state
  */
@@ -57,7 +70,7 @@ typedef struct {
     ControllerData  data;
 
     /* Derived metrics */
-    double          efficiency_pct;     /* (batt_power / pv_power) * 100 */
+    double          efficiency_pct;     /* NAN without matching inputs */
 
     /* Alarm state */
     Severity        overall_severity;
@@ -66,8 +79,16 @@ typedef struct {
 
     /* Communication health */
     uint64_t        last_successful_read_ms;
+    uint64_t        lastAttemptMs;
     uint32_t        consecutive_errors;
     bool            comm_healthy;
+
+    LinkState       linkState;
+    uint64_t        connectionId;
+    uint64_t        lastGoodMonoMs;
+    uint64_t        reconnects;
+    char            device[128];
+    char            lastError[96];
 
     /* Statistics */
     uint64_t        total_samples;
@@ -94,16 +115,22 @@ void metrics_store_free(MetricsStore *store);
 /* Update with new controller data */
 void metrics_store_update(MetricsStore *store, const ControllerData *data);
 
-/* Update with error (failed read) */
-void metrics_store_set_error(MetricsStore *store, int err_code, const char *msg);
+bool firmware_identity_fresh(const MetricsSnapshot *snap);
+void metrics_store_maintenance(MetricsStore *store);
+void metrics_store_opened(MetricsStore *store, const char *device);
+void metrics_store_set_error(MetricsStore *store, LinkState state,
+                             const char *message);
 
 /* Get thread-safe copy of current state */
 void metrics_store_get(MetricsStore *store, MetricsSnapshot *out);
 
+bool field_is_fresh(const ControllerData *data, ControllerField field,
+                    uint64_t nowMs);
+
 /* Alarm management */
-void metrics_store_set_alarm(MetricsStore *store, AlarmType type,
+bool metrics_store_set_alarm(MetricsStore *store, AlarmType type,
                              Severity severity, const char *msg);
-void metrics_store_clear_alarm(MetricsStore *store, AlarmType type);
+bool metrics_store_clear_alarm(MetricsStore *store, AlarmType type);
 int  metrics_store_get_alarm_history(MetricsStore *store, AlarmRecord *out,
                                      int max_records);
 

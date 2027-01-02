@@ -15,6 +15,8 @@
 
 /* top-level common keys */
 #define JSON_KEY_TIMESTAMP_MS         "timestamp_ms"
+#define JSON_KEY_LAST_ATTEMPT_MS      "last_attempt_ms"
+#define JSON_KEY_LAST_FRAME_MS        "last_frame_ms"
 #define JSON_KEY_NODE_ID              "node_id"
 #define JSON_KEY_SERVICE              "service"
 #define JSON_KEY_METRICS              "metrics"
@@ -23,6 +25,8 @@
 #define JSON_KEY_COMM_OK              "comm_ok"
 #define JSON_KEY_COMM_ERRORS          "comm_errors"
 #define JSON_KEY_CHARGE_STATE         "charge_state"
+#define JSON_KEY_CHARGE_STATE_RAW     "charge_state_raw"
+#define JSON_KEY_MPPT_OUTPUT_CURRENT  "mppt_output_current_a"
 #define JSON_KEY_ERROR_CODE           "error_code"
 #define JSON_KEY_ERROR_STR            "error_str"
 #define JSON_KEY_OVERALL_SEVERITY     "overall_severity"
@@ -74,7 +78,7 @@
 #define JSON_METRIC_SOLAR_YIELD_TODAY         "solar_yield_today"
 #define JSON_METRIC_SOLAR_YIELD_TOTAL         "solar_yield_total"
 #define JSON_METRIC_BATTERY_VOLTAGE           "battery_voltage"
-#define JSON_METRIC_BATTERY_CURRENT           "battery_current"
+#define JSON_METRIC_MPPT_OUTPUT_CURRENT       JSON_KEY_MPPT_OUTPUT_CURRENT
 #define JSON_METRIC_MPPT_EFFICIENCY           "mppt_efficiency"
 #define JSON_METRIC_BATTERY_CHARGE_PERCENTAGE "battery_charge_percentage"
 #define JSON_METRIC_CONTROLLER_TEMPERATURE    "controller_temperature"

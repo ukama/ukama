@@ -11,6 +11,7 @@
 
 #include "jserdes.h"
 #include "driver.h"
+#include "time_util.h"
 #include "json_types.h"
 #include "usys_log.h"
 
@@ -58,151 +59,262 @@ static bool get_json_entry(json_t *json, char *key, json_type type,
     return USYS_TRUE;
 }
 
+static bool link_healthy(const MetricsSnapshot *snap, uint64_t nowMs) {
+
+    return snap->data.comm_ok && nowMs >= snap->lastGoodMonoMs &&
+           nowMs - snap->lastGoodMonoMs < CONTROLLER_MAX_AGE_MS;
+}
+
+static const char *link_state(const MetricsSnapshot *snap, uint64_t nowMs) {
+
+    switch (snap->linkState) {
+    case LINK_ONLINE:
+        return link_healthy(snap, nowMs) ? "online" : "stale";
+    case LINK_MAINTENANCE:
+        return "maintenance";
+    case LINK_STALE:
+        return "stale";
+    case LINK_VERIFYING:
+        return "verifying";
+    case LINK_IDENTITY_MISMATCH:
+        return "identity_mismatch";
+    default:
+        return "offline";
+    }
+}
+
+static json_t *sample_info(const MetricsSnapshot *snap, uint64_t nowMs) {
+
+    const ControllerData *data = &snap->data;
+
+    return json_pack("{s:I,s:I,s:I,s:b}",
+                     JSON_KEY_TIMESTAMP_MS, (json_int_t)data->timestamp_ms,
+                     JSON_KEY_LAST_FRAME_MS, (json_int_t)data->lastFrameMs,
+                     JSON_KEY_LAST_ATTEMPT_MS, (json_int_t)snap->lastAttemptMs,
+                     JSON_KEY_COMM_OK, link_healthy(snap, nowMs));
+}
+
+static void add_diagnostics(json_t *obj, const MetricsSnapshot *snap,
+                            uint64_t nowMs) {
+
+    json_t *info = NULL;
+    json_t *age = json_null();
+
+    if (snap->lastGoodMonoMs && nowMs >= snap->lastGoodMonoMs) {
+        age = json_integer((json_int_t)(nowMs - snap->lastGoodMonoMs));
+    }
+    json_object_set_new(obj, "last_good_age_ms", age);
+
+    info = json_pack("{s:s,s:s,s:s,s:I,s:I,s:I,s:I}",
+                     "link_state", link_state(snap, nowMs),
+                     "device", snap->device,
+                     "last_error", snap->lastError,
+                     "reconnects", (json_int_t)snap->reconnects,
+                     "total_samples", (json_int_t)snap->total_samples,
+                     "failed_samples", (json_int_t)snap->failed_samples,
+                     "consecutive_errors", (json_int_t)snap->consecutive_errors);
+    json_object_set_new(obj, "diagnostics", info);
+}
+
+static json_t *reading(const ControllerData *data, ControllerField field,
+                       double value, uint64_t nowMs) {
+
+    if (!field_is_fresh(data, field, nowMs) || !isfinite(value)) {
+        return json_null();
+    }
+
+    return json_real(value);
+}
+
 json_t *json_serialize_status(const MetricsSnapshot *snap) {
-    const ControllerData *d;
-    json_t *obj, *solar, *battery, *ctrl;
 
-    if (!snap) return NULL;
+    const ControllerData *data = NULL;
+    json_t *obj = NULL;
+    json_t *solar = NULL;
+    json_t *battery = NULL;
+    json_t *ctrl = NULL;
+    uint64_t nowMs = time_monotonic_ms();
+    const char *state = NULL;
+    const char *error = NULL;
 
-    d       = &snap->data;
-    obj     = json_object();
-    solar   = json_object();
+    if (!snap) {
+        return NULL;
+    }
+
+    data = &snap->data;
+    obj = sample_info(snap, nowMs);
+    add_diagnostics(obj, snap, nowMs);
+    solar = json_object();
     battery = json_object();
-    ctrl    = json_object();
+    ctrl = json_object();
 
-    json_object_set_new(obj, JSON_KEY_TIMESTAMP_MS,
-                        json_integer((json_int_t)d->timestamp_ms));
-    json_object_set_new(obj, JSON_KEY_COMM_OK,
-                        json_boolean(d->comm_ok));
     json_object_set_new(obj, JSON_KEY_COMM_ERRORS,
-                        json_integer(d->comm_errors));
-    json_object_set_new(obj, JSON_KEY_CHARGE_STATE,
-                        json_string(charge_state_str(d->charge_state)));
-    json_object_set_new(obj, JSON_KEY_ERROR_CODE,
-                        json_integer(d->error_code));
-    json_object_set_new(obj, JSON_KEY_ERROR_STR,
-                        json_string(error_code_str(d->error_code)));
+                        json_integer(data->comm_errors));
+
+    if (field_is_fresh(data, FIELD_STATE, nowMs)) {
+        state = charge_state_str(data->charge_state);
+        json_object_set_new(obj, JSON_KEY_CHARGE_STATE, json_string(state));
+        json_object_set_new(obj, JSON_KEY_CHARGE_STATE_RAW,
+                            json_integer(data->chargeStateRaw));
+    } else {
+        json_object_set_new(obj, JSON_KEY_CHARGE_STATE, json_null());
+        json_object_set_new(obj, JSON_KEY_CHARGE_STATE_RAW, json_null());
+    }
+
+    if (field_is_fresh(data, FIELD_ERROR, nowMs)) {
+        error = error_code_str(data->error_code);
+        json_object_set_new(obj, JSON_KEY_ERROR_CODE,
+                            json_integer(data->error_code));
+        json_object_set_new(obj, JSON_KEY_ERROR_STR, json_string(error));
+    } else {
+        json_object_set_new(obj, JSON_KEY_ERROR_CODE, json_null());
+        json_object_set_new(obj, JSON_KEY_ERROR_STR, json_null());
+    }
+
     json_object_set_new(obj, JSON_KEY_OVERALL_SEVERITY,
                         json_string(severity_str(snap->overall_severity)));
     json_object_set_new(obj, JSON_KEY_ACTIVE_ALARM_COUNT,
                         json_integer(snap->active_alarm_count));
 
-    if (d->firmware[0]) {
+    if (data->firmware[0]) {
         json_object_set_new(obj, JSON_KEY_FIRMWARE,
-                            json_string(d->firmware));
+                            json_string(data->firmware));
     }
-    if (d->serial[0]) {
-        json_object_set_new(obj, JSON_KEY_SERIAL,
-                            json_string(d->serial));
+    if (data->serial[0]) {
+        json_object_set_new(obj, JSON_KEY_SERIAL, json_string(data->serial));
     }
-    if (d->product_id[0]) {
+    if (data->product_id[0]) {
         json_object_set_new(obj, JSON_KEY_PRODUCT_ID,
-                            json_string(d->product_id));
+                            json_string(data->product_id));
     }
 
     json_object_set_new(solar, JSON_KEY_VOLTAGE_V,
-                        json_real(d->pv_voltage_v));
+        reading(data, FIELD_PV_VOLTAGE, data->pv_voltage_v, nowMs));
     json_object_set_new(solar, JSON_KEY_CURRENT_A,
-                        json_real(d->pv_current_a));
+        reading(data, FIELD_PV_POWER, data->pv_current_a, nowMs));
     json_object_set_new(solar, JSON_KEY_POWER_W,
-                        json_real(d->pv_power_w));
+        reading(data, FIELD_PV_POWER, data->pv_power_w, nowMs));
     json_object_set_new(solar, JSON_KEY_YIELD_TODAY_KWH,
-                        json_real(d->yield_today_kwh));
+        reading(data, FIELD_YIELD_TODAY, data->yield_today_kwh, nowMs));
     json_object_set_new(solar, JSON_KEY_YIELD_TOTAL_KWH,
-                        json_real(d->yield_total_kwh));
+        reading(data, FIELD_YIELD_TOTAL, data->yield_total_kwh, nowMs));
     json_object_set_new(obj, JSON_KEY_SOLAR, solar);
 
     json_object_set_new(battery, JSON_KEY_VOLTAGE_V,
-                        json_real(d->batt_voltage_v));
+        reading(data, FIELD_VOLTAGE, data->batt_voltage_v, nowMs));
+
+    /* Deprecated alias. This value is the charger output at its terminals. */
     json_object_set_new(battery, JSON_KEY_CURRENT_A,
-                        json_real(d->batt_current_a));
-    if (d->batt_soc_pct >= 0) {
-        json_object_set_new(battery, JSON_KEY_SOC_PCT,
-                            json_integer(d->batt_soc_pct));
-    }
+        reading(data, FIELD_CURRENT, data->batt_current_a, nowMs));
     json_object_set_new(obj, JSON_KEY_BATTERY, battery);
 
-    if (!isnan(d->temperature_c)) {
-        json_object_set_new(ctrl, JSON_KEY_TEMPERATURE_C,
-                            json_real(d->temperature_c));
-    }
+    json_object_set_new(ctrl, JSON_KEY_MPPT_OUTPUT_CURRENT,
+        reading(data, FIELD_CURRENT, data->batt_current_a, nowMs));
     json_object_set_new(ctrl, JSON_KEY_EFFICIENCY_PCT,
-                        json_real(snap->efficiency_pct));
+        reading(data, FIELD_PV_POWER, snap->efficiency_pct, nowMs));
 
-    if (d->relay_available) {
-        json_object_set_new(ctrl, JSON_KEY_RELAY_ON,
-                            json_boolean(d->relay_state));
+    if (field_is_fresh(data, FIELD_TEMPERATURE, nowMs)) {
+        json_object_set_new(ctrl, JSON_KEY_TEMPERATURE_C,
+                            json_real(data->temperature_c));
     }
-    if (d->load_output_available) {
+    if (field_is_fresh(data, FIELD_RELAY, nowMs)) {
+        json_object_set_new(ctrl, JSON_KEY_RELAY_ON,
+                            json_boolean(data->relay_state));
+    }
+    if (field_is_fresh(data, FIELD_LOAD, nowMs)) {
         json_object_set_new(ctrl, JSON_KEY_LOAD_OUTPUT_ON,
-                            json_boolean(d->load_output_state));
+                            json_boolean(data->load_output_state));
+    }
+    if (field_is_fresh(data, FIELD_LOAD_CURRENT, nowMs)) {
         json_object_set_new(ctrl, JSON_KEY_LOAD_CURRENT_A,
-                            json_real(d->load_current_a));
+                            json_real(data->load_current_a));
     }
     json_object_set_new(obj, JSON_KEY_CONTROLLER, ctrl);
 
     return obj;
 }
 
+typedef struct {
+    ControllerField field;
+    const char *name;
+    const char *unit;
+    double value;
+} Metric;
+
+static void add_measurements(json_t *metrics, const MetricsSnapshot *snap,
+                             uint64_t nowMs) {
+
+    const ControllerData *data = &snap->data;
+    const Metric readings[] = {
+        {FIELD_PV_VOLTAGE, JSON_METRIC_SOLAR_PANEL_VOLTAGE,
+            JSON_UNIT_V, data->pv_voltage_v},
+        {FIELD_PV_POWER, JSON_METRIC_SOLAR_PANEL_CURRENT,
+            JSON_UNIT_A, data->pv_current_a},
+        {FIELD_PV_POWER, JSON_METRIC_SOLAR_PANEL_POWER,
+            JSON_UNIT_W, data->pv_power_w},
+        {FIELD_YIELD_TODAY, JSON_METRIC_SOLAR_YIELD_TODAY,
+            JSON_UNIT_KWH, data->yield_today_kwh},
+        {FIELD_YIELD_TOTAL, JSON_METRIC_SOLAR_YIELD_TOTAL,
+            JSON_UNIT_KWH, data->yield_total_kwh},
+        {FIELD_VOLTAGE, JSON_METRIC_BATTERY_VOLTAGE,
+            JSON_UNIT_V, data->batt_voltage_v},
+        {FIELD_CURRENT, JSON_METRIC_MPPT_OUTPUT_CURRENT,
+            JSON_UNIT_A, data->batt_current_a},
+        {FIELD_PV_POWER, JSON_METRIC_MPPT_EFFICIENCY,
+            JSON_UNIT_PERCENT, snap->efficiency_pct},
+        {FIELD_TEMPERATURE, JSON_METRIC_CONTROLLER_TEMPERATURE,
+            JSON_UNIT_C, data->temperature_c},
+        {FIELD_LOAD_CURRENT, JSON_METRIC_LOAD_CURRENT,
+            JSON_UNIT_A, data->load_current_a}
+    };
+    const FieldStamp *stamp = NULL;
+    const Metric *metric = NULL;
+    json_t *item = NULL;
+    size_t i = 0;
+
+    for (i = 0; i < sizeof(readings) / sizeof(readings[0]); i++) {
+        metric = &readings[i];
+        if (!field_is_fresh(data, metric->field, nowMs) ||
+            !isfinite(metric->value)) {
+            continue;
+        }
+
+        stamp = &data->fields[metric->field];
+        item = json_pack("{s:s,s:f,s:s,s:s,s:I,s:I,s:i}",
+                         JSON_KEY_NAME, metric->name,
+                         JSON_KEY_VALUE, metric->value,
+                         JSON_KEY_UNIT, metric->unit,
+                         "quality", "valid",
+                         "observed_ms", (json_int_t)stamp->observedMs,
+                         "age_ms", (json_int_t)(nowMs - stamp->monotonicMs),
+                         "max_age_ms", CONTROLLER_MAX_AGE_MS);
+        if (item) {
+            json_array_append_new(metrics, item);
+        }
+    }
+}
+
 json_t *json_serialize_metrics(const MetricsSnapshot *snap,
-                               const char *node_id) {
-    const ControllerData *d;
-    json_t *obj, *metrics;
+                               const char *nodeId) {
 
-    if (!snap) return NULL;
+    json_t *obj = NULL;
+    json_t *metrics = NULL;
+    uint64_t nowMs = time_monotonic_ms();
 
-    d       = &snap->data;
-    obj     = json_object();
+    if (!snap) {
+        return NULL;
+    }
+
+    obj = sample_info(snap, nowMs);
     metrics = json_array();
 
-    if (node_id) {
-        json_object_set_new(obj, JSON_KEY_NODE_ID,
-                            json_string(node_id));
-    }
-    json_object_set_new(obj, JSON_KEY_TIMESTAMP_MS,
-                        json_integer((json_int_t)d->timestamp_ms));
-
-#define ADD_METRIC(metricName, metricValue, metricUnit) do { \
-    json_t *m = json_object(); \
-    json_object_set_new(m, JSON_KEY_NAME, json_string(metricName)); \
-    json_object_set_new(m, JSON_KEY_VALUE, json_real(metricValue)); \
-    json_object_set_new(m, JSON_KEY_UNIT, json_string(metricUnit)); \
-    json_array_append_new(metrics, m); \
-} while (0)
-
-    ADD_METRIC(JSON_METRIC_SOLAR_PANEL_VOLTAGE,
-               d->pv_voltage_v, JSON_UNIT_V);
-    ADD_METRIC(JSON_METRIC_SOLAR_PANEL_CURRENT,
-               d->pv_current_a, JSON_UNIT_A);
-    ADD_METRIC(JSON_METRIC_SOLAR_PANEL_POWER,
-               d->pv_power_w, JSON_UNIT_W);
-    ADD_METRIC(JSON_METRIC_SOLAR_YIELD_TODAY,
-               d->yield_today_kwh, JSON_UNIT_KWH);
-    ADD_METRIC(JSON_METRIC_SOLAR_YIELD_TOTAL,
-               d->yield_total_kwh, JSON_UNIT_KWH);
-    ADD_METRIC(JSON_METRIC_BATTERY_VOLTAGE,
-               d->batt_voltage_v, JSON_UNIT_V);
-    ADD_METRIC(JSON_METRIC_BATTERY_CURRENT,
-               d->batt_current_a, JSON_UNIT_A);
-    ADD_METRIC(JSON_METRIC_MPPT_EFFICIENCY,
-               snap->efficiency_pct, JSON_UNIT_PERCENT);
-
-    if (d->batt_soc_pct >= 0) {
-        ADD_METRIC(JSON_METRIC_BATTERY_CHARGE_PERCENTAGE,
-                   (double)d->batt_soc_pct, JSON_UNIT_PERCENT);
-    }
-    if (!isnan(d->temperature_c)) {
-        ADD_METRIC(JSON_METRIC_CONTROLLER_TEMPERATURE,
-                   d->temperature_c, JSON_UNIT_C);
-    }
-    if (d->load_output_available) {
-        ADD_METRIC(JSON_METRIC_LOAD_CURRENT,
-                   d->load_current_a, JSON_UNIT_A);
+    if (nodeId) {
+        json_object_set_new(obj, JSON_KEY_NODE_ID, json_string(nodeId));
     }
 
-#undef ADD_METRIC
-
+    add_measurements(metrics, snap, nowMs);
     json_object_set_new(obj, JSON_KEY_METRICS, metrics);
+
     return obj;
 }
 

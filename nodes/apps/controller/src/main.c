@@ -6,6 +6,7 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <curl/curl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,23 +14,17 @@
 #include "controllerd.h"
 #include "config.h"
 #include "driver.h"
+#include "firmware.h"
 #include "metrics_store.h"
 #include "sample_loop.h"
 #include "web_service.h"
+#include "web_client.h"
 
 #include "usys_log.h"
 #include "usys_getopt.h"
 #include "usys_api.h"
 
 #include "version.h"
-
-static volatile int gStop = 0;
-
-static void handle_term(int signum) {
-    (void)signum;
-    usys_log_info("Terminate signal.");
-    gStop = 1;
-}
 
 static UsysOption longOptions[] = {
     { "logs",    required_argument, 0, 'l' },
@@ -57,23 +52,34 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
-    int opt, optIdx;
+
+    int opt = 0;
+    int optIdx = 0;
+    int signum = 0;
+    int result = 1;
+    sigset_t signals = {0};
     char *debug = DEF_LOG_LEVEL;
 
     Config config = {0};
     SampleLoop sampler = {0};
+    Firmware firmware = {0};
     MetricsStore store = {0};
-    struct _u_instance inst;
+    struct _u_instance inst = {0};
     EpCtx ctx = {0};
 
     const ControllerDriver *driver = NULL;
-    void *driver_ctx = NULL;
 
     usys_log_set_service(SERVICE_NAME);
     usys_log_info("starting %s", SERVICE_NAME);
 
-    signal(SIGINT,  handle_term);
-    signal(SIGTERM, handle_term);
+    /* All workers inherit this mask. Only the main thread handles shutdown. */
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    if (pthread_sigmask(SIG_BLOCK, &signals, NULL) != 0) {
+        usys_log_error("Failed to block termination signals");
+        return 1;
+    }
 
     while (1) {
         opt = 0; optIdx = 0;
@@ -114,63 +120,41 @@ int main(int argc, char **argv) {
         usys_exit(1);
     }
 
-    driver_ctx = calloc(1, driver->ctx_size);
-    if (!driver_ctx) {
-        usys_log_error("Failed to allocate driver context");
-        config_free(&config);
-        usys_exit(1);
-    }
-
-    if (driver->open(driver_ctx, config.serialPort, config.baudRate) != 0) {
-        usys_log_error("Failed to open %s driver on %s",
-                       config.driverName, config.serialPort);
-        free(driver_ctx);
-        config_free(&config);
-        usys_exit(1);
-    }
-
     if (metrics_store_init(&store) != 0) {
-        usys_log_error("Failed to initialize metrics store");
-        driver->close(driver_ctx);
-        free(driver_ctx);
         config_free(&config);
-        usys_exit(1);
+        return 1;
     }
 
-    ctx.config     = &config;
-    ctx.store      = &store;
-    ctx.driver     = driver;
-    ctx.driver_ctx = driver_ctx;
+    ctx.config = &config;
+    ctx.store = &store;
+    ctx.firmware = &firmware;
 
-    if (web_service_start(&config, &inst, &ctx) != 0) {
-        usys_log_error("Failed to start web service");
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+        usys_log_error("Failed to initialize HTTP client");
         metrics_store_free(&store);
-        driver->close(driver_ctx);
-        free(driver_ctx);
         config_free(&config);
-        usys_exit(1);
+        return 1;
     }
 
-    if (sample_loop_start(&sampler, &config, driver, driver_ctx, &store) != 0) {
-        usys_log_error("Failed to start sample loop");
+    notifications_start(&config);
+    if (firmware_start(&firmware, &sampler, &config, driver, &store) != 0) {
+        usys_log_error("Failed to start controller workers");
+        goto cleanup;
+    }
+
+    if (web_service_start(&config, &inst, &ctx) == 0) {
+        result = sigwait(&signals, &signum);
+        usys_log_info("stopping %s, signal %d", SERVICE_NAME, signum);
         web_service_stop(&inst);
-        metrics_store_free(&store);
-        driver->close(driver_ctx);
-        free(driver_ctx);
-        config_free(&config);
-        usys_exit(1);
+    } else {
+        usys_log_error("Failed to start web service");
     }
+    firmware_stop(&firmware);
 
-    pause();
-
-    usys_log_info("stopping %s", SERVICE_NAME);
-
-    sample_loop_stop(&sampler);
-    web_service_stop(&inst);
+cleanup:
+    notifications_stop();
+    curl_global_cleanup();
     metrics_store_free(&store);
-    driver->close(driver_ctx);
-    free(driver_ctx);
     config_free(&config);
-
-    return 0;
+    return result;
 }

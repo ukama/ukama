@@ -173,10 +173,10 @@ def build_frame(fields: list[tuple[str, str]]) -> bytes:
         for key, value in fields
     )
 
-    prefix = body + b"Checksum\t"
+    prefix = b"\r\n" + body + b"Checksum\t"
     checksum = (-sum(prefix)) % 256
 
-    return prefix + bytes([checksum]) + b"\r\n"
+    return prefix + bytes([checksum])
 
 
 def build_sample_frame(elapsed_sec: float,
@@ -236,10 +236,10 @@ def build_sample_frame(elapsed_sec: float,
         ("ERR", "0"),
         ("LOAD", "ON"),
         ("IL", "0"),
-        ("H19", f"{yield_today:.2f}"),
-        ("H20", f"{1248.4 + yield_today:.2f}"),
+        ("H19", str(round((1248.4 + yield_today) * 100))),
+        ("H20", str(round(yield_today * 100))),
         ("H21", str(pv_power_w)),
-        ("H22", "5.20"),
+        ("H22", "520"),
         ("H23", "910"),
         ("T", str(temp_c)),
     ])

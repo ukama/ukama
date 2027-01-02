@@ -1,0 +1,29 @@
+{
+    "source": "VENDOR",
+    "pid": "0xA073",
+    "from_versions": ["165", "166"],
+    "target_version": "167",
+    "format": "dup",
+    "firmware_url": "https://www.victronenergy.com/EXAMPLE-ONLY/charger.dup",
+    "size_bytes": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "updater": {
+        "name": "dup",
+        "version": "0.0.0",
+        "architecture": "linux-arm64",
+        "runtime": "static",
+        "url": "https://www.victronenergy.com/EXAMPLE-ONLY/dup",
+        "size_bytes": 1,
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "settings": {
+        "nominal_v": 48,
+        "battery_type": 255,
+        "absorption_cv": 1,
+        "float_cv": 1,
+        "max_current_da": 1,
+        "equalization_days": 0,
+        "device_mode": 4,
+        "network_mode": 0
+    }
+}
