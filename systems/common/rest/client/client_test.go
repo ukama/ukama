@@ -10,8 +10,12 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -89,6 +93,11 @@ func TestIsRetryableError(t *testing.T) {
 			&ErrorStatus{StatusCode: code, RawError: errors.New("remote error")})
 	}
 
+	urlError := func(cause error) error {
+		return fmt.Errorf("get package: %w", &url.Error{Op: "Get",
+			URL: "http://dataplan", Err: cause})
+	}
+
 	cases := []struct {
 		name string
 		err  error
@@ -104,10 +113,18 @@ func TestIsRetryableError(t *testing.T) {
 		{"BadGateway", statusError(http.StatusBadGateway), true},
 		{"ServiceUnavailable", statusError(http.StatusServiceUnavailable), true},
 		{"GatewayTimeout", statusError(http.StatusGatewayTimeout), true},
-		{"ConnectionRefused", fmt.Errorf("get package: %w", &url.Error{Op: "Get",
-			URL: "http://dataplan", Err: errors.New("connection refused")}), true},
-		{"ClientTimeout", fmt.Errorf("update package: %w", &url.Error{Op: "Patch",
-			URL: "http://asr", Err: context.DeadlineExceeded}), true},
+		{"ConnectionRefused", urlError(&net.OpError{Op: "dial", Net: "tcp",
+			Err: errors.New("connection refused")}), true},
+		{"DnsLookupFailed", urlError(&net.DNSError{Err: "no such host",
+			Name: "dataplan", IsNotFound: true}), true},
+		{"ClientTimeout", urlError(context.DeadlineExceeded), true},
+		{"ServerClosedConnection", urlError(io.EOF), true},
+		{"ServerClosedMidResponse", urlError(io.ErrUnexpectedEOF), true},
+		{"UnsupportedScheme", urlError(errors.New(`unsupported protocol scheme "ftp"`)),
+			false},
+		{"CertificateUntrusted", urlError(&tls.CertificateVerificationError{
+			Err: x509.UnknownAuthorityError{}}), false},
+		{"RedirectPolicy", urlError(errors.New("stopped after 10 redirects")), false},
 	}
 
 	for _, tc := range cases {

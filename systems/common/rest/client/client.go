@@ -11,6 +11,8 @@ package client
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -300,8 +302,14 @@ func IsRetryableError(err error) bool {
 	}
 
 	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return false
+	}
 
-	return errors.As(err, &urlErr)
+	var netErr net.Error
+
+	return errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) ||
+		errors.Is(urlErr.Err, io.ErrUnexpectedEOF)
 }
 
 type AgentRequestData struct {

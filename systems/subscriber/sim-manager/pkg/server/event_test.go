@@ -3064,7 +3064,8 @@ func restStatusError(code int) error {
 
 func transportError() error {
 	return fmt.Errorf("GetPackage failure: %w", &url.Error{Op: "Get",
-		URL: "http://dataplan", Err: errors.New("connection refused")})
+		URL: "http://dataplan", Err: &net.OpError{Op: "dial", Net: "tcp",
+			Err: errors.New("connection refused")}})
 }
 
 func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent_ErrorCodes(
