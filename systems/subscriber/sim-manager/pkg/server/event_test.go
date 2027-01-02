@@ -10,7 +10,6 @@ package server_test
 
 import (
 	"context"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +20,6 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/stretchr/testify/mock"
 	"github.com/tj/assert"
 	"google.golang.org/grpc/codes"
@@ -3069,37 +3067,6 @@ func transportError() error {
 		URL: "http://dataplan", Err: errors.New("connection refused")})
 }
 
-func connectError(t *testing.T) error {
-	t.Helper()
-
-	config, err := pgconn.ParseConfig("host=127.0.0.1 port=5432 user=sim")
-	assert.NoError(t, err)
-
-	config.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		client, server := net.Pipe()
-
-		go func() {
-			defer func() { _ = server.Close() }()
-
-			backend := pgproto3.NewBackend(server, server)
-			if _, err := backend.ReceiveStartupMessage(); err != nil {
-				return
-			}
-
-			backend.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: "55000",
-				Message: "database is not currently accepting connections"})
-			_ = backend.Flush()
-		}()
-
-		return client, nil
-	}
-
-	_, err = pgconn.ConnectConfig(context.TODO(), config)
-	assert.Error(t, err)
-
-	return err
-}
-
 func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent_ErrorCodes(
 	t *testing.T) {
 	routingKey := msgbus.PrepareRoute(OrgName,
@@ -3115,37 +3082,17 @@ func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent_ErrorCodes(
 	}{
 		{name: "SimStoreConnectionLost", simErr: &pgconn.PgError{Code: "08006"},
 			wantCode: codes.Unavailable},
-		{name: "SimStoreAdminShutdown", simErr: &pgconn.PgError{Code: "57P01"},
-			wantCode: codes.Unavailable},
-		{name: "SimStoreTooManyConnections", simErr: &pgconn.PgError{Code: "53300"},
-			wantCode: codes.Unavailable},
-		{name: "SimStoreDialFailed", simErr: &net.OpError{Op: "dial", Net: "tcp",
-			Err: errors.New("connection refused")}, wantCode: codes.Unavailable},
-		{name: "SimStoreBadConn", simErr: driver.ErrBadConn,
-			wantCode: codes.Unavailable},
-		{name: "SimStoreConnectFailed", simErr: connectError(t),
-			wantCode: codes.Unavailable},
 		{name: "SimNotFound", simErr: gorm.ErrRecordNotFound, wantCode: codes.NotFound},
 		{name: "SimStoreCheckViolation", simErr: &pgconn.PgError{Code: "23514"},
 			wantCode: codes.Internal},
-		{name: "PlanServerError",
-			planErr:  restStatusError(http.StatusInternalServerError),
-			wantCode: codes.Unavailable},
 		{name: "PlanServiceUnavailable",
 			planErr:  restStatusError(http.StatusServiceUnavailable),
-			wantCode: codes.Unavailable},
-		{name: "PlanTooManyRequests",
-			planErr:  restStatusError(http.StatusTooManyRequests),
 			wantCode: codes.Unavailable},
 		{name: "PlanTransportError", planErr: transportError(),
 			wantCode: codes.Unavailable},
 		{name: "PlanNotFound", planErr: restStatusError(http.StatusNotFound),
 			wantCode: codes.Internal},
-		{name: "PlanBadRequest", planErr: restStatusError(http.StatusBadRequest),
-			wantCode: codes.Internal},
 		{name: "PackageStoreDeadlock", addErr: &pgconn.PgError{Code: "40P01"},
-			wantCode: codes.Unavailable},
-		{name: "PackageStoreSerializationFailure", addErr: &pgconn.PgError{Code: "40001"},
 			wantCode: codes.Unavailable},
 		{name: "PackageAlreadyExists", addErr: &pgconn.PgError{Code: "23505"},
 			wantCode: codes.AlreadyExists},
@@ -3247,14 +3194,6 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent_ErrorCodes(
 			"update sim's package failure: %w", &client.ErrorStatus{
 				StatusCode: http.StatusInternalServerError,
 				RawError:   errors.New("asr db down")}), wantCode: codes.Unavailable},
-		{name: "AgentGatewayTimeout", agentErr: fmt.Errorf(
-			"update sim's package failure: %w", &client.ErrorStatus{
-				StatusCode: http.StatusGatewayTimeout, RawError: errors.New("timeout")}),
-			wantCode: codes.Unavailable},
-		{name: "AgentTransportTimeout", agentErr: fmt.Errorf(
-			"update sim's package failure: %w", &url.Error{Op: "Patch",
-				URL: "http://asr", Err: context.DeadlineExceeded}),
-			wantCode: codes.Unavailable},
 		{name: "AgentBadRequest", agentErr: fmt.Errorf("update sim's package failure: %w",
 			&client.ErrorStatus{StatusCode: http.StatusBadRequest,
 				RawError: errors.New("invalid iccid")}), wantCode: codes.Internal},

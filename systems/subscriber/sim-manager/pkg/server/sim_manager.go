@@ -10,18 +10,11 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -32,6 +25,7 @@ import (
 	"github.com/ukama/ukama/systems/common/grpc"
 	"github.com/ukama/ukama/systems/common/msgbus"
 	"github.com/ukama/ukama/systems/common/rest/client"
+	"github.com/ukama/ukama/systems/common/sql"
 	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/common/validation"
@@ -70,14 +64,6 @@ const (
 	metadataSimKey         = "sim"
 	metadataProvisionedKey = "provisioned"
 	metadataProvisionedYes = "true"
-
-	pgClassConnectionException   = "08"
-	pgClassInsufficientResources = "53"
-	pgCodeSerializationFailure   = "40001"
-	pgCodeDeadlockDetected       = "40P01"
-	pgCodeAdminShutdown          = "57P01"
-	pgCodeCrashShutdown          = "57P02"
-	pgCodeCannotConnectNow       = "57P03"
 )
 
 var errPackageAddedForPayment = errors.New("package already added for this payment")
@@ -940,7 +926,7 @@ func simStatusUpdateError(err error, simId uuid.UUID) error {
 }
 
 func dbErrorToGrpc(err error, entity string) error {
-	if isTransientDbError(err) {
+	if sql.IsTransientError(err) {
 		return status.Errorf(codes.Unavailable, "%s store is unavailable: %v", entity,
 			err)
 	}
@@ -948,44 +934,8 @@ func dbErrorToGrpc(err error, entity string) error {
 	return grpc.SqlErrorToGrpc(err, entity)
 }
 
-func isTransientDbError(err error) bool {
-	var connErr *pgconn.ConnectError
-	if errors.As(err, &connErr) {
-		return true
-	}
-
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case pgCodeSerializationFailure, pgCodeDeadlockDetected, pgCodeAdminShutdown,
-			pgCodeCrashShutdown, pgCodeCannotConnectNow:
-			return true
-		}
-
-		return strings.HasPrefix(pgErr.Code, pgClassConnectionException) ||
-			strings.HasPrefix(pgErr.Code, pgClassInsufficientResources)
-	}
-
-	var netErr net.Error
-
-	return errors.As(err, &netErr) ||
-		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || pgconn.Timeout(err)
-}
-
 func remoteErrorCode(err error) codes.Code {
-	var errStatus *client.ErrorStatus
-	if errors.As(err, &errStatus) {
-		if errStatus.StatusCode >= http.StatusInternalServerError ||
-			errStatus.StatusCode == http.StatusTooManyRequests {
-			return codes.Unavailable
-		}
-
-		return codes.Internal
-	}
-
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if client.IsRetryableError(err) {
 		return codes.Unavailable
 	}
 
