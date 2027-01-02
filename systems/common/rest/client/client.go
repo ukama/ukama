@@ -11,7 +11,10 @@ package client
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -289,6 +292,24 @@ type ErrorStatus struct {
 
 func (e *ErrorStatus) Error() string {
 	return fmt.Sprintf("%d: %s", e.StatusCode, e.RawError.Error())
+}
+
+func IsRetryableError(err error) bool {
+	var errStatus *ErrorStatus
+	if errors.As(err, &errStatus) {
+		return errStatus.StatusCode >= http.StatusInternalServerError ||
+			errStatus.StatusCode == http.StatusTooManyRequests
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return false
+	}
+
+	var netErr net.Error
+
+	return errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) ||
+		errors.Is(urlErr.Err, io.ErrUnexpectedEOF)
 }
 
 type AgentRequestData struct {

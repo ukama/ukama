@@ -9,6 +9,15 @@
 package client
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -76,4 +85,51 @@ func TestNewResty(t *testing.T) {
 		assert.Equal(t, time.Second, r.C.GetClient().Timeout)
 		assert.Equal(t, reflect.TypeOf(crest.ErrorResponse{}), r.C.Error)
 	})
+}
+
+func TestIsRetryableError(t *testing.T) {
+	statusError := func(code int) error {
+		return fmt.Errorf("rest api failure: %w",
+			&ErrorStatus{StatusCode: code, RawError: errors.New("remote error")})
+	}
+
+	urlError := func(cause error) error {
+		return fmt.Errorf("get package: %w", &url.Error{Op: "Get",
+			URL: "http://dataplan", Err: cause})
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"Nil", nil, false},
+		{"Other", errors.New("boom"), false},
+		{"BadRequest", statusError(http.StatusBadRequest), false},
+		{"NotFound", statusError(http.StatusNotFound), false},
+		{"Conflict", statusError(http.StatusConflict), false},
+		{"TooManyRequests", statusError(http.StatusTooManyRequests), true},
+		{"InternalServerError", statusError(http.StatusInternalServerError), true},
+		{"BadGateway", statusError(http.StatusBadGateway), true},
+		{"ServiceUnavailable", statusError(http.StatusServiceUnavailable), true},
+		{"GatewayTimeout", statusError(http.StatusGatewayTimeout), true},
+		{"ConnectionRefused", urlError(&net.OpError{Op: "dial", Net: "tcp",
+			Err: errors.New("connection refused")}), true},
+		{"DnsLookupFailed", urlError(&net.DNSError{Err: "no such host",
+			Name: "dataplan", IsNotFound: true}), true},
+		{"ClientTimeout", urlError(context.DeadlineExceeded), true},
+		{"ServerClosedConnection", urlError(io.EOF), true},
+		{"ServerClosedMidResponse", urlError(io.ErrUnexpectedEOF), true},
+		{"UnsupportedScheme", urlError(errors.New(`unsupported protocol scheme "ftp"`)),
+			false},
+		{"CertificateUntrusted", urlError(&tls.CertificateVerificationError{
+			Err: x509.UnknownAuthorityError{}}), false},
+		{"RedirectPolicy", urlError(errors.New("stopped after 10 redirects")), false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsRetryableError(tc.err))
+		})
+	}
 }

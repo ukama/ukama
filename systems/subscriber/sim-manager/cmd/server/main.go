@@ -156,7 +156,8 @@ func runGrpcServer(gormDB sql.Db) {
 	}
 
 	netClient := creg.NewNetworkClient(regUrl.String())
-	pckgClient := cdplan.NewPackageClient(dataplanUrl.String())
+	pckgClient := cdplan.NewPackageClient(dataplanUrl.String(),
+		client.WithTimeout(serviceConfig.Timeout))
 	nucleusOrgClient := cnuc.NewOrgClient(serviceConfig.Http.NucleusClient)
 	nucleusUserClient := cnuc.NewUserClient(serviceConfig.Http.NucleusClient)
 	paymentClient := cpay.NewPaymentClient(paymentsUrl.String())

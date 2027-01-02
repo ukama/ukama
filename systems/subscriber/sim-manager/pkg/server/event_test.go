@@ -12,9 +12,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/mock"
 	"github.com/tj/assert"
 	"google.golang.org/grpc/codes"
@@ -25,6 +30,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/ukama/ukama/systems/common/msgbus"
+	"github.com/ukama/ukama/systems/common/rest/client"
 	"github.com/ukama/ukama/systems/common/ukama"
 	"github.com/ukama/ukama/systems/common/uuid"
 	"github.com/ukama/ukama/systems/subscriber/sim-manager/mocks"
@@ -3047,6 +3053,232 @@ func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent(t *testing.T) 
 			simRepo.AssertExpectations(t)
 			packageRepo.AssertExpectations(t)
 			msgbusClient.AssertExpectations(t)
+		})
+	}
+}
+
+func restStatusError(code int) error {
+	return fmt.Errorf("GetPackage failure: %w", fmt.Errorf("rest api failure: %w",
+		&client.ErrorStatus{StatusCode: code, RawError: errors.New("remote error")}))
+}
+
+func transportError() error {
+	return fmt.Errorf("GetPackage failure: %w", &url.Error{Op: "Get",
+		URL: "http://dataplan", Err: &net.OpError{Op: "dial", Net: "tcp",
+			Err: errors.New("connection refused")}})
+}
+
+func TestSimManagerEventServer_HandleProcessorPaymentSuccessEvent_ErrorCodes(
+	t *testing.T) {
+	routingKey := msgbus.PrepareRoute(OrgName,
+		"event.cloud.local.{{ .Org}}.payments.processor.payment.success")
+
+	tests := []struct {
+		name       string
+		simErr     error
+		planErr    error
+		addErr     error
+		publishErr error
+		wantCode   codes.Code
+	}{
+		{name: "SimStoreConnectionLost", simErr: &pgconn.PgError{Code: "08006"},
+			wantCode: codes.Unavailable},
+		{name: "SimNotFound", simErr: gorm.ErrRecordNotFound, wantCode: codes.NotFound},
+		{name: "SimStoreCheckViolation", simErr: &pgconn.PgError{Code: "23514"},
+			wantCode: codes.Internal},
+		{name: "PlanServiceUnavailable",
+			planErr:  restStatusError(http.StatusServiceUnavailable),
+			wantCode: codes.Unavailable},
+		{name: "PlanTransportError", planErr: transportError(),
+			wantCode: codes.Unavailable},
+		{name: "PlanNotFound", planErr: restStatusError(http.StatusNotFound),
+			wantCode: codes.Internal},
+		{name: "PackageStoreDeadlock", addErr: &pgconn.PgError{Code: "40P01"},
+			wantCode: codes.Unavailable},
+		{name: "PackageAlreadyExists", addErr: &pgconn.PgError{Code: "23505"},
+			wantCode: codes.AlreadyExists},
+		{name: "PublishFails", publishErr: errors.New("msgbus unavailable"),
+			wantCode: codes.Unavailable},
+		{name: "AllSucceed", wantCode: codes.OK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			packageRepo := &mocks.PackageRepo{}
+			packageClient := &cmocks.PackageClient{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+			networkClient := &cmocks.NetworkClient{}
+			orgClient := &cmocks.OrgClient{}
+			subscriberProvider := &mocks.SubscriberRegistryClientProvider{}
+
+			simId := uuid.NewV4()
+			dataPlanId := uuid.NewV4()
+
+			simRepo.On("Get", simId).Return(&sims.Sim{Id: simId,
+				Type: ukama.SimTypeUkamaData}, tt.simErr).Once()
+			packageClient.On("GetIncludingDeleted", dataPlanId.String()).
+				Return(&cdplan.PackageInfo{IsActive: true, Duration: 1,
+					SimType: ukama.SimTypeUkamaData.String(), DataVolume: 10,
+					DataUnit: "GB"}, tt.planErr).Maybe()
+			packageRepo.On("Add", mock.Anything, mock.Anything).
+				Return(func(pkg *sims.Package, nested func(*sims.Package,
+					[]sims.Package, *gorm.DB) error) error {
+					if tt.addErr != nil {
+						return tt.addErr
+					}
+
+					return nested(pkg, nil, nil)
+				}).Maybe()
+			subscriberProvider.On("GetClient").
+				Return(nil, errors.New("registry unavailable")).Maybe()
+			networkClient.On("Get", mock.Anything).
+				Return(nil, errors.New("network unavailable")).Maybe()
+			orgClient.On("Get", OrgName).
+				Return(nil, errors.New("org unavailable")).Maybe()
+			msgbusClient.On("PublishRequest", mock.Anything,
+				mock.AnythingOfType("*events.EventSimAddPackage")).
+				Return(tt.publishErr).Maybe()
+
+			anyE, err := anypb.New(&epb.Payment{
+				Id:       uuid.NewV4().String(),
+				ItemId:   dataPlanId.String(),
+				Status:   ukama.StatusTypeCompleted.String(),
+				ItemType: ukama.ItemTypePackage.String(),
+				Metadata: []byte(fmt.Sprintf(`{"sim": "%s"}`, simId.String())),
+			})
+			assert.NoError(t, err)
+
+			s := server.NewSimManagerEventServer(OrgName, orgId, simRepo, packageRepo,
+				nil, packageClient, subscriberProvider, networkClient, orgClient, nil,
+				msgbusClient, "")
+			_, err = s.EventNotification(context.TODO(), &epb.Event{
+				RoutingKey: routingKey,
+				Msg:        anyE,
+			})
+
+			assert.Equal(t, tt.wantCode, status.Code(err))
+			simRepo.AssertExpectations(t)
+		})
+	}
+}
+
+func TestSimManagerEventServer_HandleSimManagerSimAddPackageEvent_ErrorCodes(
+	t *testing.T) {
+	routingKey := msgbus.PrepareRoute(OrgName,
+		"event.cloud.local.{{ .Org}}.subscriber.simmanager.sim.addpackage")
+
+	tests := []struct {
+		name           string
+		simErr         error
+		listErr        error
+		packageErr     error
+		agentErr       error
+		updateErr      error
+		guardErr       error
+		activeErr      error
+		serviceOnErr   error
+		wantCode       codes.Code
+		wantServiceOn  bool
+		wantGuardCalls int
+		wantActivePubs int
+	}{
+		{name: "SimStoreConnectionLost", simErr: &pgconn.PgError{Code: "08003"},
+			wantCode: codes.Unavailable},
+		{name: "PackageListStoreDown", listErr: &net.OpError{Op: "read", Net: "tcp",
+			Err: errors.New("connection reset by peer")}, wantCode: codes.Unavailable},
+		{name: "PackageListStoreError", listErr: errors.New("syntax error"),
+			wantCode: codes.Internal},
+		{name: "PackageStoreDown", packageErr: &pgconn.PgError{Code: "57P03"},
+			wantCode: codes.Unavailable},
+		{name: "AgentServerError", agentErr: fmt.Errorf(
+			"update sim's package failure: %w", &client.ErrorStatus{
+				StatusCode: http.StatusInternalServerError,
+				RawError:   errors.New("asr db down")}), wantCode: codes.Unavailable},
+		{name: "AgentBadRequest", agentErr: fmt.Errorf("update sim's package failure: %w",
+			&client.ErrorStatus{StatusCode: http.StatusBadRequest,
+				RawError: errors.New("invalid iccid")}), wantCode: codes.Internal},
+		{name: "PackageUpdateStoreDown", updateErr: io.ErrUnexpectedEOF,
+			wantCode: codes.Unavailable},
+		{name: "PackageUpdateStoreError", updateErr: &pgconn.PgError{Code: "23514"},
+			wantCode: codes.Internal},
+		{name: "ServiceOnStoreDown", guardErr: &pgconn.PgError{Code: "08006"},
+			wantCode: codes.Unavailable, wantGuardCalls: 1, wantActivePubs: 1},
+		{name: "ActivePackagePublishFailsAfterCommit",
+			activeErr: errors.New("msgbus unavailable"), wantCode: codes.OK,
+			wantServiceOn: true, wantActivePubs: 1},
+		{name: "ServiceOnPublishFailsAfterCommit",
+			serviceOnErr: errors.New("msgbus unavailable"), wantCode: codes.OK,
+			wantServiceOn: true, wantActivePubs: 1},
+		{name: "AllSucceed", wantCode: codes.OK, wantServiceOn: true,
+			wantActivePubs: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			simRepo := &mocks.SimRepo{}
+			packageRepo := &mocks.PackageRepo{}
+			agentFactory := &mocks.AgentFactory{}
+			agentAdapter := &mocks.AgentAdapter{}
+			msgbusClient := &cmocks.MsgBusServiceClient{}
+
+			simId := uuid.NewV4()
+			packageId := uuid.NewV4()
+			dataPlanId := uuid.NewV4()
+			queued := sims.Package{Id: packageId, SimId: simId, PackageId: dataPlanId,
+				DefaultDuration: 1}
+
+			simRepo.On("Get", simId).Return(&sims.Sim{Id: simId,
+				Type: ukama.SimTypeTest, Status: ukama.SimStatusServiceOff},
+				tt.simErr).Twice()
+			simRepo.On("Get", simId).Return(&sims.Sim{Id: simId,
+				Type: ukama.SimTypeTest, Status: ukama.SimStatusServiceOff,
+				Package: queued}, nil).Maybe()
+			packageRepo.On("List", mock.Anything, mock.Anything, mock.Anything,
+				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+				mock.Anything, mock.Anything).
+				Return([]sims.Package{queued}, tt.listErr).Maybe()
+			packageRepo.On("Get", packageId).Return(&queued, tt.packageErr).Maybe()
+			agentFactory.On("GetAgentAdapter", ukama.SimTypeTest).
+				Return(agentAdapter, true).Maybe()
+			agentAdapter.On("UpdatePackage", mock.Anything, mock.Anything).
+				Return(tt.agentErr).Maybe()
+			packageRepo.On("Update", []uuid.UUID{packageId}, mock.Anything,
+				mock.Anything).Return(tt.updateErr).Maybe()
+			simRepo.On("UpdateWithPackageInUseGuard", mock.Anything,
+				ukama.SimStatusServiceOff, sims.ServiceOffReasonUnknown).
+				Return(tt.guardErr).Maybe()
+			simRepo.On("List", mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+				mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+				mock.Anything).Return([]sims.Sim{}, nil).Maybe()
+			msgbusClient.On("PublishRequest", mock.Anything,
+				mock.AnythingOfType("*events.EventSimActivePackage")).
+				Return(tt.activeErr).Maybe()
+			msgbusClient.On("PublishRequest", mock.Anything,
+				mock.AnythingOfType("*events.EventSimServiceOn")).
+				Return(tt.serviceOnErr).Maybe()
+
+			anyE, err := anypb.New(&epb.EventSimAddPackage{Id: simId.String(),
+				PackageId: dataPlanId.String()})
+			assert.NoError(t, err)
+
+			s := server.NewSimManagerEventServer(OrgName, orgId, simRepo, packageRepo,
+				agentFactory, nil, nil, nil, nil, nil, msgbusClient, "")
+			_, err = s.EventNotification(context.TODO(), &epb.Event{
+				RoutingKey: routingKey,
+				Msg:        anyE,
+			})
+
+			assert.Equal(t, tt.wantCode, status.Code(err))
+
+			serviceOnCalls, guardCalls := 0, tt.wantGuardCalls
+			if tt.wantServiceOn {
+				serviceOnCalls, guardCalls = 1, 1
+			}
+
+			simRepo.AssertNumberOfCalls(t, "UpdateWithPackageInUseGuard", guardCalls)
+			msgbusClient.AssertNumberOfCalls(t, "PublishRequest",
+				tt.wantActivePubs+serviceOnCalls)
 		})
 	}
 }
