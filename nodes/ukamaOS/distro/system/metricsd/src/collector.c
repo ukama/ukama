@@ -17,6 +17,7 @@
 #include "agents.h"
 #include "config.h"
 #include "server.h"
+#include "switch_metrics.h"
 
 #include "usys_file.h"
 #include "usys_log.h"
@@ -213,6 +214,25 @@ int power_collector(MetricsCatConfig *stat) {
     return power_collect_stat(stat, metric_server_add_kpi_data);
 }
 
+static int register_switch_metrics(void) {
+
+    int i = 0;
+    int j = 0;
+    MetricsCatConfig *stat = NULL;
+
+    for (i = 0; i < categoryCount; i++) {
+        for (j = 0; j < metricsCfg[i].eachCategoryCount; j++) {
+            stat = &metricsCfg[i].metricsCategory[j];
+            if (get_agent_handler(stat->agent) == switchd_collector &&
+                switch_metrics_register(stat) != RETURN_OK) {
+                return RETURN_NOTOK;
+            }
+        }
+    }
+
+    return RETURN_OK;
+}
+
 int collector(char *cfg) {
 
     int ret                 = RETURN_OK;
@@ -249,7 +269,10 @@ int collector(char *cfg) {
         return RETURN_NOTOK;
     }
 
-    ret = metric_server_start(serverPort);
+    ret = register_switch_metrics();
+    if (ret == RETURN_OK) {
+        ret = metric_server_start(serverPort);
+    }
     if (ret != RETURN_OK) {
         usys_log_error("failed to start metrics exporter on port %d",
                        serverPort);
@@ -298,6 +321,7 @@ int collector(char *cfg) {
 
     usys_log_info("clearing metrics config");
 
+    metric_server_stop();
     if (stats != NULL) {
         free_stat_cfg(metricsCfg, categoryCount);
         metricsCfg = NULL;
@@ -305,7 +329,6 @@ int collector(char *cfg) {
     }
 
     free(version);
-    metric_server_stop();
     metric_server_registry_destroy();
 
     return ret;

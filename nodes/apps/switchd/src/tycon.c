@@ -6,6 +6,7 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,12 +16,17 @@
 
 #include "driver.h"
 #include "snmp_client.h"
+#include "tycon_units.h"
 #include "utils.h"
 #include "log.h"
 
 #include "usys_log.h"
 
 /* Standard IF-MIB/MIB-II */
+static const uint32_t OID_sysUpTime[] = {
+    1, 3, 6, 1, 2, 1, 1, 3, 0
+};
+
 static const uint32_t OID_ifNumber[] = {
     1, 3, 6, 1, 2, 1, 2, 1, 0
 };
@@ -186,55 +192,49 @@ static const uint32_t OID_industrySystemPower[] = {
     1, 3, 6, 1, 4, 1, 12284, 5, 6, 17, 0
 };
 
-static const uint32_t OID_industryOutAlarmPortLinkFail[] = {
-    1, 3, 6, 1, 4, 1, 12284, 5, 6, 28, 0
-};
-
-static const uint32_t OID_industryOutAlarmPortPoeFail[] = {
-    1, 3, 6, 1, 4, 1, 12284, 5, 6, 29, 0
-};
-
 typedef struct {
     SnmpSession session;
+    TyconProfile profile;
 } TyconPriv;
 
-typedef struct {
-    SwitchPortState *ports;
-    uint32_t max;
-} WalkCtx;
+#define OID_SIZE(oid) (sizeof(oid) / sizeof((oid)[0]))
 
-static int get_string(SnmpSession *s,
-                      const uint32_t *oid,
-                      size_t oidLen,
-                      char *dst,
-                      size_t dstLen) {
+static int read_text(const SnmpValue *value, char *dst, size_t size) {
 
-    SnmpVarBind vb;
-    int ret;
-    size_t n;
+    size_t len = 0;
+    size_t i = 0;
 
-    ret = snmp_get(s, oid, oidLen, &vb);
+    if (value->type != SNMP_VALUE_STRING) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+
+    len = strnlen(value->stringValue, sizeof(value->stringValue));
+    if (!len || len >= sizeof(value->stringValue) || len >= size) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    for (i = 0; i < len; i++) {
+        if ((unsigned char)value->stringValue[i] < ' ' ||
+            (unsigned char)value->stringValue[i] > 126) {
+            return SWITCHD_ERR_PROTOCOL;
+        }
+    }
+
+    memcpy(dst, value->stringValue, len + 1);
+    return SWITCHD_OK;
+}
+
+static int get_string(SnmpSession *session, const uint32_t *oid,
+                      size_t oidLen, char *dst, size_t size) {
+
+    SnmpVarBind vb = {0};
+    int ret = SWITCHD_OK;
+
+    ret = snmp_get(session, oid, oidLen, &vb);
     if (ret != SWITCHD_OK) {
         return ret;
     }
 
-    if (vb.value.type != SNMP_VALUE_STRING) {
-        return SWITCHD_ERR_PROTOCOL;
-    }
-
-    if (dstLen == 0) {
-        return SWITCHD_ERR_INVAL;
-    }
-
-    n = strlen(vb.value.stringValue);
-    if (n >= dstLen) {
-        n = dstLen - 1;
-    }
-
-    memcpy(dst, vb.value.stringValue, n);
-    dst[n] = '\0';
-
-    return SWITCHD_OK;
+    return read_text(&vb.value, dst, size);
 }
 
 static int get_int(SnmpSession *s,
@@ -242,8 +242,8 @@ static int get_int(SnmpSession *s,
                    size_t oidLen,
                    int64_t *value) {
 
-    SnmpVarBind vb;
-    int ret;
+    SnmpVarBind vb = {0};
+    int ret = SWITCHD_OK;
 
     ret = snmp_get(s, oid, oidLen, &vb);
     if (ret != SWITCHD_OK) {
@@ -252,7 +252,11 @@ static int get_int(SnmpSession *s,
 
     if (vb.value.type == SNMP_VALUE_INT) {
         *value = vb.value.intValue;
-    } else if (vb.value.type == SNMP_VALUE_UINT) {
+    } else if ((vb.value.type == SNMP_VALUE_UINT ||
+                vb.value.type == SNMP_VALUE_COUNTER32 ||
+                vb.value.type == SNMP_VALUE_GAUGE32 ||
+                vb.value.type == SNMP_VALUE_COUNTER64) &&
+               vb.value.uintValue <= INT64_MAX) {
         *value = (int64_t)vb.value.uintValue;
     } else {
         return SWITCHD_ERR_PROTOCOL;
@@ -261,428 +265,233 @@ static int get_int(SnmpSession *s,
     return SWITCHD_OK;
 }
 
-static SwitchPortState *ensure_port(WalkCtx *w, uint32_t id) {
+typedef struct {
+    const uint32_t *oid;
+    size_t oidLen;
+    SwitchPortField field;
+    SnmpValueType type;
+} PortColumn;
 
-    uint32_t i;
-    SwitchPortState *port;
+typedef struct {
+    const PortColumn *column;
+    TyconProfile profile;
+    SwitchPortState rows[SWITCHD_MAX_PORTS];
+    uint32_t count;
+} WalkCtx;
 
-    if (id == 0 || id > w->max) {
+#define COLUMN(oid, field, type) \
+    {oid, OID_SIZE(oid), SWITCH_PORT_##field, SNMP_VALUE_##type}
+
+/* Prefer ifName and HC counters only when that row has a valid reply. */
+static const PortColumn portColumns[] = {
+    COLUMN(OID_ifDescr,       NAME,        STRING),
+    COLUMN(OID_ifName,        NAME,        STRING),
+    COLUMN(OID_ifAdminStatus, ADMIN,       INT),
+    COLUMN(OID_ifOperStatus,  LINK,        INT),
+    COLUMN(OID_ifSpeed,       SPEED,       GAUGE32),
+    COLUMN(OID_ifInOctets,    RX_BYTES,    COUNTER32),
+    COLUMN(OID_ifOutOctets,   TX_BYTES,    COUNTER32),
+    COLUMN(OID_ifHCInOctets,  RX_BYTES,    COUNTER64),
+    COLUMN(OID_ifHCOutOctets, TX_BYTES,    COUNTER64),
+    COLUMN(OID_ifInUcast,     RX_PACKETS,  COUNTER32),
+    COLUMN(OID_ifOutUcast,    TX_PACKETS,  COUNTER32),
+    COLUMN(OID_ifInDiscards,  RX_DROPS,    COUNTER32),
+    COLUMN(OID_ifOutDiscards, TX_DROPS,    COUNTER32),
+    COLUMN(OID_ifInErrors,    RX_ERRORS,   COUNTER32),
+    COLUMN(OID_ifOutErrors,   TX_ERRORS,   COUNTER32),
+    COLUMN(OID_poeExist,      POE_SUPPORT, INT),
+    COLUMN(OID_poeAdmin,      POE_ADMIN,   INT),
+    COLUMN(OID_poeOperStatus, POE_OPER,    INT),
+    COLUMN(OID_poeClass,      POE_CLASS,   INT),
+    COLUMN(OID_poePower,      POWER,       INT),
+    COLUMN(OID_poeVoltage,    VOLTAGE,     INT),
+    COLUMN(OID_poeCurrent,    CURRENT,     INT)
+};
+
+#undef COLUMN
+
+static void record_result(SwitchReadQuality *quality, uint32_t field,
+                          int ret) {
+
+    if (ret == SWITCHD_OK) {
+        observe_field(quality, field);
+        quality->valid |= field;
+        quality->invalid &= ~field;
+        quality->unsupported &= ~field;
+    } else if (!(quality->valid & field)) {
+        if (ret == SWITCHD_ERR_UNSUPPORTED || ret == SWITCHD_ERR_NOTFOUND) {
+            quality->unsupported |= field;
+        } else if (ret == SWITCHD_ERR_PROTOCOL) {
+            quality->invalid |= field;
+        }
+    }
+}
+
+static SwitchPortState *find_row(WalkCtx *walk, uint32_t id) {
+
+    SwitchPortState *port = NULL;
+    uint32_t i = 0;
+
+    for (i = 0; i < walk->count; i++) {
+        if (walk->rows[i].id == id) {
+            return &walk->rows[i];
+        }
+    }
+    if (walk->count == SWITCHD_MAX_PORTS) {
         return NULL;
     }
 
-    for (i = 0; i < w->max; i++) {
-        port = &w->ports[i];
+    port = &walk->rows[walk->count++];
+    *port = (SwitchPortState){
+        .id = id,
+        .powerWatts = NAN,
+        .currentAmps = NAN,
+        .voltage = NAN
+    };
+    if (id <= 10) {
+        snprintf(port->media, sizeof(port->media), "%s",
+                 id <= 8 ? "copper" : "sfp");
+    }
 
-        if (port->id == id) {
-            return port;
+    return port;
+}
+
+static int read_port_value(const WalkCtx *walk, SwitchPortState *port,
+                           const SnmpValue *value) {
+
+    SwitchPortField field = walk->column->field;
+    uint64_t number = 0;
+
+    if (value->type != walk->column->type) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+
+    if (field == SWITCH_PORT_NAME) {
+        return read_text(value, port->name, sizeof(port->name));
+    }
+
+    if (value->type == SNMP_VALUE_INT) {
+        if (value->intValue < 0 || value->intValue > INT32_MAX) {
+            return SWITCHD_ERR_PROTOCOL;
         }
-
-        if (port->id == 0) {
-            port->id = id;
-
-            snprintf(port->name, sizeof(port->name), "port%u", id);
-            snprintf(port->media,
-                     sizeof(port->media),
-                     "%s",
-                     (id <= 8) ? "copper" : "sfp");
-
-            port->present = true;
-            return port;
+        number = (uint64_t)value->intValue;
+    } else {
+        number = value->uintValue;
+        if (value->type != SNMP_VALUE_COUNTER64 && number > UINT32_MAX) {
+            return SWITCHD_ERR_PROTOCOL;
         }
     }
 
-    return NULL;
+    switch (field) {
+    case SWITCH_PORT_ADMIN:
+    case SWITCH_PORT_LINK:
+        if (number != 1 && number != 2) {
+            return SWITCHD_ERR_PROTOCOL;
+        }
+        if (field == SWITCH_PORT_ADMIN) {
+            port->adminUp = number == 1;
+        } else {
+            port->linkUp = number == 1;
+        }
+        break;
+    case SWITCH_PORT_POE_SUPPORT:
+    case SWITCH_PORT_POE_ADMIN:
+    case SWITCH_PORT_POE_OPER:
+        if (number > 1) {
+            return SWITCHD_ERR_PROTOCOL;
+        }
+        if (field == SWITCH_PORT_POE_SUPPORT) {
+            port->poeSupported = number == 1;
+        } else if (field == SWITCH_PORT_POE_ADMIN) {
+            port->poeEnabled = number == 1;
+        } else {
+            port->poeOperational = number == 1;
+        }
+        break;
+    case SWITCH_PORT_POE_CLASS:
+        if (number > 8) {
+            return SWITCHD_ERR_PROTOCOL;
+        }
+        port->poeClass = (int)number;
+        break;
+    case SWITCH_PORT_SPEED:
+        port->speedBps = number;
+        break;
+    case SWITCH_PORT_RX_BYTES:
+        port->rxBytes = number;
+        break;
+    case SWITCH_PORT_TX_BYTES:
+        port->txBytes = number;
+        break;
+    case SWITCH_PORT_RX_PACKETS:
+        port->rxPackets = number;
+        break;
+    case SWITCH_PORT_TX_PACKETS:
+        port->txPackets = number;
+        break;
+    case SWITCH_PORT_RX_ERRORS:
+        port->rxErrors = number;
+        break;
+    case SWITCH_PORT_TX_ERRORS:
+        port->txErrors = number;
+        break;
+    case SWITCH_PORT_RX_DROPS:
+        port->rxDrops = number;
+        break;
+    case SWITCH_PORT_TX_DROPS:
+        port->txDrops = number;
+        break;
+    case SWITCH_PORT_POWER:
+        port->rawPower = (uint32_t)number;
+        port->rawValid |= field;
+        return tycon_decode_port(walk->profile, field, port->rawPower,
+                                 &port->powerWatts);
+    case SWITCH_PORT_CURRENT:
+        port->rawCurrent = (uint32_t)number;
+        port->rawValid |= field;
+        return tycon_decode_port(walk->profile, field, port->rawCurrent,
+                                 &port->currentAmps);
+    case SWITCH_PORT_VOLTAGE:
+        port->rawVoltage = (uint32_t)number;
+        port->rawValid |= field;
+        return tycon_decode_port(walk->profile, field, port->rawVoltage,
+                                 &port->voltage);
+    default:
+        return SWITCHD_ERR_PROTOCOL;
+    }
+
+    return SWITCHD_OK;
 }
 
-static int if_index_from_vb(const SnmpVarBind *vb,
-                            size_t baseLen,
-                            uint32_t *idx) {
+static int read_port_row(const SnmpVarBind *vb, void *arg) {
 
-    if (vb->oidLen != baseLen + 1) {
-        return -1;
+    WalkCtx *walk = arg;
+    const PortColumn *column = walk->column;
+    SwitchPortState *port = NULL;
+    uint32_t id = 0;
+    int ret = SWITCHD_OK;
+
+    if (vb->oidLen != column->oidLen + 1 ||
+        memcmp(vb->oid, column->oid, column->oidLen * sizeof(uint32_t))) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    id = vb->oid[column->oidLen];
+    if (!id || id > INT32_MAX) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    port = find_row(walk, id);
+    if (!port) {
+        return SWITCHD_ERR_PROTOCOL;
     }
 
-    *idx = vb->oid[baseLen];
-    return 0;
-}
-
-static void copy_snmp_string(char *dst, size_t dstLen, const char *src) {
-
-    size_t n;
-
-    if (!dst || dstLen == 0 || !src) {
-        return;
-    }
-
-    n = strlen(src);
-    if (n >= dstLen) {
-        n = dstLen - 1;
-    }
-
-    memcpy(dst, src, n);
-    dst[n] = '\0';
-}
-
-static int walk_if_name(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-
-    w = (WalkCtx *)arg;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_ifName) / sizeof(OID_ifName[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (p && vb->value.type == SNMP_VALUE_STRING) {
-        copy_snmp_string(p->name,
-                         sizeof(p->name),
-                         vb->value.stringValue);
-    }
-
-    return 0;
-}
-
-static int walk_if_descr(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-
-    w = (WalkCtx *)arg;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_ifDescr) / sizeof(OID_ifDescr[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (p && p->name[0] == '\0' &&
-        vb->value.type == SNMP_VALUE_STRING) {
-        copy_snmp_string(p->name,
-                         sizeof(p->name),
-                         vb->value.stringValue);
-    }
-
-    return 0;
-}
-
-#define WALK_NUM(NAME, FIELD, BASE)                                      \
-static int walk_##NAME(const SnmpVarBind *vb, void *arg) {               \
-    WalkCtx *w;                                                          \
-    SwitchPortState *p;                                                  \
-    uint32_t id;                                                         \
-                                                                         \
-    w = (WalkCtx *)arg;                                                  \
-                                                                         \
-    if (if_index_from_vb(vb,                                             \
-                         sizeof(BASE) / sizeof((BASE)[0]),               \
-                         &id) != 0) {                                    \
-        return 0;                                                        \
-    }                                                                    \
-                                                                         \
-    p = ensure_port(w, id);                                              \
-    if (!p) {                                                            \
-        return 0;                                                        \
-    }                                                                    \
-                                                                         \
-    if (vb->value.type == SNMP_VALUE_INT) {                              \
-        p->FIELD = (uint64_t)vb->value.intValue;                         \
-    } else if (vb->value.type == SNMP_VALUE_UINT) {                      \
-        p->FIELD = vb->value.uintValue;                                  \
-    }                                                                    \
-                                                                         \
-    return 0;                                                            \
-}
-
-WALK_NUM(if_speed, speedBps, OID_ifSpeed)
-WALK_NUM(if_in_octets, rxBytes, OID_ifInOctets)
-WALK_NUM(if_out_octets, txBytes, OID_ifOutOctets)
-WALK_NUM(if_hc_in_octets, rxBytes, OID_ifHCInOctets)
-WALK_NUM(if_hc_out_octets, txBytes, OID_ifHCOutOctets)
-WALK_NUM(if_in_ucast, rxPackets, OID_ifInUcast)
-WALK_NUM(if_out_ucast, txPackets, OID_ifOutUcast)
-WALK_NUM(if_in_err, rxErrors, OID_ifInErrors)
-WALK_NUM(if_out_err, txErrors, OID_ifOutErrors)
-WALK_NUM(if_in_drop, rxDrops, OID_ifInDiscards)
-WALK_NUM(if_out_drop, txDrops, OID_ifOutDiscards)
-
-static int walk_if_admin(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    int64_t value;
-
-    w = (WalkCtx *)arg;
-    value = 0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_ifAdminStatus) /
-                         sizeof(OID_ifAdminStatus[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            vb->value.intValue : (int64_t)vb->value.uintValue;
-
-    p->adminUp = (value == 1);
-
-    return 0;
-}
-
-static int walk_if_oper(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    int64_t value;
-
-    w = (WalkCtx *)arg;
-    value = 0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_ifOperStatus) /
-                         sizeof(OID_ifOperStatus[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            vb->value.intValue : (int64_t)vb->value.uintValue;
-
-    p->linkUp = (value == 1);
-
-    return 0;
-}
-
-static int walk_poe_exist(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    int64_t value;
-
-    w = (WalkCtx *)arg;
-    value = 0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poeExist) / sizeof(OID_poeExist[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            vb->value.intValue : (int64_t)vb->value.uintValue;
-
-    p->poeSupported = (value == 1);
-
-    return 0;
-}
-
-static int walk_poe_admin(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    int64_t value;
-
-    w = (WalkCtx *)arg;
-    value = 0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poeAdmin) / sizeof(OID_poeAdmin[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            vb->value.intValue : (int64_t)vb->value.uintValue;
-
-    p->poeEnabled = (value == 1);
-
-    return 0;
-}
-
-static int walk_poe_oper(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    int64_t value;
-
-    w = (WalkCtx *)arg;
-    value = 0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poeOperStatus) /
-                         sizeof(OID_poeOperStatus[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            vb->value.intValue : (int64_t)vb->value.uintValue;
-
-    p->poeOperational = (value == 1);
-
-    if (p->poeSupported && p->poeEnabled && !p->poeOperational) {
-        snprintf(p->fault,
-                 sizeof(p->fault),
-                 "PoE enabled but not delivering power");
-    }
-
-    return 0;
-}
-
-static int walk_poe_power(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    double value;
-
-    w = (WalkCtx *)arg;
-    value = 0.0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poePower) / sizeof(OID_poePower[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            (double)vb->value.intValue : (double)vb->value.uintValue;
-
-    p->powerWatts = value;
-
-    return 0;
-}
-
-static int walk_poe_current(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    double value;
-
-    w = (WalkCtx *)arg;
-    value = 0.0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poeCurrent) /
-                         sizeof(OID_poeCurrent[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            (double)vb->value.intValue : (double)vb->value.uintValue;
-
-    p->currentAmps = value / 1000.0;
-
-    return 0;
-}
-
-static int walk_poe_voltage(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-    double value;
-
-    w = (WalkCtx *)arg;
-    value = 0.0;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poeVoltage) /
-                         sizeof(OID_poeVoltage[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    value = (vb->value.type == SNMP_VALUE_INT) ?
-            (double)vb->value.intValue : (double)vb->value.uintValue;
-
-    p->voltage = value / 10.0;
-
-    return 0;
-}
-
-static int walk_poe_class(const SnmpVarBind *vb, void *arg) {
-
-    WalkCtx *w;
-    SwitchPortState *p;
-    uint32_t id;
-
-    w = (WalkCtx *)arg;
-
-    if (if_index_from_vb(vb,
-                         sizeof(OID_poeClass) / sizeof(OID_poeClass[0]),
-                         &id) != 0) {
-        return 0;
-    }
-
-    p = ensure_port(w, id);
-    if (!p) {
-        return 0;
-    }
-
-    p->poeClass = (int)((vb->value.type == SNMP_VALUE_INT) ?
-                  vb->value.intValue : (int64_t)vb->value.uintValue);
-
-    return 0;
+    ret = read_port_value(walk, port, &vb->value);
+    record_result(&port->quality, column->field, ret);
+    return SWITCHD_OK;
 }
 
 static int tycon_init(SwitchdContext *ctx) {
 
-    TyconPriv *priv;
+    TyconPriv *priv = NULL;
 
     priv = calloc(1, sizeof(*priv));
     if (priv == NULL) {
@@ -711,35 +520,23 @@ static void tycon_cleanup(SwitchdContext *ctx) {
 
 static int tycon_probe(SwitchdContext *ctx) {
 
-    TyconPriv *priv;
-    SnmpVarBind vb;
-    int ret;
+    TyconPriv *priv = NULL;
+    char version[SWITCHD_NAME_LEN] = {0};
+    int ret = SWITCHD_OK;
 
     if (!ctx || !ctx->driver || !ctx->driver->priv) {
         return SWITCHD_ERR_INVAL;
     }
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    memset(&vb, 0, sizeof(vb));
+    priv = ctx->driver->priv;
+    usys_log_debug("tycon: probe snmp=%s:%d timeoutMs=%d retries=%d",
+                   priv->session.host, priv->session.port,
+                   priv->session.timeoutMs, priv->session.retries);
 
-    usys_log_debug("tycon: probe snmp=%s:%d community=%s timeoutMs=%d "
-                   "retries=%d",
-                   priv->session.host,
-                   priv->session.port,
-                   priv->session.community,
-                   priv->session.timeoutMs,
-                   priv->session.retries);
-
-    ret = snmp_get(&priv->session,
-                   OID_softwareVersion,
-                   sizeof(OID_softwareVersion) /
-                   sizeof(OID_softwareVersion[0]),
-                   &vb);
-
+    ret = get_string(&priv->session, OID_softwareVersion,
+                     OID_SIZE(OID_softwareVersion), version, sizeof(version));
     if (ret == SWITCHD_OK) {
-        usys_log_info("tycon: probe ok swType=%d sw='%s'",
-                      vb.value.type,
-                      vb.value.stringValue);
+        usys_log_info("tycon: probe ok sw='%s'", version);
     } else {
         usys_log_error("tycon: probe failed ret=%d", ret);
     }
@@ -747,65 +544,47 @@ static int tycon_probe(SwitchdContext *ctx) {
     return ret;
 }
 
-static int tycon_refresh_info(SwitchdContext *ctx,
-                              SwitchInfo *info,
+static int tycon_refresh_info(SwitchdContext *ctx, SwitchInfo *info,
                               SwitchCapabilities *caps) {
 
-    TyconPriv *priv;
-    int64_t value;
-    int ret;
+    TyconPriv *priv = ctx->driver->priv;
+    SnmpVarBind vb = {0};
+    int ret = SWITCHD_OK;
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    value = 0;
+    *info = (SwitchInfo){0};
+    *caps = (SwitchCapabilities){0};
 
-    ret = get_string(&priv->session,
-                     OID_manufactureName,
-                     sizeof(OID_manufactureName) /
-                     sizeof(OID_manufactureName[0]),
-                     info->vendor,
-                     sizeof(info->vendor));
+    ret = snmp_get(&priv->session, OID_ifNumber, OID_SIZE(OID_ifNumber),
+                   &vb);
     if (ret != SWITCHD_OK) {
-        snprintf(info->vendor, sizeof(info->vendor), "Tycon");
+        return ret;
+    }
+    if (vb.value.type != SNMP_VALUE_INT || vb.value.intValue < 1 ||
+        vb.value.intValue > SWITCHD_MAX_PORTS) {
+        return SWITCHD_ERR_PROTOCOL;
     }
 
-    snprintf(info->model, sizeof(info->model), "TP-SW8GAT/BT/24-SFP");
-
-    get_string(&priv->session,
-               OID_serialNumber,
-               sizeof(OID_serialNumber) / sizeof(OID_serialNumber[0]),
-               info->serial,
-               sizeof(info->serial));
-
-    get_string(&priv->session,
-               OID_hardwareVersion,
-               sizeof(OID_hardwareVersion) / sizeof(OID_hardwareVersion[0]),
-               info->hardwareVersion,
+    /* The driver's target is not proof of the connected model. */
+    snprintf(info->expectedModel, sizeof(info->expectedModel),
+             "TP-SW8GAT/BT/24-SFP");
+    get_string(&priv->session, OID_manufactureName,
+               OID_SIZE(OID_manufactureName), info->vendor,
+               sizeof(info->vendor));
+    get_string(&priv->session, OID_serialNumber, OID_SIZE(OID_serialNumber),
+               info->serial, sizeof(info->serial));
+    get_string(&priv->session, OID_hardwareVersion,
+               OID_SIZE(OID_hardwareVersion), info->hardwareVersion,
                sizeof(info->hardwareVersion));
-
-    get_string(&priv->session,
-               OID_softwareVersion,
-               sizeof(OID_softwareVersion) / sizeof(OID_softwareVersion[0]),
-               info->softwareVersion,
+    get_string(&priv->session, OID_softwareVersion,
+               OID_SIZE(OID_softwareVersion), info->softwareVersion,
                sizeof(info->softwareVersion));
 
-    ret = get_int(&priv->session,
-                  OID_ifNumber,
-                  sizeof(OID_ifNumber) / sizeof(OID_ifNumber[0]),
-                  &value);
-    if (ret != SWITCHD_OK) {
-        return SWITCHD_ERR_SNMP;
-    }
-
-    info->portCount = (uint32_t)value;
+    info->portCount = (uint32_t)vb.value.intValue;
     info->reachable = true;
-    snprintf(info->managementAddress,
-             sizeof(info->managementAddress),
-             "%s",
-             ctx->config.snmpHost);
-
+    snprintf(info->managementAddress, sizeof(info->managementAddress),
+             "%s", ctx->config.snmpHost);
     info->updatedAt = time(NULL);
 
-    memset(caps, 0, sizeof(*caps));
     caps->supportsPortAdmin = true;
     caps->supportsPoeControl = true;
     caps->supportsPoeCycle = true;
@@ -819,496 +598,240 @@ static int tycon_refresh_info(SwitchdContext *ctx,
     return SWITCHD_OK;
 }
 
-static int tycon_refresh_ports(SwitchdContext *ctx,
-                               SwitchPortState *ports,
+static int tycon_refresh_ports(SwitchdContext *ctx, SwitchPortState *ports,
                                uint32_t *count) {
 
-    TyconPriv *priv;
-    WalkCtx w;
-    uint32_t i;
-    int ret;
-
-    priv = (TyconPriv *)ctx->driver->priv;
-
-    memset(&w, 0, sizeof(w));
-    memset(ports, 0, sizeof(SwitchPortState) * SWITCHD_MAX_PORTS);
-
-    w.ports = ports;
-    w.max = SWITCHD_MAX_PORTS;
-
-    ret = snmp_walk(&priv->session,
-                    OID_ifName,
-                    sizeof(OID_ifName) / sizeof(OID_ifName[0]),
-                    walk_if_name,
-                    &w);
-    if (ret != SWITCHD_OK) {
-        ret = snmp_walk(&priv->session,
-                        OID_ifDescr,
-                        sizeof(OID_ifDescr) / sizeof(OID_ifDescr[0]),
-                        walk_if_descr,
-                        &w);
-    }
-
-    snmp_walk(&priv->session,
-              OID_ifAdminStatus,
-              sizeof(OID_ifAdminStatus) / sizeof(OID_ifAdminStatus[0]),
-              walk_if_admin,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifOperStatus,
-              sizeof(OID_ifOperStatus) / sizeof(OID_ifOperStatus[0]),
-              walk_if_oper,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifSpeed,
-              sizeof(OID_ifSpeed) / sizeof(OID_ifSpeed[0]),
-              walk_if_speed,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifHCInOctets,
-              sizeof(OID_ifHCInOctets) / sizeof(OID_ifHCInOctets[0]),
-              walk_if_hc_in_octets,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifHCOutOctets,
-              sizeof(OID_ifHCOutOctets) / sizeof(OID_ifHCOutOctets[0]),
-              walk_if_hc_out_octets,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifInOctets,
-              sizeof(OID_ifInOctets) / sizeof(OID_ifInOctets[0]),
-              walk_if_in_octets,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifOutOctets,
-              sizeof(OID_ifOutOctets) / sizeof(OID_ifOutOctets[0]),
-              walk_if_out_octets,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifInUcast,
-              sizeof(OID_ifInUcast) / sizeof(OID_ifInUcast[0]),
-              walk_if_in_ucast,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifOutUcast,
-              sizeof(OID_ifOutUcast) / sizeof(OID_ifOutUcast[0]),
-              walk_if_out_ucast,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifInErrors,
-              sizeof(OID_ifInErrors) / sizeof(OID_ifInErrors[0]),
-              walk_if_in_err,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifOutErrors,
-              sizeof(OID_ifOutErrors) / sizeof(OID_ifOutErrors[0]),
-              walk_if_out_err,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifInDiscards,
-              sizeof(OID_ifInDiscards) / sizeof(OID_ifInDiscards[0]),
-              walk_if_in_drop,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_ifOutDiscards,
-              sizeof(OID_ifOutDiscards) / sizeof(OID_ifOutDiscards[0]),
-              walk_if_out_drop,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poeExist,
-              sizeof(OID_poeExist) / sizeof(OID_poeExist[0]),
-              walk_poe_exist,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poeAdmin,
-              sizeof(OID_poeAdmin) / sizeof(OID_poeAdmin[0]),
-              walk_poe_admin,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poeOperStatus,
-              sizeof(OID_poeOperStatus) /
-              sizeof(OID_poeOperStatus[0]),
-              walk_poe_oper,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poePower,
-              sizeof(OID_poePower) / sizeof(OID_poePower[0]),
-              walk_poe_power,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poeCurrent,
-              sizeof(OID_poeCurrent) / sizeof(OID_poeCurrent[0]),
-              walk_poe_current,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poeVoltage,
-              sizeof(OID_poeVoltage) / sizeof(OID_poeVoltage[0]),
-              walk_poe_voltage,
-              &w);
-
-    snmp_walk(&priv->session,
-              OID_poeClass,
-              sizeof(OID_poeClass) / sizeof(OID_poeClass[0]),
-              walk_poe_class,
-              &w);
+    TyconPriv *priv = ctx->driver->priv;
+    WalkCtx walk = {.profile = priv->profile};
+    const PortColumn *column = NULL;
+    uint32_t rows = 0;
+    uint32_t j = 0;
+    size_t i = 0;
+    int ret = SWITCHD_OK;
+    int error = SWITCHD_ERR_NOTFOUND;
+    time_t now = 0;
 
     *count = 0;
-    for (i = 0; i < SWITCHD_MAX_PORTS; i++) {
-        if (ports[i].id == 0) {
+    for (i = 0; i < sizeof(portColumns) / sizeof(portColumns[0]); i++) {
+        column = &portColumns[i];
+        walk.column = column;
+        walk.count = rows;
+
+        /* Discard the entire column if its walk stops partway through. */
+        memcpy(walk.rows, ports, rows * sizeof(*ports));
+        ret = snmp_walk(&priv->session, column->oid, column->oidLen,
+                        read_port_row, &walk);
+        if (ret != SWITCHD_OK) {
+            if (error == SWITCHD_ERR_NOTFOUND) {
+                error = ret;
+            }
             continue;
         }
+        rows = walk.count;
+        memcpy(ports, walk.rows, rows * sizeof(*ports));
+    }
 
-        ports[i].updatedAt = time(NULL);
+    now = time(NULL);
+    for (j = 0; j < rows; j++) {
+        if (!ports[j].quality.valid && !ports[j].rawValid) {
+            error = SWITCHD_ERR_PROTOCOL;
+            continue;
+        }
+        ports[j].present = true;
+        ports[j].updatedAt = now;
+        if (j != *count) {
+            ports[*count] = ports[j];
+        }
         (*count)++;
     }
 
-    return SWITCHD_OK;
+    return *count ? SWITCHD_OK : error;
 }
 
-static double normalize_watts(int64_t value) {
+static void read_metric(TyconPriv *priv, SwitchKpis *kpis,
+                        SwitchKpiField field, const uint32_t *oid,
+                        size_t oidLen, double *out, int *error) {
 
-    if (value > 1000) {
-        return ((double)value) / 1000.0;
-    }
+    SnmpVarBind vb = {0};
+    int ret = SWITCHD_OK;
 
-    return (double)value;
-}
-
-static double normalize_voltage(int64_t value) {
-
-    if (value > 1000) {
-        return ((double)value) / 1000.0;
-    }
-
-    return (double)value;
-}
-
-static double normalize_current(int64_t value) {
-
-    if (value > 50) {
-        return ((double)value) / 1000.0;
-    }
-
-    return (double)value;
-}
-
-static int get_double_any(SnmpSession *s,
-                          const uint32_t *oid,
-                          size_t oidLen,
-                          double *out,
-                          double (*normalize)(int64_t)) {
-
-    SnmpVarBind vb;
-    int ret;
-
-    if (!s || !oid || !out) {
-        return SWITCHD_ERR_INVAL;
-    }
-
-    ret = snmp_get(s, oid, oidLen, &vb);
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    if (vb.value.type == SNMP_VALUE_STRING) {
-        *out = parse_prefixed_double(vb.value.stringValue);
-        return SWITCHD_OK;
-    }
-
-    if (vb.value.type == SNMP_VALUE_INT) {
-        *out = normalize ? normalize(vb.value.intValue) :
-                           (double)vb.value.intValue;
-        return SWITCHD_OK;
-    }
-
-    if (vb.value.type == SNMP_VALUE_UINT) {
-        *out = normalize ? normalize((int64_t)vb.value.uintValue) :
-                           (double)vb.value.uintValue;
-        return SWITCHD_OK;
-    }
-
-    return SWITCHD_ERR_PROTOCOL;
-}
-
-static int get_bool_any(SnmpSession *s,
-                        const uint32_t *oid,
-                        size_t oidLen,
-                        bool *out) {
-
-    SnmpVarBind vb;
-    int ret;
-
-    if (!s || !oid || !out) {
-        return SWITCHD_ERR_INVAL;
-    }
-
-    ret = snmp_get(s, oid, oidLen, &vb);
-    if (ret != SWITCHD_OK) {
-        return ret;
-    }
-
-    if (vb.value.type == SNMP_VALUE_INT) {
-        *out = (vb.value.intValue != 0);
-        return SWITCHD_OK;
-    }
-
-    if (vb.value.type == SNMP_VALUE_UINT) {
-        *out = (vb.value.uintValue != 0);
-        return SWITCHD_OK;
-    }
-
-    if (vb.value.type == SNMP_VALUE_STRING) {
-        *out = (parse_prefixed_double(vb.value.stringValue) != 0.0);
-        return SWITCHD_OK;
-    }
-
-    return SWITCHD_ERR_PROTOCOL;
-}
-
-static int read_double_metric(SnmpSession *session,
-                              const char *name,
-                              const uint32_t *oid,
-                              size_t oidLen,
-                              double *value,
-                              double (*normalize)(int64_t),
-                              int *okCount) {
-
-    int ret;
-
-    ret = get_double_any(session, oid, oidLen, value, normalize);
+    ret = snmp_get(&priv->session, oid, oidLen, &vb);
     if (ret == SWITCHD_OK) {
-        (*okCount)++;
-        usys_log_debug("tycon: kpi %-28s ok value=%.3f",
-                       name,
-                       *value);
-    } else {
-        usys_log_error("tycon: kpi %-28s failed ret=%d", name, ret);
+        ret = tycon_decode_kpi(priv->profile, field, &vb.value, out);
     }
 
-    return ret;
-}
-
-static int read_bool_metric(SnmpSession *session,
-                            const char *name,
-                            const uint32_t *oid,
-                            size_t oidLen,
-                            bool *value,
-                            int *okCount) {
-
-    int ret;
-
-    ret = get_bool_any(session, oid, oidLen, value);
-    if (ret == SWITCHD_OK) {
-        (*okCount)++;
-        usys_log_debug("tycon: kpi %-28s ok value=%d", name, *value);
-    } else {
-        usys_log_error("tycon: kpi %-28s failed ret=%d", name, ret);
+    record_result(&kpis->quality, field, ret);
+    if (ret == SWITCHD_ERR_PROTOCOL ||
+        (ret != SWITCHD_OK && *error == SWITCHD_ERR_NOTFOUND)) {
+        *error = ret;
     }
-
-    return ret;
 }
 
 static int tycon_refresh_kpis(SwitchdContext *ctx, SwitchKpis *kpis) {
 
-    TyconPriv *priv;
-    double dv;
-    bool bv;
-    int okCount;
+    TyconPriv *priv = ctx->driver->priv;
+    int error = SWITCHD_ERR_NOTFOUND;
 
-    if (!ctx || !ctx->driver || !ctx->driver->priv || !kpis) {
-        return SWITCHD_ERR_INVAL;
+    *kpis = (SwitchKpis){
+        .poeTotalPowerWatts = NAN,
+        .poeMaxPowerWatts = NAN,
+        .systemTemperatureC = NAN,
+        .ambientTemperatureC = NAN,
+        .systemPowerWatts = NAN,
+        .systemCurrentAmps = NAN,
+        .inputVoltage = NAN
+    };
+
+    /* .6.28 and .6.29 are writable. Live fault semantics are unverified. */
+    kpis->quality.unsupported = SWITCH_KPI_LINK_ALARM | SWITCH_KPI_POE_ALARM;
+    read_metric(priv, kpis, SWITCH_KPI_POE_TOTAL,
+                OID_poeTotalPowerConsumption,
+                OID_SIZE(OID_poeTotalPowerConsumption),
+                &kpis->poeTotalPowerWatts, &error);
+    read_metric(priv, kpis, SWITCH_KPI_POE_BUDGET, OID_poeTotalMaxPower,
+                OID_SIZE(OID_poeTotalMaxPower),
+                &kpis->poeMaxPowerWatts, &error);
+    read_metric(priv, kpis, SWITCH_KPI_SYSTEM_TEMP,
+                OID_industrySystemTemperature,
+                OID_SIZE(OID_industrySystemTemperature),
+                &kpis->systemTemperatureC, &error);
+    read_metric(priv, kpis, SWITCH_KPI_AMBIENT_TEMP,
+                OID_industryAmbientTemperature,
+                OID_SIZE(OID_industryAmbientTemperature),
+                &kpis->ambientTemperatureC, &error);
+    read_metric(priv, kpis, SWITCH_KPI_SYSTEM_POWER, OID_industrySystemPower,
+                OID_SIZE(OID_industrySystemPower),
+                &kpis->systemPowerWatts, &error);
+    read_metric(priv, kpis, SWITCH_KPI_SYSTEM_CURRENT,
+                OID_industrySystemCurrent, OID_SIZE(OID_industrySystemCurrent),
+                &kpis->systemCurrentAmps, &error);
+    if (priv->profile == TYCON_EMULATOR) {
+        read_metric(priv, kpis, SWITCH_KPI_INPUT_VOLTAGE, OID_industryPowerIn,
+                    OID_SIZE(OID_industryPowerIn), &kpis->inputVoltage, &error);
+    } else {
+        kpis->quality.unsupported |= SWITCH_KPI_INPUT_VOLTAGE;
     }
 
-    priv    = (TyconPriv *)ctx->driver->priv;
-    okCount = 0;
-
-    memset(kpis, 0, sizeof(*kpis));
-
-    usys_log_debug("tycon: refresh_kpis begin snmp=%s:%d",
-                   priv->session.host,
-                   priv->session.port);
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "poe_total_power_watts",
-                           OID_poeTotalPowerConsumption,
-                           sizeof(OID_poeTotalPowerConsumption) /
-                           sizeof(OID_poeTotalPowerConsumption[0]),
-                           &dv,
-                           normalize_watts,
-                           &okCount) == SWITCHD_OK) {
-        kpis->poeTotalPowerWatts = dv;
-    }
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "poe_max_power_watts",
-                           OID_poeTotalMaxPower,
-                           sizeof(OID_poeTotalMaxPower) /
-                           sizeof(OID_poeTotalMaxPower[0]),
-                           &dv,
-                           normalize_watts,
-                           &okCount) == SWITCHD_OK) {
-        kpis->poeMaxPowerWatts = dv;
-    }
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "system_temperature_c",
-                           OID_industrySystemTemperature,
-                           sizeof(OID_industrySystemTemperature) /
-                           sizeof(OID_industrySystemTemperature[0]),
-                           &dv,
-                           NULL,
-                           &okCount) == SWITCHD_OK) {
-        kpis->systemTemperatureC = dv;
-    }
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "ambient_temperature_c",
-                           OID_industryAmbientTemperature,
-                           sizeof(OID_industryAmbientTemperature) /
-                           sizeof(OID_industryAmbientTemperature[0]),
-                           &dv,
-                           NULL,
-                           &okCount) == SWITCHD_OK) {
-        kpis->ambientTemperatureC = dv;
-    }
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "input_voltage",
-                           OID_industryPowerIn,
-                           sizeof(OID_industryPowerIn) /
-                           sizeof(OID_industryPowerIn[0]),
-                           &dv,
-                           normalize_voltage,
-                           &okCount) == SWITCHD_OK) {
-        kpis->inputVoltage = dv;
-    }
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "system_current_amps",
-                           OID_industrySystemCurrent,
-                           sizeof(OID_industrySystemCurrent) /
-                           sizeof(OID_industrySystemCurrent[0]),
-                           &dv,
-                           normalize_current,
-                           &okCount) == SWITCHD_OK) {
-        kpis->systemCurrentAmps = dv;
-    }
-
-    dv = 0.0;
-    if (read_double_metric(&priv->session,
-                           "system_power_watts",
-                           OID_industrySystemPower,
-                           sizeof(OID_industrySystemPower) /
-                           sizeof(OID_industrySystemPower[0]),
-                           &dv,
-                           normalize_watts,
-                           &okCount) == SWITCHD_OK) {
-        kpis->systemPowerWatts = dv;
-    }
-
-    bv = false;
-    if (read_bool_metric(&priv->session,
-                         "input_link_failure_alarm",
-                         OID_industryOutAlarmPortLinkFail,
-                         sizeof(OID_industryOutAlarmPortLinkFail) /
-                         sizeof(OID_industryOutAlarmPortLinkFail[0]),
-                         &bv,
-                         &okCount) == SWITCHD_OK) {
-        kpis->inputLinkFailureAlarm = bv;
-    }
-
-    bv = false;
-    if (read_bool_metric(&priv->session,
-                         "input_poe_failure_alarm",
-                         OID_industryOutAlarmPortPoeFail,
-                         sizeof(OID_industryOutAlarmPortPoeFail) /
-                         sizeof(OID_industryOutAlarmPortPoeFail[0]),
-                         &bv,
-                         &okCount) == SWITCHD_OK) {
-        kpis->inputPoeFailureAlarm = bv;
-    }
-
-    if (okCount == 0) {
-        usys_log_error("tycon: refresh_kpis failed: no KPI OID read");
-        return SWITCHD_ERR_SNMP;
+    if (!kpis->quality.valid) {
+        return error;
     }
 
     kpis->updatedAt = time(NULL);
-
-    usys_log_info("tycon: refresh_kpis ok okCount=%d poe=%.2fW "
-                  "budget=%.2fW temp=%.2fC ambient=%.2fC "
-                  "sysPower=%.2fW vin=%.2fV current=%.3fA "
-                  "linkAlarm=%d poeAlarm=%d",
-                  okCount,
-                  kpis->poeTotalPowerWatts,
-                  kpis->poeMaxPowerWatts,
-                  kpis->systemTemperatureC,
-                  kpis->ambientTemperatureC,
-                  kpis->systemPowerWatts,
-                  kpis->inputVoltage,
-                  kpis->systemCurrentAmps,
-                  kpis->inputLinkFailureAlarm,
-                  kpis->inputPoeFailureAlarm);
-
     return SWITCHD_OK;
 }
 
-static int tycon_set_port_admin(SwitchdContext *ctx,
-                                uint32_t portId,
-                                bool up) {
+/* Bound direct GETs independently of the column walk configuration.
+ * The transport never retries a SET. */
+#define CONTROL_MAX_RETRIES 2
 
-    TyconPriv *priv;
-    uint32_t oid[32];
-    size_t n;
+static int control_get(SnmpSession *session, const uint32_t *oid,
+                       size_t oidLen, SnmpVarBind *vb) {
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    n    = sizeof(OID_ifAdminStatus) / sizeof(OID_ifAdminStatus[0]);
+    SnmpSession readSession = *session;
 
-    memcpy(oid, OID_ifAdminStatus, n * sizeof(uint32_t));
-    oid[n++] = portId;
-
-    return snmp_set_integer(&priv->session, oid, n, up ? 1 : 2);
+    if (readSession.retries > CONTROL_MAX_RETRIES) {
+        readSession.retries = CONTROL_MAX_RETRIES;
+    }
+    return snmp_get(&readSession, oid, oidLen, vb);
 }
 
-static int tycon_set_port_poe(SwitchdContext *ctx,
-                              uint32_t portId,
-                              bool on) {
+static int tycon_get_uptime(SwitchdContext *ctx, uint32_t *ticks) {
 
-    TyconPriv *priv;
-    uint32_t oid[32];
-    size_t n;
+    TyconPriv *priv = NULL;
+    SnmpVarBind vb = {0};
+    int ret = SWITCHD_OK;
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    n    = sizeof(OID_poeAdmin) / sizeof(OID_poeAdmin[0]);
+    if (!ctx || !ctx->driver || !ctx->driver->priv || !ticks) {
+        return SWITCHD_ERR_INVAL;
+    }
+    priv = ctx->driver->priv;
+    ret = control_get(&priv->session, OID_sysUpTime,
+                      OID_SIZE(OID_sysUpTime), &vb);
+    if (ret != SWITCHD_OK) {
+        return ret;
+    }
 
-    memcpy(oid, OID_poeAdmin, n * sizeof(uint32_t));
-    oid[n++] = portId;
+    /* The SNMP decoder reserves SNMP_VALUE_UINT for TimeTicks. */
+    if (vb.value.type != SNMP_VALUE_UINT || vb.value.uintValue > UINT32_MAX) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    *ticks = (uint32_t)vb.value.uintValue;
+    return SWITCHD_OK;
+}
 
-    return snmp_set_integer(&priv->session, oid, n, on ? 1 : 0);
+/* ifAdminStatus is up(1)/down(2). Tycon PoE admin is on(1)/off(0).
+ * Read the configured state, never infer it from link or PoE delivery. */
+static int port_control(SwitchdContext *ctx, uint32_t portId,
+                        SwitchPortField field, bool write, bool *enabled) {
+
+    TyconPriv *priv = NULL;
+    SnmpVarBind vb = {0};
+    uint32_t oid[32] = {0};
+    size_t len = 0;
+    int32_t off = 0;
+    bool actual = false;
+    int ret = SWITCHD_OK;
+
+    if (!ctx || !ctx->driver || !ctx->driver->priv || !enabled ||
+        !portId || portId > INT32_MAX) {
+        return SWITCHD_ERR_INVAL;
+    }
+    priv = ctx->driver->priv;
+    if (field == SWITCH_PORT_ADMIN) {
+        memcpy(oid, OID_ifAdminStatus, sizeof(OID_ifAdminStatus));
+        len = OID_SIZE(OID_ifAdminStatus);
+        off = 2;
+    } else if (field == SWITCH_PORT_POE_ADMIN) {
+        memcpy(oid, OID_poeAdmin, sizeof(OID_poeAdmin));
+        len = OID_SIZE(OID_poeAdmin);
+    } else {
+        return SWITCHD_ERR_INVAL;
+    }
+    oid[len++] = portId;
+
+    if (write) {
+        ret = snmp_set_integer(&priv->session, oid, len, *enabled ? 1 : off);
+        if (ret != SWITCHD_OK) {
+            return ret;
+        }
+    }
+
+    /* snmp_get checks the exact response OID, including the port index. */
+    ret = control_get(&priv->session, oid, len, &vb);
+    if (ret != SWITCHD_OK) {
+        return ret;
+    }
+    if (vb.value.type != SNMP_VALUE_INT ||
+        (vb.value.intValue != 1 && vb.value.intValue != off)) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    actual = vb.value.intValue == 1;
+    if (write && actual != *enabled) {
+        return SWITCHD_ERR_STATE;
+    }
+    *enabled = actual;
+    return SWITCHD_OK;
+}
+
+static int tycon_get_port_admin(SwitchdContext *ctx, uint32_t portId,
+                                bool *up) {
+
+    return port_control(ctx, portId, SWITCH_PORT_ADMIN, false, up);
+}
+
+static int tycon_get_port_poe(SwitchdContext *ctx, uint32_t portId, bool *on) {
+
+    return port_control(ctx, portId, SWITCH_PORT_POE_ADMIN, false, on);
+}
+
+static int tycon_set_port_admin(SwitchdContext *ctx, uint32_t portId, bool up) {
+
+    return port_control(ctx, portId, SWITCH_PORT_ADMIN, true, &up);
+}
+
+static int tycon_set_port_poe(SwitchdContext *ctx, uint32_t portId, bool on) {
+
+    return port_control(ctx, portId, SWITCH_PORT_POE_ADMIN, true, &on);
 }
 
 static int tycon_save_config(SwitchdContext *ctx) {
@@ -1337,76 +860,71 @@ static int tycon_reboot_switch(SwitchdContext *ctx) {
                             2);
 }
 
-static int tycon_firmware_apply(SwitchdContext *ctx,
-                                const SwitchFirmware *fw) {
+/* Verify all three settings before the one non-repeatable download SET. */
+static int set_load_text(SnmpSession *s, const uint32_t *oid, size_t count,
+                         const char *text) {
 
-    TyconPriv *priv;
-    int ret;
-    int64_t status;
-    char tftpAddr[64];
+    char actual[SWITCHD_STR_LEN] = {0};
+    int ret = snmp_set_string(s, oid, count, text);
 
-    priv = (TyconPriv *)ctx->driver->priv;
-    ret = SWITCHD_OK;
-    status = 0;
-
-    copy_snmp_string(tftpAddr, sizeof(tftpAddr), ctx->config.tftpBindIp);
-
-    ret = snmp_set_string(&priv->session,
-                          OID_commonLoadTftpAddress,
-                          sizeof(OID_commonLoadTftpAddress) /
-                          sizeof(OID_commonLoadTftpAddress[0]),
-                          tftpAddr);
-    if (ret != SWITCHD_OK) {
-        return ret;
+    if (ret == SWITCHD_OK) {
+        ret = get_string(s, oid, count, actual, sizeof(actual));
     }
-
-    ret = snmp_set_string(&priv->session,
-                          OID_commonLoadTftpFileName,
-                          sizeof(OID_commonLoadTftpFileName) /
-                          sizeof(OID_commonLoadTftpFileName[0]),
-                          fw->tftpFilename);
-    if (ret != SWITCHD_OK) {
-        return ret;
+    if (ret == SWITCHD_OK && strcmp(actual, text)) {
+        return SWITCHD_ERR_STATE;
     }
+    return ret;
+}
 
-    ret = snmp_set_integer(&priv->session,
-                           OID_commonLoadType,
-                           sizeof(OID_commonLoadType) /
-                           sizeof(OID_commonLoadType[0]),
-                           1);
-    if (ret != SWITCHD_OK) {
-        return ret;
+static int tycon_firmware_prepare(SwitchdContext *ctx, const char *ip,
+                                  const char *filename) {
+
+    TyconPriv *priv = ctx->driver->priv;
+    SnmpSession *s = &priv->session;
+    int64_t type = 0;
+    int ret = SWITCHD_OK;
+
+    ret = set_load_text(s, OID_commonLoadTftpAddress,
+                        OID_SIZE(OID_commonLoadTftpAddress), ip);
+    if (ret == SWITCHD_OK) {
+        ret = set_load_text(s, OID_commonLoadTftpFileName,
+                            OID_SIZE(OID_commonLoadTftpFileName), filename);
     }
-
-    ret = snmp_set_integer(&priv->session,
-                           OID_commonLoadExecute,
-                           sizeof(OID_commonLoadExecute) /
-                           sizeof(OID_commonLoadExecute[0]),
-                           2);
-    if (ret != SWITCHD_OK) {
-        return ret;
+    if (ret == SWITCHD_OK) {
+        ret = snmp_set_integer(s, OID_commonLoadType,
+                               OID_SIZE(OID_commonLoadType), 1);
     }
-
-    for (int i = 0; i < 90; i++) {
-        sleep(1);
-
-        ret = get_int(&priv->session,
-                      OID_commonLoadExecuteStatus,
-                      sizeof(OID_commonLoadExecuteStatus) /
-                      sizeof(OID_commonLoadExecuteStatus[0]),
-                      &status);
-        if (ret != SWITCHD_OK) {
-            continue;
+    if (ret == SWITCHD_OK) {
+        ret = get_int(s, OID_commonLoadType, OID_SIZE(OID_commonLoadType),
+                      &type);
+        if (ret == SWITCHD_OK && type != 1) {
+            return SWITCHD_ERR_STATE;
         }
-
-        if (status == 2) {
-            continue;
-        }
-
-        return (status == 3) ? SWITCHD_OK : SWITCHD_ERR_IO;
     }
+    return ret;
+}
 
-    return SWITCHD_ERR_TIMEOUT;
+static int tycon_firmware_execute(SwitchdContext *ctx) {
+
+    TyconPriv *priv = ctx->driver->priv;
+
+    return snmp_set_integer(&priv->session, OID_commonLoadExecute,
+                            OID_SIZE(OID_commonLoadExecute), 2);
+}
+
+static int tycon_firmware_status(SwitchdContext *ctx, int *status) {
+
+    TyconPriv *priv = ctx->driver->priv;
+    int64_t value = 0;
+    int ret = SWITCHD_OK;
+
+    ret = get_int(&priv->session, OID_commonLoadExecuteStatus,
+                  OID_SIZE(OID_commonLoadExecuteStatus), &value);
+    if (ret != SWITCHD_OK || value < 1 || value > 6) {
+        return SWITCHD_ERR_PROTOCOL;
+    }
+    *status = (int)value;
+    return SWITCHD_OK;
 }
 
 int tycon_driver_attach(SwitchdContext *ctx) {
@@ -1425,11 +943,16 @@ int tycon_driver_attach(SwitchdContext *ctx) {
     driver->ops.refresh_info   = tycon_refresh_info;
     driver->ops.refresh_ports  = tycon_refresh_ports;
     driver->ops.refresh_kpis   = tycon_refresh_kpis;
+    driver->ops.get_uptime     = tycon_get_uptime;
+    driver->ops.get_port_admin = tycon_get_port_admin;
+    driver->ops.get_port_poe   = tycon_get_port_poe;
     driver->ops.set_port_admin = tycon_set_port_admin;
     driver->ops.set_port_poe   = tycon_set_port_poe;
     driver->ops.save_config    = tycon_save_config;
     driver->ops.reboot_switch  = tycon_reboot_switch;
-    driver->ops.firmware_apply = tycon_firmware_apply;
+    driver->ops.firmware_prepare = tycon_firmware_prepare;
+    driver->ops.firmware_execute = tycon_firmware_execute;
+    driver->ops.firmware_status  = tycon_firmware_status;
 
     ctx->driver = driver;
 

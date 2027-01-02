@@ -76,11 +76,12 @@ void config_print_env_help(void) {
     usys_puts("  SWITCHD_NOTIFY_HOST            notify.d host when URL override is absent");
     usys_puts("  SWITCHD_NOTIFY_PORT            notify.d port override");
     usys_puts("  SWITCHD_NOTIFY_TIMEOUT_MS      notify.d timeout in ms");
-    usys_puts("  SWITCHD_TFTP_BIND_IP           TFTP bind IP");
+    usys_puts("  SWITCHD_TFTP_BIND_IP           TFTP IPv4 (default from switch route)");
     usys_puts("  SWITCHD_TFTP_PORT              TFTP port");
-    usys_puts("  SWITCHD_TFTP_ROOT              TFTP root directory");
+    usys_puts("  SWITCHD_FIRMWARE_DIR           Packaged firmware directory");
     usys_puts("  SWITCHD_STRICT_LINK_ALARMS     true|false");
-    usys_puts("  SWITCHD_SAVE_AFTER_WRITE       true|false");
+    usys_puts("  SWITCHD_DATA_DIR               Persistent switch state directory");
+    usys_puts("  SWITCHD_CONTROL_TOKEN          Local port and policy API token");
     usys_puts("  SWITCHD_POLICY_PATH            Port policy path");
 }
 
@@ -174,14 +175,13 @@ int config_load(SwitchdConfig *cfg) {
             cfg->tftpBindIp,
             sizeof(cfg->tftpBindIp),
             DEF_TFTP_BIND_IP);
-    cfg->tftpPort = env_int(ENV_SWITCHD_TFTP_PORT, 1069);
-    env_str(ENV_SWITCHD_TFTP_ROOT,
-            cfg->tftpRoot,
-            sizeof(cfg->tftpRoot),
-            DEF_TFTP_ROOT);
+    cfg->tftpPort = env_int(ENV_SWITCHD_TFTP_PORT, 69);
+    env_str(ENV_SWITCHD_FIRMWARE_DIR,
+            cfg->firmwareDir,
+            sizeof(cfg->firmwareDir),
+            DEF_FIRMWARE_DIR);
 
     cfg->strictLinkAlarms = env_bool(ENV_SWITCHD_STRICT_LINK_ALARMS, false);
-    cfg->saveAfterWrite = env_bool(ENV_SWITCHD_SAVE_AFTER_WRITE, true);
     env_str(ENV_SWITCHD_POLICY_PATH,
             cfg->policyPath,
             sizeof(cfg->policyPath),

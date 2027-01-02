@@ -6,12 +6,52 @@
  * Copyright (c) 2026-present, Ukama Inc.
  */
 
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "alarms.h"
 #include "engine.h"
 #include "model.h"
+#include "tftp_client.h"
+
+/* The engine owns the download. Release the lock so that HTTP and SNMP
+ * keep answering while the switch is receiving the image. */
+static void firmware_tick(EmuModel *model) {
+
+    EmuFirmware *fw = &model->firmware;
+    int result = STATUS_NOK;
+    time_t elapsed = time(NULL) - fw->stateSince;
+
+    if (fw->state == FW_PULLING) {
+        pthread_mutex_unlock(&model->lock);
+        result = tftp_pull(model->cfg.bindAddr, fw->loadAddress,
+                           fw->loadFilename);
+        pthread_mutex_lock(&model->lock);
+        if (result != STATUS_OK || fw->applyShouldFail) {
+            fw->state = FW_FAILED;
+            fw->executeStatus = 4;
+            return;
+        }
+        fw->state = FW_APPLYING;
+        fw->executeStatus = 3;
+        fw->stateSince = time(NULL);
+    } else if (fw->state == FW_APPLYING && elapsed >= fw->applyDelaySec) {
+        fw->state = FW_REBOOTING;
+        fw->stateSince = time(NULL);
+        model->info.rebooting = 1;
+        model->info.reachable = 0;
+    } else if (fw->state == FW_REBOOTING && elapsed >= fw->rebootDelaySec) {
+        model_cold_start(model);
+        if (!model->faults.keepVersion) {
+            snprintf(model->info.softwareVersion,
+                     sizeof(model->info.softwareVersion), "%s", fw->stagedVersion);
+        }
+        model->info.rebooting = 0;
+        model->info.reachable = 1;
+        fw->state = FW_DONE;
+    }
+}
 
 static void *engine_main(void *arg) {
     EmuModel *model = (EmuModel *)arg;
@@ -44,27 +84,7 @@ static void *engine_main(void *arg) {
             }
         }
 
-        if (model->firmware.state == FW_APPLYING &&
-            (time(NULL) - model->firmware.stateSince) >=
-            model->firmware.applyDelaySec) {
-            if (model->firmware.applyShouldFail) {
-                model->firmware.state = FW_FAILED;
-                model->firmware.executeStatus = -1;
-            } else {
-                model->firmware.state = FW_REBOOTING;
-                model->firmware.stateSince = time(NULL);
-                model->info.rebooting = 1;
-                model->info.reachable = 0;
-            }
-        } else if (model->firmware.state == FW_REBOOTING &&
-                   (time(NULL) - model->firmware.stateSince) >=
-                   model->firmware.rebootDelaySec) {
-            model->firmware.state = FW_DONE;
-            model->firmware.executeStatus = 1;
-            model->info.rebooting = 0;
-            model->info.reachable = 1;
-        }
-
+        firmware_tick(model);
         model_recompute(model);
         alarms_refresh(model);
         pthread_mutex_unlock(&model->lock);

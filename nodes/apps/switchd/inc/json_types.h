@@ -66,6 +66,13 @@
 #define JSON_KEY_VALUE                "value"
 #define JSON_KEY_UNIT                 "unit"
 
+#define JSON_KEY_QUALITY              "quality"
+#define JSON_KEY_SCOPE                "scope"
+#define JSON_KEY_OBSERVED_MS          "observed_ms"
+#define JSON_KEY_ATTEMPTED_MS         "attempted_ms"
+#define JSON_KEY_AGE_MS               "age_ms"
+#define JSON_KEY_MAX_AGE_MS           "max_age_ms"
+
 #define JSON_UNIT_W                   "W"
 #define JSON_UNIT_C                   "C"
 #define JSON_UNIT_V                   "V"

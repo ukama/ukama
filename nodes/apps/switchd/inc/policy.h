@@ -19,7 +19,9 @@ const char *policy_type_to_str(SwitchPortPolicyType type);
 const char *policy_action_to_str(SwitchPolicyAction action);
 
 int policy_load(SwitchdContext *ctx);
+/* Hold policyMutex across reload and use. A stale copy is diagnostic only. */
 int policy_reload_if_changed(SwitchdContext *ctx);
+bool policy_current(const SwitchdContext *ctx);
 
 int policy_apply_body(SwitchdContext *ctx,
                       const char *body,
