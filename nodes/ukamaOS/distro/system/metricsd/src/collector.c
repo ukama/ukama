@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "collector.h"
@@ -96,6 +97,7 @@ static AgentMap agentMap[] = {
     {.type = "backhaul_agent",    .agentHandler = backhaul_collector},
     {.type = "femd_agent",        .agentHandler = femd_collector},
     {.type = "fem_agent",         .agentHandler = femd_collector},
+    {.type = "battery_agent",     .agentHandler = battery_collector},
     {.type = "controllerd_agent", .agentHandler = controllerd_collector},
     {.type = "controller_agent",  .agentHandler = controllerd_collector},
     {.type = "switchd_agent",     .agentHandler = switchd_collector},
@@ -195,6 +197,11 @@ int femd_collector(MetricsCatConfig *stat) {
     return femd_collect_stat(stat, metric_server_add_kpi_data);
 }
 
+int battery_collector(MetricsCatConfig *stat) {
+
+    return battery_collect_stat(stat, metric_server_add_kpi_data);
+}
+
 int controllerd_collector(MetricsCatConfig *stat) {
 
     usys_log_trace("controllerd agent started for source %s",
@@ -228,6 +235,8 @@ static int register_power_metrics(void) {
             handler = get_agent_handler(stat->agent);
             if (handler == switchd_collector) {
                 ret = power_metrics_register(stat, &switchdMetrics);
+            } else if (handler == battery_collector) {
+                ret = power_metrics_register(stat, &batteryMetrics);
             } else if (handler == controllerd_collector) {
                 ret = power_metrics_register(stat, &controllerdMetrics);
             }
@@ -240,6 +249,29 @@ static int register_power_metrics(void) {
     return RETURN_OK;
 }
 
+/* The cNode scrape period exceeds the battery sample lifetime. Refresh
+ * just the BMS once a second while waiting for the next regular pass. */
+static void wait_for_scrape(int seconds, MetricsCatConfig *battery) {
+
+    struct timespec next = {0};
+    int elapsed = 0;
+
+    if (!battery || seconds <= 1 || clock_gettime(CLOCK_MONOTONIC, &next)) {
+        sleep(seconds);
+        return;
+    }
+
+    for (elapsed = 1; collectionFlag && elapsed <= seconds; elapsed++) {
+        next.tv_sec++;
+        if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL)) {
+            return;
+        }
+        if (collectionFlag && elapsed < seconds) {
+            battery_collector(battery);
+        }
+    }
+}
+
 int collector(char *cfg) {
 
     int ret                 = RETURN_OK;
@@ -250,6 +282,7 @@ int collector(char *cfg) {
     int categoryIndex       = 0;
     char *version           = NULL;
     MetricsCatConfig *stats = NULL;
+    MetricsCatConfig *battery = NULL;
 
     metric_server_registry_init();
 
@@ -319,11 +352,14 @@ int collector(char *cfg) {
                                categoryConfig->agent,
                                categoryConfig->source);
 
+                if (handler == battery_collector) {
+                    battery = categoryConfig;
+                }
                 handler(categoryConfig);
             }
         }
 
-        sleep(scrapingTimePeriod);
+        wait_for_scrape(scrapingTimePeriod, battery);
     }
 
     usys_log_info("clearing metrics config");
