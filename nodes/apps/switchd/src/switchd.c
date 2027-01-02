@@ -297,15 +297,13 @@ JsonObj *switchd_debug_status_json(const SwitchdContext *ctx) {
     const SwitchSnapshot *meta = NULL;
 
     root = json_object();
-    polls = json_object();
-    last = json_object();
-    cfg = json_object();
-
-
-    if (ctx == NULL) {
+    if (root == NULL || ctx == NULL) {
         return root;
     }
 
+    polls = json_object();
+    last = json_object();
+    cfg = json_object();
     meta = &ctx->snapshot;
     cache = json_serialize_switch_kpis(ctx);
     json_object_set_new(root, "seq", json_integer((json_int_t)meta->seq));
@@ -338,19 +336,22 @@ JsonObj *switchd_debug_status_json(const SwitchdContext *ctx) {
     json_object_set_new(polls, "kpiSuccess",
                         json_integer((json_int_t)meta->kpis.successes));
     json_object_set_new(polls, "kpiFailure",
-                        json_integer((json_int_t)meta->kpis.attempts - meta->kpis.successes));
+                        json_integer((json_int_t)meta->kpis.attempts -
+                                     meta->kpis.successes));
     json_object_set_new(polls, "infoAttempts",
                         json_integer((json_int_t)meta->info.attempts));
     json_object_set_new(polls, "infoSuccess",
                         json_integer((json_int_t)meta->info.successes));
     json_object_set_new(polls, "infoFailure",
-                        json_integer((json_int_t)meta->info.attempts - meta->info.successes));
+                        json_integer((json_int_t)meta->info.attempts -
+                                     meta->info.successes));
     json_object_set_new(polls, "portAttempts",
                         json_integer((json_int_t)meta->ports.attempts));
     json_object_set_new(polls, "portSuccess",
                         json_integer((json_int_t)meta->ports.successes));
     json_object_set_new(polls, "portFailure",
-                        json_integer((json_int_t)meta->ports.attempts - meta->ports.successes));
+                        json_integer((json_int_t)meta->ports.attempts -
+                                     meta->ports.successes));
     json_object_set_new(root, "polls", polls);
 
     json_object_set_new(last, "probeRet", json_integer(meta->probeResult));
@@ -362,17 +363,21 @@ JsonObj *switchd_debug_status_json(const SwitchdContext *ctx) {
     json_object_set_new(last, "lastPollerAt",
                         json_integer((json_int_t)meta->lastPollerAt));
     json_object_set_new(last, "lastKpisAttemptAt",
-                        json_integer((json_int_t)meta->kpis.attemptedMs / 1000));
+                        json_integer(
+                            (json_int_t)meta->kpis.attemptedMs / 1000));
     json_object_set_new(last, "lastKpisSuccessAt",
                         json_integer((json_int_t)meta->kpis.observedMs / 1000));
     json_object_set_new(last, "lastInfoAttemptAt",
-                        json_integer((json_int_t)meta->info.attemptedMs / 1000));
+                        json_integer(
+                            (json_int_t)meta->info.attemptedMs / 1000));
     json_object_set_new(last, "lastInfoSuccessAt",
                         json_integer((json_int_t)meta->info.observedMs / 1000));
     json_object_set_new(last, "lastPortsAttemptAt",
-                        json_integer((json_int_t)meta->ports.attemptedMs / 1000));
+                        json_integer(
+                            (json_int_t)meta->ports.attemptedMs / 1000));
     json_object_set_new(last, "lastPortsSuccessAt",
-                        json_integer((json_int_t)meta->ports.observedMs / 1000));
+                        json_integer(
+                            (json_int_t)meta->ports.observedMs / 1000));
     json_object_set_new(root, "last", last);
 
     json_object_set_new(cache, "kpisUpdatedAt",

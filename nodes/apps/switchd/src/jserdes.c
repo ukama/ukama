@@ -34,7 +34,8 @@ bool json_deserialize_port_request(const URequest *request,
         return false;
     }
     json = json_loadb((const char *)request->binary_body,
-                      request->binary_body_length, JSON_REJECT_DUPLICATES, NULL);
+                      request->binary_body_length,
+                      JSON_REJECT_DUPLICATES, NULL);
     if (!json_is_object(json)) {
         goto done;
     }
@@ -93,22 +94,26 @@ bool json_deserialize_firmware_request(const URequest *request, bool apply,
     JsonObj *json = NULL;
     JsonObj *entry = NULL;
     const char *value = NULL;
+    json_int_t id = 0;
     size_t len = 0;
     bool valid = false;
 
-    if (!request || !request->binary_body || request->binary_body_length > 512) {
+    if (!request || !request->binary_body ||
+        request->binary_body_length > 512) {
         return false;
     }
     json = json_loadb((const char *)request->binary_body,
-                      request->binary_body_length, JSON_REJECT_DUPLICATES, NULL);
+                      request->binary_body_length,
+                      JSON_REJECT_DUPLICATES, NULL);
     entry = json_object_get(json, "version");
     value = json_string_value(entry);
     len = json_string_length(entry);
-    *requestId = json_integer_value(json_object_get(json, "request_id"));
+    id = json_integer_value(json_object_get(json, "request_id"));
     if (value && len && len < SWITCHD_NAME_LEN && strlen(value) == len &&
         json_object_size(json) == (apply ? 2U : 1U) &&
-        (!apply || *requestId > 0)) {
+        (!apply || id > 0)) {
         memcpy(version, value, len + 1);
+        *requestId = id;
         valid = true;
     }
     json_decref(json);
@@ -307,7 +312,8 @@ JsonObj *json_serialize_active_alarms(const SwitchdContext *ctx) {
         }
 
         alarm = json_object();
-        json_object_set_new(alarm, JTAG_CODE, json_integer(ctx->alarms[i].code));
+        json_object_set_new(alarm, JTAG_CODE,
+                            json_integer(ctx->alarms[i].code));
         json_object_set_new(alarm,
                             JTAG_SEVERITY,
                             json_string(alarm_severity_to_str(
