@@ -1,0 +1,13 @@
+{
+    "board_rev": "SYNTHETIC",
+    "pack_model": "US2000C",
+    "pack_firmware": "synthetic-v1.2",
+    "interface": "vcan0",
+    "link_kind": "vcan",
+    "bitrate": null,
+    "reference": "synthetic example only",
+    "status": "ok",
+    "duration_s": 6,
+    "ended_us": 1700000006000000,
+    "started_utc": "2023-11-14T22:13:20Z"
+}

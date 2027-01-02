@@ -21,7 +21,17 @@ TEST_FLAGS += -fno-omit-frame-pointer
 TEST_FLAGS += -no-pie
 endif
 
-.PHONY: all check check-api host clean
+REPLAY_SRC := bench/replay.c
+REPLAY_SRC += ../src/drv_pylontech.c
+REPLAY_SRC += ../src/metrics_store.c
+REPLAY_SRC += ../src/limits.c
+REPLAY_SRC += ../src/alarms.c
+REPLAY_SRC += ../src/jserdes.c
+
+REPLAY_LDFLAGS := -Wl,--wrap=clock_gettime
+REPLAY_LIBS    := -ljansson
+
+.PHONY: all check check-api check-bench host clean
 all: can_peer
 
 can_peer: can_peer.c
@@ -33,8 +43,16 @@ check:
 check-api: check
 	@CC="$(CC)" bash run.sh api
 
+bench/replay: $(REPLAY_SRC) $(wildcard ../inc/*.h)
+	$(CC) $(CPPFLAGS) $(TEST_FLAGS) $(REPLAY_SRC) $(LDFLAGS) \
+	    $(REPLAY_LDFLAGS) $(REPLAY_LIBS) -o $@
+
+check-bench: bench/replay
+	bash -n bench/capture-can.sh
+	python3 -B bench/test_replay.py
+
 host: can_peer
 	@CC="$(CC)" bash run.sh host
 
 clean:
-	rm -f can_peer battery-host
+	rm -f can_peer battery-host bench/replay
